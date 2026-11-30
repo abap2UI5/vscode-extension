@@ -1,6 +1,6 @@
 /*
  * VENDORED - do not edit. abap2UI5/mcp-server lib/snapshot.mjs
- * at commit 53555b020baf4f95e3fde0f3edc9afcee4a3c5e1,
+ * at commit 8b8b81653a72e913215ad3e41af4e7a7be1d0bcf,
  * copied by scripts/vendor-agent.mjs (`npm run agent-vendor`); the only
  * change is the sibling imports ending in .js. `npm run agent-vendor:check`
  * fails when this copy drifts from that commit. Change it upstream, then
