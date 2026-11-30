@@ -1,6 +1,6 @@
 /*
  * VENDORED - do not edit. abap2UI5/mcp-server lib/appclient.mjs
- * at commit 53555b020baf4f95e3fde0f3edc9afcee4a3c5e1,
+ * at commit 8b8b81653a72e913215ad3e41af4e7a7be1d0bcf,
  * copied by scripts/vendor-agent.mjs (`npm run agent-vendor`); the only
  * change is the sibling imports ending in .js. `npm run agent-vendor:check`
  * fails when this copy drifts from that commit. Change it upstream, then
@@ -228,17 +228,30 @@ export function headerOf(headers, name) {
 }
 
 /* A transport failure that proves the request never left: the connection
- * was not made (refused, no such host, no route). Read from the error's
- * `code`, its `cause` (fetch's "fetch failed"), an AggregateError's members
- * (fetch tries every address of a host) or a message that starts with the
- * code. Anything else after the request was handed over may have reached
- * the backend. */
+ * was not made (refused, no such host, no route), or the transport says
+ * its body was never handed to the socket (`written: false` - a timeout or
+ * a cancel while it was still connecting or in the TLS handshake; the
+ * system transport, lib/system.mjs nodeRequest, knows that, fetch does
+ * not). Read from the error's `code` and `written`, its `cause` (fetch's
+ * "fetch failed", the system's network problem), an AggregateError's
+ * members (fetch tries every address of a host) or a message that starts
+ * with the code. Anything else after the request was handed over may have
+ * reached the backend. */
 const NOT_CONNECTED = /^(ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH|UND_ERR_CONNECT_TIMEOUT)\b/;
 function neverConnected(e, depth = 0) {
   if (!e || typeof e !== 'object' || depth > 3) return false;
+  if (e.written === false) return true;
   if (NOT_CONNECTED.test(String(e.code || '')) || NOT_CONNECTED.test(String(e.message || ''))) return true;
   if (Array.isArray(e.errors) && e.errors.length && e.errors.every((x) => neverConnected(x, depth + 1))) return true;
   return neverConnected(e.cause, depth + 1);
+}
+
+/* A transport failure after the answer had begun to arrive (`answered:
+ * true` - its status line came, the body was cut off): the backend ran the
+ * request. */
+function answeredBefore(e, depth = 0) {
+  if (!e || typeof e !== 'object' || depth > 3) return false;
+  return e.answered === true || answeredBefore(e.cause, depth + 1);
 }
 
 /** The frontend's rule for a stateful session id (core/Lib.js
@@ -322,7 +335,11 @@ export function fetchTransport({ baseUrl, fetchImpl = globalThis.fetch, maxBytes
  *                (null for an app start). The answer's `headers` are read for
  *                sap-contextid and x-csrf-token - the client does both
  *                handshakes itself, so a transport must not. A throw is "the
- *                backend did not answer". Replaces baseUrl/fetchImpl.
+ *                backend did not answer"; one that knows how far it got
+ *                says so on the error (or its `cause`): `written: false`
+ *                before the body was handed to the socket (nothing ran),
+ *                `answered: true` once the answer had begun (it ran).
+ *                Replaces baseUrl/fetchImpl.
  *   location     (app) => { origin, pathname, search } (or a promise of
  *                it): the start request's ORIGIN/PATHNAME/SEARCH - the
  *                backend builds URLs out of them and keeps them with the
@@ -442,7 +459,7 @@ export function createAppClient({
       // the transport's own refusal (the system mode's breaker) is the
       // answer as it stands, not a network problem
       if (e instanceof AgentError) throw e;
-      const sent = posted && !neverConnected(e) ? 'may' : null;
+      const sent = !posted || neverConnected(e) ? null : answeredBefore(e) ? 'did' : 'may';
       if (cancel && cancel.aborted) {
         if (sent) throw sentError('cancelled by the caller after the request had been sent - nothing of this roundtrip was adopted', sent);
         cancelled(cancel);
@@ -455,7 +472,14 @@ export function createAppClient({
       cancelled(cancel);
     }
     const text = String(res.body ?? '');
-    if (!(res.status >= 200 && res.status < 300)) throw new AgentError(`the backend refused the roundtrip - ${errorText(res.status, text)}`);
+    if (!(res.status >= 200 && res.status < 300)) {
+      /* the backend answered, so it ran the request (an ABAP dump's 500
+       * included) - except a logon it refused (401) or a token layer that
+       * still asks for a token, which run nothing, and a gateway that
+       * answered in its place (502, 503, 504), behind which it may have */
+      const ran = !posted || res.status === 401 || csrfRequired(res) ? null : [502, 503, 504].includes(res.status) ? 'may' : 'did';
+      throw sentError(`the backend refused the roundtrip - ${errorText(res.status, text)}`, ran);
+    }
     let json;
     try {
       json = JSON.parse(text);
