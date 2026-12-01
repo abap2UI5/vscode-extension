@@ -1352,7 +1352,7 @@
     "commands:check": "node scripts/generate-commands.mjs --check"
   },
   "devDependencies": {
-    "@abap2ui5/linter": "0.11.3",
+    "@abap2ui5/linter": "0.13.1",
     "@eslint/js": "^10.0.1",
     "@types/node": "^22.20.7",
     "@types/vscode": "1.101.0",
@@ -1366,8 +1366,8 @@
     "typescript-eslint": "^8.74.0"
   },
   "linterRelease": {
-    "version": "0.11.3",
-    "commit": "e6cfd6f29c0241fba7babc42a42d6b29ef1f8efa"
+    "version": "0.13.1",
+    "commit": "dbe3243faf7c175a8f89945394eb19b55a322822"
   },
   "localBackend": {
     "mcpServer": "1.4.0"

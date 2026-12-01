@@ -308,6 +308,7 @@ function webConfig() {
       // view check went silent on vscode.dev with nothing but a log line.
       "process.cwd": "web_process_cwd",
       "process.env": "web_process_env",
+      "process.getuid": "web_process_getuid",
     },
     inject: [
       "scripts/import-meta-url-web-shim.mjs",
