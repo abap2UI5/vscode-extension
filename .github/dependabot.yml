@@ -37,6 +37,11 @@ updates:
       - dependency-name: "typescript"
         update-types: ["version-update:semver-major"]
       - dependency-name: "@abap2ui5/linter"
+      # tar 8 changed the Parser typings (onReadEntry, ReadEntry as a stream):
+      # #165 took it in and src/report2ui5install.ts stopped compiling. Lift
+      # this together with the port of that parser to tar 8.
+      - dependency-name: "tar"
+        update-types: ["version-update:semver-major"]
       # @types/vscode is pinned EXACTLY to engines.vscode's floor: `vsce
       # package` compares the two strings and refuses typings newer than the
       # engine floor, so a bump here does not produce a red test, it produces
