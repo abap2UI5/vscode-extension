@@ -1,7 +1,7 @@
 import * as fs from "fs";
 import * as path from "path";
 import { createHash } from "crypto";
-import type { Parser as TarParser, ReadEntry } from "tar";
+import type { entries as tarEntries, ReadEntry } from "tar";
 import { CLI_PATH, PARSER_PROBE } from "./report2cloud";
 
 /*
@@ -42,7 +42,7 @@ import { CLI_PATH, PARSER_PROBE } from "./report2cloud";
  * built in a staging directory beside its final place and renamed into it
  * only once it is complete - so the directory existing IS the install being
  * complete. `tar` is not bundled a second time: the caller hands in its
- * `Parser` (the plumbing from `dist/rendergate-tar.js`, the tests from
+ * `entries` (the plumbing from `dist/rendergate-tar.js`, the tests from
  * node_modules).
  */
 
@@ -235,10 +235,10 @@ export function integrityError(bytes: Uint8Array, integrity: string, label: stri
     : `${label}: the download does not match its ${algo} integrity - nothing was unpacked`;
 }
 
-/** The `tar` the caller hands in - its `Parser`, which reads an archive
+/** The `tar` the caller hands in - its `entries`, which reads an archive
  *  without writing anything (gzip is detected). */
 export interface TarApi {
-  Parser: typeof TarParser;
+  entries: typeof tarEntries;
 }
 
 const FILE_TYPES = new Set(["File", "OldFile", "ContiguousFile"]);
@@ -261,62 +261,59 @@ function innerPath(raw: string, label: string): string {
  * its path; an entry with an unsafe path is refused wherever it is, and so
  * is a file that appears twice (a later copy would replace a checked one).
  */
-export function readArchive(
+export async function readArchive(
   tar: TarApi,
   bytes: Uint8Array,
   label: string,
   want: (rel: string) => boolean,
   refuseLink: (rel: string) => boolean
 ): Promise<Map<string, Buffer>> {
-  return new Promise((resolve, reject) => {
-    const files = new Map<string, Buffer>();
-    let failed: Error | undefined;
-    const fail = (e: Error): void => {
-      failed ??= e;
-    };
-    const parser = new tar.Parser({
-      strict: true,
-      onReadEntry: (entry: ReadEntry) => {
-        try {
-          if (failed) {
-            entry.resume();
-            return;
-          }
-          const rel = innerPath(entry.path, label);
-          if (entry.type === "SymbolicLink" || entry.type === "Link") {
-            if (refuseLink(rel)) {
-              fail(new Error(`${label}: refused - ${rel} is a link in the archive`));
-            }
-            entry.resume();
-            return;
-          }
-          if (!rel || entry.type === "Directory" || !want(rel)) {
-            entry.resume();
-            return;
-          }
-          if (!FILE_TYPES.has(entry.type)) {
-            fail(new Error(`${label}: refused - ${rel} is a ${entry.type}, not a file`));
-            entry.resume();
-            return;
-          }
-          if (files.has(rel)) {
-            fail(new Error(`${label}: refused - ${rel} appears twice in the archive`));
-            entry.resume();
-            return;
-          }
-          const chunks: Buffer[] = [];
-          entry.on("data", (c: Buffer) => chunks.push(c));
-          entry.on("end", () => files.set(rel, Buffer.concat(chunks)));
-        } catch (e) {
-          fail(e as Error);
-          entry.resume();
-        }
-      },
-    });
-    parser.on("error", (e: Error) => fail(new Error(`${label}: not a readable archive - ${e.message}`)));
-    parser.on("close", () => (failed ? reject(failed) : resolve(files)));
-    parser.end(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength));
-  });
+  const files = new Map<string, Buffer>();
+  // tar 8 reads an archive as an iterator; the body of an entry that is not
+  // read is skipped when the iterator moves on, so a refused entry needs no
+  // draining. The first refusal ends the read.
+  let reader: AsyncIterableIterator<ReadEntry, undefined>;
+  try {
+    reader = tar.entries(bytes, { strict: true });
+  } catch (e) {
+    throw new Error(`${label}: not a readable archive - ${(e as Error).message}`);
+  }
+  for (;;) {
+    let step;
+    try {
+      step = await reader.next();
+    } catch (e) {
+      throw new Error(`${label}: not a readable archive - ${(e as Error).message}`);
+    }
+    if (step.done) {
+      break;
+    }
+    const entry = step.value;
+    const rel = innerPath(entry.path, label);
+    if (entry.type === "SymbolicLink" || entry.type === "Link") {
+      if (refuseLink(rel)) {
+        throw new Error(`${label}: refused - ${rel} is a link in the archive`);
+      }
+      continue;
+    }
+    if (!rel || entry.type === "Directory" || !want(rel)) {
+      continue;
+    }
+    if (!FILE_TYPES.has(entry.type)) {
+      throw new Error(`${label}: refused - ${rel} is a ${entry.type}, not a file`);
+    }
+    if (files.has(rel)) {
+      throw new Error(`${label}: refused - ${rel} appears twice in the archive`);
+    }
+    let body: Uint8Array;
+    try {
+      body = await entry.bytes();
+    } catch (e) {
+      throw new Error(`${label}: not a readable archive - ${(e as Error).message}`);
+    }
+    files.set(rel, Buffer.from(body.buffer, body.byteOffset, body.byteLength));
+  }
+  return files;
 }
 
 /** Whether `rel` is `file`, or a directory above it. */

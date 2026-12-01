@@ -50,7 +50,7 @@ import { createHash } from "crypto";
 import { execFileSync } from "child_process";
 import { builtinModules } from "module";
 import { fileURLToPath } from "url";
-import { Parser } from "tar";
+import { entries } from "tar";
 import * as esbuild from "esbuild";
 import { FETCH_TIMEOUT_MS, emitSnapshot, invokedDirectly, requireShape } from "./lib/snapshot.mjs";
 
@@ -113,30 +113,21 @@ async function resolveCommit({ ref, local }) {
 
 /** Every regular file of the archive under its top directory, by inner path
  *  - only those `want` asks for are kept. */
-export function readTarball(bytes, want) {
-  return new Promise((resolve, reject) => {
-    const files = new Map();
-    const parser = new Parser({
-      strict: true,
-      onReadEntry(entry) {
-        const rel = entry.path.split("/").filter((s) => s && s !== ".").slice(1).join("/");
-        if (entry.type !== "File" && entry.type !== "OldFile") {
-          entry.resume();
-          return;
-        }
-        if (!want(rel)) {
-          entry.resume();
-          return;
-        }
-        const chunks = [];
-        entry.on("data", (c) => chunks.push(c));
-        entry.on("end", () => files.set(rel, Buffer.concat(chunks)));
-      },
-    });
-    parser.on("error", reject);
-    parser.on("close", () => resolve(files));
-    parser.end(bytes);
-  });
+export async function readTarball(bytes, want) {
+  const files = new Map();
+  // tar 8: an iterator over the entries; a body that is not read is skipped
+  for await (const entry of entries(bytes, { strict: true })) {
+    const rel = entry.path.split("/").filter((s) => s && s !== ".").slice(1).join("/");
+    if (entry.type !== "File" && entry.type !== "OldFile") {
+      continue;
+    }
+    if (!want(rel)) {
+      continue;
+    }
+    const body = await entry.bytes();
+    files.set(rel, Buffer.from(body.buffer, body.byteOffset, body.byteLength));
+  }
+  return files;
 }
 
 /** The files the CLI imports and the bare specifiers it imports, read by
