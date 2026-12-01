@@ -6,7 +6,7 @@
  * a command most windows never run.
  *
  * "Install Report Converter" (`report2ui5install.ts`) reads its archives
- * through the same file: `Parser` is what `x` unpacks with, so exporting it
+ * through the same file: `entries` is what `x` reads with, so exporting it
  * costs the bundle nothing, and `tar` stays bundled once.
  */
-export { x, Parser } from "tar";
+export { x, entries } from "tar";
