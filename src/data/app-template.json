@@ -84,7 +84,8 @@
           "src/zcl_app_001.clas.xml",
           "src/zcl_app_001.clas.testclasses.abap",
           "AGENTS.md",
-          "docs/project.md"
+          "docs/project.md",
+          ".github/scripts/rename.mjs"
         ],
         "cases": [
           "lower",
