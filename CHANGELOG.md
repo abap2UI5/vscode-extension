@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.33.0
+
+- **The editor checks with linter 0.13.2** (was 0.11.3): every rule the
+  linter gained since - among them `removed-api`, which names what replaced
+  `_bind_edit( )`, `_event_client( )`, `custom_mapper` and the other names
+  abap2UI5 1.151.0 and 1.152.0 removed, and `event-read-by-struct`.
+- **A class on the frozen builder is judged as CI judges it.** The editor
+  reported `frozen-view-builder` and nothing else; since linter 0.13 the
+  source-side rules run over such a class too (line endings, obsolete
+  calls, the lifecycle rules of an app class), and now the editor shows
+  the same findings.
+- **The client API and the new-project template follow abap2UI5 1.152.0**:
+  the method list and signatures of `z2ui5_if_client`, and app-template's
+  files with the framework pinned at 1.152.0.
+- This release also ships 0.32.1 to 0.32.3 below, which were not published
+  on their own.
+
 ## 0.32.3
 
 - **An event whose answer was lost is no longer fired a second time

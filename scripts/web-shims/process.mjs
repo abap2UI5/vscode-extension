@@ -12,3 +12,8 @@
 // directory in a browser, and no environment to read.
 export const web_process_cwd = () => "/";
 export const web_process_env = {};
+
+// The linter (0.13.1 on) reads `process.getuid` as the default of
+// privateCacheDir( ) - its theme cache. No uid in a browser: undefined is
+// what the linter already handles on Windows.
+export const web_process_getuid = undefined;

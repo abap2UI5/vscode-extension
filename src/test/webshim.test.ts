@@ -208,7 +208,7 @@ test("esbuild defines every process member the pinned linter reads", () => {
   // `process` does not exist at all in a browser worker, so an undefined
   // member is a ReferenceError rather than a missing function. The web build
   // substitutes them; anything the linter newly reads has to be added there.
-  const DEFINED = new Set(["cwd", "env"]);
+  const DEFINED = new Set(["cwd", "env", "getuid"]);
   // stdout/stderr belong to the CLI modules, which the web entry never pulls
   // in - `webcheck.ts` calls the library functions directly.
   const CLI_ONLY = new Set(["stdout", "stderr", "argv", "exit", "exitCode"]);

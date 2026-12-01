@@ -41,6 +41,7 @@ import {
 import { matchLineEndings } from "@abap2ui5/linter/fix";
 import {
   declaresApp,
+  FROZEN_APP_RULE,
   frozenBuilderOf as linterFrozenBuilderOf,
   sizeLimitRaised,
   standDownUnusedNamespaces,
@@ -342,11 +343,38 @@ export function runGate(
       if (frozen) {
         // the offset `checkAbapSource` reports: the factory call itself
         const at = text.search(new RegExp(`\\b${frozen}\\s*=>\\s*factory`, "i"));
+        /* Since linter 0.13 `checkAbapSource` judges such a class by what
+         * reads the class and not a view: the source-side rules, and for an
+         * app class the ABAP rules of FROZEN_APP_RULE. The gate mirrors
+         * that, with the same dedup - one finding per type and offset, and
+         * no `non-released-api` at the factory call this rule reports. */
+        const offset = at < 0 ? 0 : at;
+        const found: PropertyFinding[] = [
+          { type: "frozen-view-builder", value: frozen, offset },
+          ...obsoleteCcHelperFindings(text),
+        ];
+        const seen = new Set(found.map((f) => `${f.type}@${f.offset}`));
+        const add = (f: PropertyFinding): void => {
+          if (f.type === "non-released-api" && f.offset === offset) return;
+          const key = `${f.type}@${f.offset}`;
+          if (seen.has(key)) return;
+          seen.add(key);
+          found.push(f);
+        };
+        checkSourceRules(text).forEach(add);
+        if (declaresApp(text)) {
+          checkAbapRules(text, {
+            data: null,
+            minUi5,
+            rules: options.rules,
+            ...(options.classIndex ? { classIndex: options.classIndex } : {}),
+          } as Parameters<typeof checkAbapRules>[1])
+            .filter((f) => FROZEN_APP_RULE.test(f.type))
+            .forEach(add);
+        }
+        attachSourceFixes(found, text);
         return {
-          findings: settled([
-            { type: "frozen-view-builder", value: frozen, offset: at < 0 ? 0 : at },
-            ...obsoleteCcHelperFindings(text),
-          ]),
+          findings: settled(found),
           renderable: false,
           helperNote: "",
         };
