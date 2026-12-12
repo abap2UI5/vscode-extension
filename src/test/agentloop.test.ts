@@ -31,15 +31,17 @@ import { parseUnitReport, resultsOfRun } from "../unitresults";
  */
 
 const ROOT = path.join(__dirname, "..");
-const WS = "/ws";
+/* native on every platform: D:\ws\... on Windows, /ws/... elsewhere */
+const P = (posix: string): string => path.resolve(posix);
+const WS = P("/ws");
 const FOLDERS = [{ name: "app", path: WS }];
 const FILES = new Set([
-  `${WS}/src/zcl_a.clas.abap`,
-  `${WS}/src/zcl_a.clas.locals_imp.abap`,
-  `${WS}/src/zcl_a.clas.testclasses.abap`,
-  `${WS}/src/zcl_b.clas.abap`,
-  `${WS}/src/zcl_a.clas.xml`,
-  "/elsewhere/zcl_x.clas.abap",
+  path.join(WS, "src/zcl_a.clas.abap"),
+  path.join(WS, "src/zcl_a.clas.locals_imp.abap"),
+  path.join(WS, "src/zcl_a.clas.testclasses.abap"),
+  path.join(WS, "src/zcl_b.clas.abap"),
+  path.join(WS, "src/zcl_a.clas.xml"),
+  P("/elsewhere/zcl_x.clas.abap"),
 ]);
 const exists = (f: string) => FILES.has(f);
 
@@ -202,14 +204,14 @@ test("push: files are validated - one per class, inside the workspace, a class p
   assert.ok("refused" in (filesArgument([]) as object));
   assert.ok("refused" in (filesArgument(["ok", 3]) as object));
   assert.deepEqual(
-    pushTargets(["src/zcl_a.clas.abap", "src/zcl_a.clas.locals_imp.abap", `${WS}/src/zcl_b.clas.abap`], FOLDERS, exists),
-    { targets: [`${WS}/src/zcl_a.clas.abap`, `${WS}/src/zcl_b.clas.abap`] }
+    pushTargets(["src/zcl_a.clas.abap", "src/zcl_a.clas.locals_imp.abap", path.join(WS, "src/zcl_b.clas.abap")], FOLDERS, exists),
+    { targets: [path.join(WS, "src/zcl_a.clas.abap"), path.join(WS, "src/zcl_b.clas.abap")] }
   );
   assert.match(JSON.stringify(pushTargets(["src/zcl_a.clas.xml"], FOLDERS, exists)), /not an ABAP class file/);
-  assert.match(JSON.stringify(pushTargets(["/elsewhere/zcl_x.clas.abap"], FOLDERS, exists)), /outside the workspace/);
+  assert.match(JSON.stringify(pushTargets([P("/elsewhere/zcl_x.clas.abap")], FOLDERS, exists)), /outside the workspace/);
   assert.match(JSON.stringify(pushTargets(["../elsewhere/zcl_x.clas.abap"], FOLDERS, exists)), /outside the workspace/);
   assert.match(JSON.stringify(pushTargets(["src/zcl_nope.clas.abap"], FOLDERS, exists)), /does not exist/);
-  const many = Array.from({ length: MAX_PUSH_FILES + 1 }, (_, i) => `${WS}/src/zcl_${i}.clas.abap`);
+  const many = Array.from({ length: MAX_PUSH_FILES + 1 }, (_, i) => path.join(WS, "src", `zcl_${i}.clas.abap`));
   assert.match(JSON.stringify(pushTargets(many, FOLDERS, () => true)), /at most 10 classes/);
 
   const h = harness();
@@ -220,21 +222,21 @@ test("push: files are validated - one per class, inside the workspace, a class p
 
 test("resolveWorkspaceFile: relative, absolute, and multi-root paths that start with the folder's name", () => {
   const folders = [
-    { name: "app", path: "/ws/app" },
-    { name: "lib", path: "/ws/lib" },
+    { name: "app", path: P("/ws/app") },
+    { name: "lib", path: P("/ws/lib") },
   ];
-  const files = new Set(["/ws/app/src/zcl_a.clas.abap", "/ws/lib/src/zcl_l.clas.abap"]);
+  const files = new Set([P("/ws/app/src/zcl_a.clas.abap"), P("/ws/lib/src/zcl_l.clas.abap")]);
   const has = (f: string) => files.has(f);
   assert.deepEqual(resolveWorkspaceFile("lib/src/zcl_l.clas.abap", folders, has), {
-    file: "/ws/lib/src/zcl_l.clas.abap",
+    file: P("/ws/lib/src/zcl_l.clas.abap"),
     folder: folders[1],
   });
   assert.deepEqual(resolveWorkspaceFile("src/zcl_l.clas.abap", folders, has), {
-    file: "/ws/lib/src/zcl_l.clas.abap",
+    file: P("/ws/lib/src/zcl_l.clas.abap"),
     folder: folders[1],
   });
-  assert.deepEqual(resolveWorkspaceFile("/ws/app/src/zcl_a.clas.abap", folders, has), {
-    file: "/ws/app/src/zcl_a.clas.abap",
+  assert.deepEqual(resolveWorkspaceFile(P("/ws/app/src/zcl_a.clas.abap"), folders, has), {
+    file: P("/ws/app/src/zcl_a.clas.abap"),
     folder: folders[0],
   });
   assert.ok("refused" in resolveWorkspaceFile("  ", folders, has));
@@ -247,11 +249,11 @@ test("push: one entry per class with the record; a declined class stops the rest
     { kind: "declined", reason: "The user declined the push of ZCL_B." },
   ];
   const h = harness({ push: async () => outcomes.shift()! });
-  FILES.add(`${WS}/src/zcl_c.clas.abap`);
+  FILES.add(path.join(WS, "src/zcl_c.clas.abap"));
   const r = await h.call(PUSH_TOOL, {
     files: ["src/zcl_a.clas.abap", "src/zcl_b.clas.abap", "src/zcl_c.clas.abap"],
   });
-  FILES.delete(`${WS}/src/zcl_c.clas.abap`);
+  FILES.delete(path.join(WS, "src/zcl_c.clas.abap"));
   assert.equal(r.isError, undefined);
   const { results } = JSON.parse(textOf(r));
   assert.equal(results.length, 3);
@@ -275,18 +277,18 @@ test("unit tests: refused in Restricted Mode, nothing run", async () => {
 test("unit tests: what runs - one class, a folder, or the only folder", () => {
   assert.deepEqual(unitTestTarget({ file: "src/zcl_a.clas.abap" }, FOLDERS, exists), {
     cwd: WS,
-    classFile: `${WS}/src/zcl_a.clas.abap`,
+    classFile: path.join(WS, "src/zcl_a.clas.abap"),
   });
   assert.deepEqual(unitTestTarget({ file: "src/zcl_a.clas.testclasses.abap" }, FOLDERS, exists), {
     cwd: WS,
-    classFile: `${WS}/src/zcl_a.clas.testclasses.abap`,
+    classFile: path.join(WS, "src/zcl_a.clas.testclasses.abap"),
   });
   assert.match(JSON.stringify(unitTestTarget({ file: "src/zcl_b.clas.abap" }, FOLDERS, exists)), /has no test include/);
   assert.match(JSON.stringify(unitTestTarget({ file: "src/zcl_a.clas.locals_imp.abap" }, FOLDERS, exists)), /neither a class/);
   assert.deepEqual(unitTestTarget({}, FOLDERS, exists), { cwd: WS });
-  const two = [...FOLDERS, { name: "lib", path: "/lib" }];
+  const two = [...FOLDERS, { name: "lib", path: P("/lib") }];
   assert.match(JSON.stringify(unitTestTarget({}, two, exists)), /several folders.*'app', 'lib'/);
-  assert.deepEqual(unitTestTarget({ folder: "lib" }, two, exists), { cwd: "/lib" });
+  assert.deepEqual(unitTestTarget({ folder: "lib" }, two, exists), { cwd: P("/lib") });
   assert.match(JSON.stringify(unitTestTarget({ folder: "nope" }, two, exists)), /no workspace folder 'nope'/);
   assert.match(JSON.stringify(unitTestTarget({}, [], exists)), /no workspace folder/);
 });
@@ -356,7 +358,7 @@ test("unit tests: a runner line wins over the declaration, a fixture that threw 
         { cls: "zcl_a", testClass: "ltcl_main", method: "first", status: "passed", line: 8, file: "zcl_a.clas.testclasses.abap" },
         { cls: "zcl_a", testClass: "ltcl_main", method: "setup", status: "failed", fixture: true, message: "boom" },
       ],
-      includes: [{ file: "/ws/src/zcl_a.clas.testclasses.abap", text: INCLUDE }],
+      includes: [{ file: P("/ws/src/zcl_a.clas.testclasses.abap"), text: INCLUDE }],
     },
     (f) => path.relative(WS, f)
   );
@@ -370,7 +372,7 @@ test("unit tests: a runner line wins over the declaration, a fixture that threw 
 
 test("unit tests: a broken run is the error, not a pass", () => {
   const results = resultsOfRun({ kind: "spawn-failed", error: new Error("ENOENT") }, { cmd: "npx", timeoutMs: 60000 })!;
-  const report = unitTestReport({ results, includes: [{ file: "/ws/src/zcl_a.clas.testclasses.abap", text: INCLUDE }] }, (f) => f);
+  const report = unitTestReport({ results, includes: [{ file: P("/ws/src/zcl_a.clas.testclasses.abap"), text: INCLUDE }] }, (f) => f);
   assert.equal(report.ok, false);
   assert.match(String(report.error), /could not be started \(npx\): ENOENT/);
   assert.equal(report.errored, 3);
@@ -388,7 +390,7 @@ test("unit tests: a long failure text is cut", () => {
   const report = unitTestReport(
     {
       results: [{ cls: "zcl_a", testClass: "ltcl_main", method: "first", status: "failed", message: long }],
-      includes: [{ file: "/ws/src/zcl_a.clas.testclasses.abap", text: INCLUDE }],
+      includes: [{ file: P("/ws/src/zcl_a.clas.testclasses.abap"), text: INCLUDE }],
     },
     (f) => f
   );

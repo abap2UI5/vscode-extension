@@ -10,3 +10,7 @@
 # (src/test/agentvendor.test.ts). A CRLF checkout would change every hash.
 src/vendor/agent/** text eol=lf
 src/test/fixtures/agent/** text eol=lf
+
+# The vendored playground debugger is checked the same way against
+# src/vendor/playground/source.json (src/test/playgroundvendor.test.ts).
+src/vendor/playground/** text eol=lf
