@@ -69,7 +69,7 @@ const settle = () => new Promise((r) => setImmediate(r));
 
 function harness(
   files: Record<string, string>,
-  opts: { indexOf?: ClassIndexOf | null; yieldTurn?: () => Promise<void> } = {}
+  opts: { indexOf?: ClassIndexOf; yieldTurn?: () => Promise<void> } = {}
 ) {
   const disk = new Map(Object.entries(files));
   const editors = new Map<string, string>();
@@ -78,7 +78,7 @@ function harness(
   let gate: ReturnType<typeof deferred<void>> | undefined;
   let failScan = false;
   const changes: number[] = [];
-  const store = new ClassIndexStore(opts.indexOf === undefined ? factsOnly : opts.indexOf);
+  const store = new ClassIndexStore(opts.indexOf ?? factsOnly);
   const sync = new ClassIndexSync(store, {
     scan: async () => {
       scans++;
@@ -156,16 +156,6 @@ test("the index is undefined until the first scan is in, then handed out - with 
   assert.match(h.sync.stamp("file:///b"), /zcl_a/);
   h.clock.flush();
   assert.deepEqual(h.changes, [1], "no second notice for the same content");
-});
-
-test("a linter without classIndexOf: nothing is ever read, and every answer is 'no index'", async () => {
-  const h = harness({ "file:///a": cls("zcl_a") }, { indexOf: null });
-  assert.equal(h.sync.enabled, false);
-  assert.equal(h.sync.index(), undefined);
-  assert.equal(h.sync.stamp("file:///a"), "");
-  await settle();
-  assert.equal(h.scans(), 0);
-  assert.deepEqual(h.changes, []);
 });
 
 test("a disk change re-reads that file, debounced into one notice when the content moved", async () => {

@@ -34,14 +34,9 @@
  * class added, removed or renamed) re-reads other files - those that name
  * one of the classes that came or went. `classindex.test.ts` pins the
  * assembled index to a full `classIndexOf` over the same sources.
- *
- * The pinned linter may not export `classIndexOf` at all (0.8.5 does not):
- * then the store is disabled, nothing is computed, and the gate passes no
- * index - exactly what it did before.
  */
 
-import * as abapRules from "@abap2ui5/linter/abap-rules";
-import { linterExport } from "./gate";
+import { classIndexOf } from "@abap2ui5/linter/abap-rules";
 
 /** One class's entry - the shape `classIndexOf` returns. */
 export interface ClassFacts {
@@ -55,8 +50,9 @@ export type ClassIndex = Map<string, ClassFacts>;
 
 export type ClassIndexOf = (sources: string[]) => ClassIndex;
 
-/** The linter's builder, or undefined on a release that has none. */
-export const LINTER_CLASS_INDEX_OF = linterExport<ClassIndexOf>(abapRules, "classIndexOf");
+/** The linter's builder (`./abap-rules`), in the shape the store reads. */
+export const LINTER_CLASS_INDEX_OF: ClassIndexOf = (sources) =>
+  classIndexOf(sources) as unknown as ClassIndex;
 
 /** The words of a source a class name can be - the same character class the
  *  linter reads class names with (`[\w/]+`), lower-cased as it folds them. */
@@ -122,17 +118,11 @@ export class ClassIndexStore {
   private generationValue = 0;
   private signature = "";
 
-  private readonly indexOf: ClassIndexOf | null;
+  private readonly indexOf: ClassIndexOf;
 
-  /** `null` is "no builder" - the store keeps nothing (an omitted argument
-   *  is the linter's own, which may be absent too). */
-  constructor(indexOf: ClassIndexOf | null = LINTER_CLASS_INDEX_OF ?? null) {
+  /** The builder is the linter's own unless a test hands in another. */
+  constructor(indexOf: ClassIndexOf = LINTER_CLASS_INDEX_OF) {
     this.indexOf = indexOf;
-  }
-
-  /** False when the linter has no `classIndexOf` - nothing is kept then. */
-  get enabled(): boolean {
-    return this.indexOf !== null;
   }
 
   /** Bumped whenever the assembled index changed in content - what a memo of
@@ -152,9 +142,6 @@ export class ClassIndexStore {
 
   /** A file's current text. A text equal to the one held changes nothing. */
   set(key: string, text: string): void {
-    if (!this.indexOf) {
-      return;
-    }
     const previous = this.entries.get(key);
     const hash = hashOf(text);
     if (previous && (previous.text !== undefined ? previous.text === text : previous.hash === hash)) {
@@ -192,14 +179,10 @@ export class ClassIndexStore {
   }
 
   /**
-   * The assembled index, or undefined when the linter has none to offer.
-   * Recomputed only after a change, and then only for the files the change
-   * concerns.
+   * The assembled index. Recomputed only after a change, and then only for
+   * the files the change concerns.
    */
-  index(): ClassIndex | undefined {
-    if (!this.indexOf) {
-      return undefined;
-    }
+  index(): ClassIndex {
     if (!this.dirty && this.merged) {
       return this.merged;
     }
@@ -256,10 +239,10 @@ export class ClassIndexStore {
    * stamp, so editing a superclass re-judges exactly its subclasses.
    */
   depsOf(name: string | null | undefined): string {
-    const index = this.index();
-    if (!index || !name) {
+    if (!name) {
       return "";
     }
+    const index = this.index();
     const own = name.toLowerCase();
     const chain: unknown[] = [[...(index.get(own)?.outsideReads ?? [])].sort()];
     const seen = new Set<string>();
@@ -291,7 +274,7 @@ export class ClassIndexStore {
 
   private readsOf(text: string, against: string[]): Map<string, Set<string>> {
     const out = new Map<string, Set<string>>();
-    if (!this.indexOf || !against.length) {
+    if (!against.length) {
       return out;
     }
     const stubs = against.map((name) => `CLASS ${name} DEFINITION.\nENDCLASS.\n`);

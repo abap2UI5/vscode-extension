@@ -11,9 +11,7 @@ import * as linterPortable from "@abap2ui5/linter/portable";
 import {
   declaresApp,
   frozenBuilderOf,
-  LINTER_COLLECT_CONTAINER_PAGES,
   LINTER_PORTABLE,
-  LINTER_PUBLIC_READ_FROM_OUTSIDE,
   matchLineEndings,
   runGate,
   sizeLimitRaised,
@@ -22,7 +20,6 @@ import {
 } from "../gate";
 import { LINTER_CLASS_INDEX_OF } from "../classindex";
 import type { CheckOptions } from "../lintconfig";
-import { LINTER_RELEASE } from "../linterrelease";
 
 /*
  * The gate against the linter's own pipeline.
@@ -571,11 +568,10 @@ for (const fixture of DEPRECATION_FIXTURES) {
  * fix rewrites every line break), the line-keyed rules count `\r` as
  * neither content nor blank, and the fixes that insert lines have to write
  * the file's own line ending - the linter's `settle` ends with
- * `matchLineEndings` from the release after 0.8.5 on, and the gate runs the
- * same pass (`matchLineEndings` in gate.ts: the linter's when exported, its
- * port until then). The CLI side is passed through the same function, which
- * is a no-op on a linter that already ran it - so this compares the
- * pipelines, and the line-ending pass is pinned on its own below. */
+ * `matchLineEndings`, and the gate runs the same function. The CLI side is
+ * passed through it once more, which is a no-op on a result that already
+ * went through it - so this compares the pipelines, and the line-ending
+ * pass is pinned on its own below. */
 
 const crlf = (text: string): string => text.replace(/\r?\n/g, "\r\n");
 
@@ -936,16 +932,12 @@ test("a stood-down rule's waiver is unjudged, not unused - and the stand-down is
   );
 });
 
-test("a public attribute another class reads: the rules stand down, and their waiver is unjudged", (t) => {
-  /* From the release after 0.8.5 on, checkAbapSource stands the two
-   * public-attribute rules down for a class whose public attributes another
-   * class of the run reads (`publicReadFromOutside` over the class index) -
-   * and tells applyDirectives so, or the waiver that used to be needed would
-   * turn into an unused-directive the moment the index arrived. */
-  if (!LINTER_PUBLIC_READ_FROM_OUTSIDE || !LINTER_CLASS_INDEX_OF) {
-    t.skip("the pinned linter has no publicReadFromOutside / classIndexOf");
-    return;
-  }
+test("a public attribute another class reads: the rules stand down, and their waiver is unjudged", () => {
+  /* checkAbapSource stands the two public-attribute rules down for a class
+   * whose public attributes another class of the run reads
+   * (`publicReadFromOutside` over the class index) - and tells
+   * applyDirectives so, or the waiver that used to be needed would turn
+   * into an unused-directive the moment the index arrived. */
   const popup = `CLASS zcl_px_popup DEFINITION PUBLIC FINAL CREATE PUBLIC.
   PUBLIC SECTION.
     INTERFACES z2ui5_if_app.
@@ -1084,15 +1076,10 @@ test("the rules the round-seven inputs feed are reachable through the gate", () 
       }).findings.map((f) => f.type)
     );
   const known = new Set<string>(RULES);
-  let judged = 0;
-  /* Each rule only where the installed linter has it - at the pin they arrive
-   * with the next release; against the linter's branch this is what fails
-   * first, with the rule's name, when an input stops reaching it. */
+  /* Every rule here ships with the pinned linter; one it renames or drops
+   * fails with its name rather than turning the check into a no-op. */
   const expect = (rule: string, source: string, why: string, options: Partial<CheckOptions> = {}) => {
-    if (!known.has(rule)) {
-      return;
-    }
-    judged++;
+    assert.ok(known.has(rule), `the linter no longer has ${rule} - update this test`);
     assert.ok(typesOf(source, options).has(rule), `${rule} is missing - ${why}`);
   };
   expect("rows-hidden-by-visible", ROWS_VISIBLE, "sizeLimitRaised is not reaching checkNodes");
@@ -1101,12 +1088,10 @@ test("the rules the round-seven inputs feed are reachable through the gate", () 
     ABAP_FIXTURES["the same rows, with the raise only in a comment"],
     "a raise written in a comment counted as one"
   );
-  if (known.has("rows-hidden-by-visible")) {
-    assert.ok(
-      !typesOf(ABAP_FIXTURES["the same rows, with the size limit raised"]).has("rows-hidden-by-visible"),
-      "rows-hidden-by-visible fired for a class that raises the size limit"
-    );
-  }
+  assert.ok(
+    !typesOf(ABAP_FIXTURES["the same rows, with the size limit raised"]).has("rows-hidden-by-visible"),
+    "rows-hidden-by-visible fired for a class that raises the size limit"
+  );
   expect(
     "enum-bound-to-initial-field",
     ABAP_FIXTURES["an enum bound to a field the start path leaves initial (linter fixture startpath)"],
@@ -1117,21 +1102,13 @@ test("the rules the round-seven inputs feed are reachable through the gate", () 
     NAV_PAGE_FIELD,
     "containerPages (collectContainerPages) is not reaching checkAbapRules"
   );
-  if (LINTER_PORTABLE) {
-    expect(
-      "portable-app",
-      linterFixture("portablebad.clas.abap"),
-      "the portable profile is not where the gate reads it (esbuild.js copies " +
-        "data/portable-v1.json into the extension root's data/)",
-      { rules: PORTABLE_ON }
-    );
-  }
-  // the release that brings the start-path rules brings the container pages
-  // too - a linter with the rules and without the export is wired wrong here
-  if (known.has("navigation-lost-on-rebuild")) {
-    assert.ok(LINTER_COLLECT_CONTAINER_PAGES, "the linter has navigation-lost-on-rebuild but no collectContainerPages");
-    assert.ok(judged >= 4, `only ${judged} of the round-seven rules were judged`);
-  }
+  expect(
+    "portable-app",
+    linterFixture("portablebad.clas.abap"),
+    "the portable profile is not where the gate reads it (esbuild.js copies " +
+      "data/portable-v1.json into the extension root's data/)",
+    { rules: PORTABLE_ON }
+  );
 });
 
 /* --- the stand-ins ---------------------------------------------------------
@@ -1161,25 +1138,24 @@ test("the stand-ins for linter exports: the gate calls the linter's own", () => 
   assert.equal(linterCheck.frozenBuilderOf("z2ui5_cl_ui5_view_builder=>factory( )"), null);
 });
 
-test("the stand-ins for linter exports: gone with the bump", () => {
-  /* Stand-ins that wait for the NEXT release (feature-detected exports, the
-   * require of `./portable`, the line-ending port): harmless while the pin is
-   * 0.8.5 - including a test run against the linter's branch, which still
-   * says 0.8.5 - and dead code the moment it is not. LINTER_PIN is stamped
-   * from package-lock.json, so this fails on the bump's own pull request. */
-  const BUMP_FROM = "0.8.5";
-  if (LINTER_RELEASE.version === BUMP_FROM) {
-    return;
-  }
-  const gate = fs.readFileSync(path.join(__dirname, "..", "src", "gate.ts"), "utf8");
+test("the stand-ins for linter exports: none left", () => {
+  /* The stand-ins that waited for a release after 0.8.5 - the feature
+   * detection of exports by name (`linterExport`), the require of
+   * `./portable`, the line-ending port, the start-path shape - are gone: the
+   * pinned linter exports every original, and the gate imports it. One
+   * creeping back in fails here. */
+  const sources = ["gate.ts", "classindex.ts"].map((f) =>
+    fs.readFileSync(path.join(__dirname, "..", "src", f), "utf8")
+  );
   for (const stale of [
+    "linterExport",
     'require("@abap2ui5/linter/portable")',
     "matchLineEndingsPort",
     "interface StartPath",
   ]) {
     assert.ok(
-      !gate.includes(stale),
-      `the pin moved past ${BUMP_FROM}: replace the stand-in \`${stale}\` in gate.ts with the linter's export (see its BUMP notes)`
+      !sources.some((text) => text.includes(stale)),
+      `the stand-in \`${stale}\` is back - import the linter's own export instead`
     );
   }
 });

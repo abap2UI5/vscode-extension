@@ -555,7 +555,7 @@ Facts an agent cannot see from the code but will trip over:
 
 - **The linter is the npm release `@abap2ui5/linter`, pinned to an EXACT
   version — and its release commit is recorded next to it.** `package.json`
-  carries `"@abap2ui5/linter": "0.8.5"` (no caret: the bundle SHIPS this
+  carries `"@abap2ui5/linter": "0.13.2"` (no caret: the bundle SHIPS this
   release, so what a fresh install resolves must be what the tests ran
   against), `package-lock.json` the registry tarball for `npm ci`, and the
   `linterRelease` block in `package.json` the commit that version was
@@ -631,19 +631,17 @@ Facts an agent cannot see from the code but will trip over:
   (`frameworkrelease.test.ts` pins that it reaches the rule). The XML branch runs `checkIcons`
   through the linter's `./icons` export (there was a time it could not, and
   the same file was judged differently by the editor and by CI).
-  Two inputs of the linter's pipeline arrive with the release AFTER the
-  pinned 0.8.5 and are wired already, behind `linterExport( )` (a namespace
-  lookup by name - a named import of a missing export would not bundle): the
-  cross-file `classIndex` `checkFiles` builds over a run (`classindex.ts`
-  assembles the same index over the workspace) and the `matchLineEndings`
-  pass `settle` ends with (until then `gate.ts` runs a port of it, pinned to
-  the linter's behaviour in `gate.parity.test.ts`, whose fixtures run as
-  CRLF too). Both switch on with the bump, without an edit here; after it,
-  the port is dead code (the test compares the two while both exist). A
-  third, `publicReadFromOutside`, stands the two public-attribute rules down
-  for a class another class reads, the same way.
+  The cross-file inputs are plain imports of the pinned release: the
+  `classIndex` `checkFiles` builds over a run (`classIndexOf`;
+  `classindex.ts` assembles the same index over the workspace), the
+  `matchLineEndings` pass `settle` ends with (the `gate.parity.test.ts`
+  fixtures run as CRLF too), and `publicReadFromOutside`, which stands the
+  two public-attribute rules down for a class another class reads. They
+  used to sit behind a lookup of the export by name, for a pin (0.8.5) that
+  did not have them yet; "the stand-ins for linter exports: none left" in
+  `gate.parity.test.ts` fails if such a lookup comes back.
   The `settle` step is copied WHOLE, not just its calls: `applyDirectives`
-  takes `{ rules, file, ran, stoodDown }` (0.8.5 already does) - the rules
+  takes `{ rules, file, ran, stoodDown }` - the rules
   block for the directives' own findings (`unused-directive`,
   `unknown-directive-rule`), which rules ran, and which stood down on the
   source. The gate passed none of them for six releases, so a repository
@@ -662,23 +660,19 @@ Facts an agent cannot see from the code but will trip over:
   `collectFiles` collects (pinned to it in `checkcore.test.ts`), and
   `CheckOptions` carries `properties` and `allClasses`. The preview and the
   mock generator ask `isViewSource` instead: a viewless app has nothing to
-  render. More inputs of the next release are wired the same way: the
-  start-path model per document (`initModel` / `initModelShape` /
-  `initialFields` off `prepareAbap`), `sizeLimitRaised`, `containerPages`
-  (`collectContainerPages`, feature-detected) and the opt-in `portable-app`
-  (`./portable`, which the pinned typings do not declare: `gate.ts`
-  `require`s it, and `esbuild.js`'s `absentLinterExports` plugin resolves a
-  subpath the installed release does not export to an empty module, so no
-  unresolved `require` is left for node to satisfy from some other
-  `node_modules` at runtime; its profile `data/portable-v1.json` is copied
-  like `icons.json` and seeded into the web shim). Where no leaf subpath
-  exports the original (`declaresApp`, `VIEWLESS_APP_RULE`, the
-  `sizeLimitRaised` expression), `gate.ts` ports it, and "the stand-ins for
-  linter exports" in `gate.parity.test.ts` pin each port to the installed
-  `lib/index.mjs`, fail once a leaf module exports the original, and fail
-  on the bump's own pull request while a stand-in that waits for the next
-  release (the `./portable` require, `StartPath`, `matchLineEndingsPort`)
-  is still there.
+  render. More inputs are passed the same way: the start-path model per
+  document (`initModel` / `initModelShape` / `initialFields` off
+  `prepareAbap`), `sizeLimitRaised`, `containerPages`
+  (`collectContainerPages`) and the opt-in `portable-app` (`./portable`; its
+  profile `data/portable-v1.json` is copied like `icons.json` and seeded
+  into the web shim). `declaresApp`, `VIEWLESS_APP_RULE`, `sizeLimitRaised`
+  and `standDownUnusedNamespaces` come from the linter's `./check`; "the
+  stand-ins for linter exports" in `gate.parity.test.ts` pin that the gate
+  hands on the originals and that no port comes back. `esbuild.js`'s
+  `absentLinterExports` plugin (empty list at the pin) is there for the next
+  subpath a release adds: it resolves one the installed release does not
+  export to an empty module, so no unresolved `require` is left for node to
+  satisfy from some other `node_modules` at runtime.
   One known difference is left on purpose: CI's class index covers the
   files of the RUN (`checkFiles` builds it from what `collectFiles`
   collected), the editor's every class of the workspace - a non-app helper
@@ -689,7 +683,8 @@ Facts an agent cannot see from the code but will trip over:
   run" is the half to fix.
   Run `npm test` against a linter checkout before a bump (a copy of this
   tree with `node_modules/@abap2ui5/linter` linked to `git archive` of the
-  linter's branch): the parity tests that skip at the pin run there.
+  linter's branch): the parity tests show there what the next release
+  changes.
 - **The rule reference is coupled by URL, not by import.** Every diagnostic's
   code links to `https://abap2ui5.github.io/linter/#<rule-id>`, which the
   linter's `generate-rules-page` emits one anchor per rule for. The rule ids
