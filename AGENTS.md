@@ -219,8 +219,10 @@ not committed.
 `colors.ts`, `xmltoabap.ts`, `propedit.ts`, `propform.ts`, `propbind.ts`, `propchild.ts`, `navmap.ts`, `mcprpc.ts`, `chattools.ts`, `examples.ts`,
 `catalogue.ts`, `agentapps.ts` (and the vendored `src/vendor/agent/`),
 `abapscan.ts`, `appindex.ts`, `classindex.ts`, `classindexsync.ts`, `sharedscan.ts`, `sourcecache.ts`, `checkschedule.ts`, `settings.ts`, `linterrelease.ts`, `text.ts`,
-`configcore.ts` (which must stay free of `path` too - the web bundle's shim
-does not implement it), `renamewires.ts`, `extractview.ts`, `annotations.ts`, `openlink.ts`, `browsertools.ts`,
+`configcore.ts` (which stays free of `path` too: it works on the
+'/'-separated paths a workspace URI carries in both builds, which node's
+`path` on Windows would not keep - the web shim, `scripts/web-shims/path.js`,
+is a full POSIX `path` by now), `renamewires.ts`, `extractview.ts`, `annotations.ts`, `openlink.ts`, `browsertools.ts`,
 `abbreviation.ts`, `connectcheck.ts`, `certtrust.ts`, `unread.ts`, `frameworkrelease.ts`, `linterdrift.ts`, `handlerstub.ts`, `mockgen.ts`, `agentsetup.ts`,
 `unitrunner.ts`, `unitdiscovery.ts`, `unitresults.ts`, `pushflow.ts`, `agentloop.ts`, `localbackend.ts`, `localdebug.ts`, `localdebug-host.ts` (and the vendored `src/vendor/playground/`), `report2cloud.ts`, `report2ui5install.ts`, `report.ts`, `logon.ts`, `browserlogon.ts`, `cdp.ts`, `clientcert.ts`, `oauth.ts`, `oauthflow.ts`, `roundtrips.ts`, `adtwrite.ts`, `adtmessages.ts`, `baselinefile.ts`, `repolayout.ts`, `systemprofile.ts`, `web/linterdata.ts`, `web/startup.ts`,
 `proxy.ts` with its parts `proxyadt.ts`, `proxyhtml.ts`, `proxybody.ts` and `proxyheaders.ts`, `authstrategy.ts`, `previewcore.ts`, `activationwatch.ts`, `languagecore.ts`,
@@ -375,8 +377,8 @@ identity (see Conventions).
   (`appclasses.ts`), the class index (`classindexsync.ts`), the apps tree
   (built from the former) and the UI5 snapshot (`snapshot.ts`, read at the
   first gate or completion) all wait for the first ABAP document, the first
-  check or the first ask. What activation still does: loads the bundle (0.62
-  MB - the render gate's `tar` and the vendored agent client are bundles of
+  check or the first ask. What activation still does: loads the bundle (~1.0
+  MB production build at 0.33.0 - the render gate's `tar` and the vendored agent client are bundles of
   their own, loaded on first use), creates the session's channels and status item and the
   (empty) test controller - `testexplorer.ts` searches for test includes only when the Testing
   view asks -, reads the 1.5 KB
@@ -986,9 +988,9 @@ Facts an agent cannot see from the code but will trip over:
   with write permissions and `BUMP_PR_TOKEN`, which applies it and opens
   the pull request - and runs no npm.
 - **The `.vsix` size is a gate, not just a number.** `ci.yml` prints the
-  package size and its file list and fails above `MAX_VSIX_MB`. 0.25.1 packages
-  to ~457 KB, so the 5 MB limit is an order of magnitude of headroom for the
-  linter's `properties.json` drifting with the weekly pin — it exists to catch
+  package size and its file list and fails above `MAX_VSIX_MB`. 0.33.0 packages
+  to ~1.1 MB, so the 5 MB limit is several times the package as headroom for
+  the linter's `properties.json` drifting with the weekly pin — it exists to catch
   an accident (a test bundle, a downloaded VS Code, a `node_modules` tree),
   which is exactly how `dist/web/test.js` used to end up in locally built
   packages before `.vscodeignore` excluded it.

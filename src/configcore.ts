@@ -15,9 +15,10 @@ import type { CheckOptions, SettingsOptions } from "./lintconfig";
  * defect this exists to prevent: an editor that checks against something CI
  * does not.
  *
- * Kept `fs`-free AND `path`-free on purpose. The web bundle aliases both to
- * shims that throw, so anything reached from `webcheck.ts` must do its own
- * string work on the '/'-separated paths a workspace URI carries.
+ * Kept `fs`-free AND `path`-free on purpose. The web bundle's `fs` is a
+ * shim that throws for every file not seeded, and the paths here are the
+ * '/'-separated ones a workspace URI carries in both builds - node's `path`
+ * on Windows would not keep them so - so the string work is done here.
  */
 
 /** Config file names, in the linter's own discovery order. */
