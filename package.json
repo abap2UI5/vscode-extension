@@ -48,7 +48,7 @@
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": "limited",
-      "description": "The view check, the MCP server, the report converter and the browser logon can be told which program to start, one setting allows AI agents to operate apps on the system as you and one decides whether each of their steps is put to you first, one lets the auth proxy accept every unverified TLS certificate and one decides which build of the render gate is downloaded. Those settings are read from your user settings only, so a repository cannot point them at something else. The launch settings, which decide the host F9 and the credential prompt talk to, and the switch that turns the render gate on are ignored from the workspace in Restricted Mode; a trusted workspace can set them, so a team can share its systems in the repository - and the render gate does not run in Restricted Mode at all. The MCP server, the unit-test runner and the report converter do start processes (the runner does not start at all in Restricted Mode: the tests are the repository's code), which is why this is limited rather than unconditional.",
+      "description": "The view check, the MCP server, the report converter and the browser logon can be told which program to start, one setting allows AI agents to operate apps on the system as you and one decides whether each of their steps is put to you first, one whether you are asked before a class's source goes into the address of a browser tool, one lets the auth proxy accept every unverified TLS certificate and one decides which build of the render gate is downloaded. Those settings are read from your user settings only, so a repository cannot point them at something else. The launch settings, which decide the host F9 and the credential prompt talk to, and the switch that turns the render gate on are ignored from the workspace in Restricted Mode; a trusted workspace can set them, so a team can share its systems in the repository - and the render gate does not run in Restricted Mode at all. The MCP server, the unit-test runner and the report converter do start processes (the runner does not start at all in Restricted Mode: the tests are the repository's code), which is why this is limited rather than unconditional.",
       "restrictedConfigurations": [
         "abap2ui5.viewCheck.command",
         "abap2ui5.mcp.command",
@@ -58,6 +58,7 @@
         "abap2ui5.agent.enableAppTools",
         "abap2ui5.agent.confirmActions",
         "abap2ui5.agent.enablePush",
+        "abap2ui5.browserTools.confirm",
         "abap2ui5.report2cloud.path",
         "abap2ui5.viewCheck.render",
         "abap2ui5.viewCheck.rollingBundle",
@@ -209,6 +210,24 @@
         "category": "abap2UI5",
         "title": "Convert XML View to Builder Chain",
         "icon": "$(arrow-swap)"
+      },
+      {
+        "command": "abap2ui5.openInPlayground",
+        "category": "abap2UI5",
+        "title": "Open in Browser Playground",
+        "icon": "$(globe)"
+      },
+      {
+        "command": "abap2ui5.openInLayoutEditor",
+        "category": "abap2UI5",
+        "title": "Open in Layout Editor",
+        "icon": "$(layout)"
+      },
+      {
+        "command": "abap2ui5.copyShareLink",
+        "category": "abap2UI5",
+        "title": "Copy Share Link (Browser Playground)",
+        "icon": "$(link)"
       },
       {
         "command": "abap2ui5.showNavMap",
@@ -627,6 +646,18 @@
         {
           "command": "abap2ui5.copyDiagnostics",
           "when": "!isWeb"
+        },
+        {
+          "command": "abap2ui5.openInPlayground",
+          "when": "editorLangId == abap"
+        },
+        {
+          "command": "abap2ui5.openInLayoutEditor",
+          "when": "editorLangId == abap"
+        },
+        {
+          "command": "abap2ui5.copyShareLink",
+          "when": "editorLangId == abap"
         }
       ],
       "editor/title": [
@@ -639,6 +670,21 @@
           "command": "abap2ui5.activate",
           "when": "resourceLangId == abap && !isWeb && (resourceScheme == adt || resourceScheme == file && resourceFilename =~ /\\.clas\\.(locals_def\\.|locals_imp\\.|testclasses\\.)?abap$/i)",
           "group": "navigation@2"
+        },
+        {
+          "command": "abap2ui5.openInPlayground",
+          "group": "abap2ui5_browser@1",
+          "when": "resourceLangId == abap && (resourceFilename =~ /\\.clas\\.abap$/i || resourceScheme == adt)"
+        },
+        {
+          "command": "abap2ui5.openInLayoutEditor",
+          "group": "abap2ui5_browser@2",
+          "when": "resourceLangId == abap && (resourceFilename =~ /\\.clas\\.abap$/i || resourceScheme == adt)"
+        },
+        {
+          "command": "abap2ui5.copyShareLink",
+          "group": "abap2ui5_browser@3",
+          "when": "resourceLangId == abap && (resourceFilename =~ /\\.clas\\.abap$/i || resourceScheme == adt)"
         }
       ],
       "view/title": [
@@ -784,6 +830,21 @@
           "command": "abap2ui5.migrateReport",
           "group": "4_edit@4",
           "when": "!isWeb && resourceFilename =~ /\\.prog\\.abap$/i"
+        },
+        {
+          "command": "abap2ui5.openInPlayground",
+          "group": "5_browser@1",
+          "when": "resourceLangId == abap && (resourceFilename =~ /\\.clas\\.abap$/i || resourceScheme == adt)"
+        },
+        {
+          "command": "abap2ui5.openInLayoutEditor",
+          "group": "5_browser@2",
+          "when": "resourceLangId == abap && (resourceFilename =~ /\\.clas\\.abap$/i || resourceScheme == adt)"
+        },
+        {
+          "command": "abap2ui5.copyShareLink",
+          "group": "5_browser@3",
+          "when": "resourceLangId == abap && (resourceFilename =~ /\\.clas\\.abap$/i || resourceScheme == adt)"
         }
       ],
       "explorer/context": [
@@ -1194,6 +1255,12 @@
           "default": false,
           "scope": "machine",
           "markdownDescription": "Allow the **abap2UI5 System** MCP server's `push_and_activate` tool: an AI agent pushes class files on disk to the **real** active system and activates them, **as the configured user** - the same Push and Activate as Ctrl+F3, with the same questions: the first push of a class to a system, every later one while `#abap2ui5.agent.confirmActions#` is on, a push over a change made on the server since, and the transport request are put to you in a dialog. Refused on a production system and in Restricted Mode. Off by default; while it is off the tool stays listed and answers with how to allow it, sending nothing. User settings only: a workspace cannot turn it on."
+        },
+        "abap2ui5.browserTools.confirm": {
+          "type": "boolean",
+          "default": true,
+          "scope": "machine",
+          "markdownDescription": "Ask before **Open in Browser Playground** and **Open in Layout Editor** put a class's source into the address of a page on abap2ui5.github.io. The page reads it in the browser and sends it to no server, but the link lands in the browser's history - and app source may be confidential. **Open, Don't Ask Again** in that dialog turns this off. On by default. User settings only: a workspace cannot turn it off. *Copy Share Link* never asks: it only copies."
         },
         "abap2ui5.mcp.command": {
           "type": "string",

@@ -120,7 +120,24 @@ https://host:44300/sap/bc/z2ui5?app_start={class}&sap-client=100
   together with, Find All References (Shift+F12) listing the same places, and
   a navigation map of the workspace's apps.
 - **Open a class from a link**: `vscode://abap2ui5.abap2ui5/open?code=…`
-  or `?src=<raw GitHub URL>` opens the class unsaved, ready for F9.
+  or `?src=<raw GitHub URL>` opens the class unsaved, ready for F9 - the
+  link the browser tools' *Export ▾ Open in… ▸ VS Code* writes.
+- **And back to the browser tools**: *Open in Browser Playground* and *Open
+  in Layout Editor* (editor title `…` menu and the editor's abap2UI5
+  context menu on a `.clas.abap`, desktop and vscode.dev) open the class in
+  the [playground](https://abap2ui5.github.io/browser-playground/) - with
+  its `locals_def` / `locals_imp` / `testclasses` includes beside it - or
+  the [layout editor](https://abap2ui5.github.io/browser-layout-editor/);
+  *Copy Share Link* puts the playground link in the clipboard. The source
+  travels in the link itself, in the playground's share format (`#2…`;
+  `#playground=2…` for the layout editor): read in the browser, sent to no
+  server, but it ends up in the browser's history, so the first open asks
+  (`abap2ui5.browserTools.confirm`, user settings only). A link longer than
+  32,000 characters is never cut: when GitHub serves the class exactly as it
+  is in the editor (pushed, public, unchanged), the tool fetches it from
+  there (`?src=<raw URL>`, the class alone), otherwise the command says
+  why and stops. On Windows, a link over 2,000 characters is offered for the
+  clipboard first, because the shell may not hand it to the browser.
 - **Templates**: *New App from Template* is a gallery of linter-clean
   skeletons; *New Project from Template* writes a whole
   [app-template](https://github.com/abap2UI5/app-template) project - the
@@ -485,6 +502,9 @@ reference is generated from `package.json` with `npm run commands`, and
 | Show Roundtrip | `abap2ui5.showRoundtrip` |  |
 | Replay Roundtrip | `abap2ui5.replayRoundtrip` |  |
 | Convert XML View to Builder Chain | `abap2ui5.convertXml` |  |
+| Open in Browser Playground | `abap2ui5.openInPlayground` |  |
+| Open in Layout Editor | `abap2ui5.openInLayoutEditor` |  |
+| Copy Share Link (Browser Playground) | `abap2ui5.copyShareLink` |  |
 | Show App Navigation Map | `abap2ui5.showNavMap` |  |
 | Open Project on GitHub | `abap2ui5.openHomepage` |  |
 | Check Views (Static) | `abap2ui5.checkViews` |  |
@@ -561,6 +581,7 @@ when the two drift apart.
 | `abap2ui5.agent.enableAppTools` | `false` | Allow the **abap2UI5 System** MCP server's app tools (`app_list`, `app_start`, `app_describe`, `app_act`) to operate abap2UI5 apps on the **real** active system: an AI agent fills fields and fires events through the abap2UI5 JSON protocol, **as the configured user** - an event runs for real and may save, post or delete data. Off by default; while it is off the tools stay listed and answer with how to allow them, sending nothing. User settings only: a workspace cannot turn it on. |
 | `abap2ui5.agent.confirmActions` | `true` | Ask before every acting step of the **abap2UI5 System** MCP server's app tools (see `abap2ui5.agent.enableAppTools`): each event an AI agent fires with `app_act`, the first `app_start` of a class, and every `push_and_activate` after the first push of a class (see `abap2ui5.agent.enablePush`), opens a dialog naming the system, the class, the event, its arguments and the values sent with it - **Allow**, **Allow for This Session** (that class on that system, until the window closes) or **Deny**. Deny, or no answer within two minutes, tells the agent that you declined, and nothing is sent. On by default. User settings only: a workspace cannot turn it off. |
 | `abap2ui5.agent.enablePush` | `false` | Allow the **abap2UI5 System** MCP server's `push_and_activate` tool: an AI agent pushes class files on disk to the **real** active system and activates them, **as the configured user** - the same Push and Activate as Ctrl+F3, with the same questions: the first push of a class to a system, every later one while `abap2ui5.agent.confirmActions` is on, a push over a change made on the server since, and the transport request are put to you in a dialog. Refused on a production system and in Restricted Mode. Off by default; while it is off the tool stays listed and answers with how to allow it, sending nothing. User settings only: a workspace cannot turn it on. |
+| `abap2ui5.browserTools.confirm` | `true` | Ask before **Open in Browser Playground** and **Open in Layout Editor** put a class's source into the address of a page on abap2ui5.github.io. The page reads it in the browser and sends it to no server, but the link lands in the browser's history - and app source may be confidential. **Open, Don't Ask Again** in that dialog turns this off. On by default. User settings only: a workspace cannot turn it off. *Copy Share Link* never asks: it only copies. |
 | `abap2ui5.mcp.command` | `""` | Command that starts the MCP server. Leave empty for the default: a local checkout under `abap2ui5.mcp.reposRoot` when present, otherwise `npx --yes -p @abap2ui5/mcp-server abap2ui5-mcp`. |
 | `abap2ui5.mcp.reposRoot` | `""` | Folder containing the checkouts the MCP server orchestrates (`abap2UI5`, `samples-controls`, `samples`, `samples-stack`, and optionally `linter`, `mcp-server`, `abap-cloud-gui`). The matching `A2UI5_HOME` / `SAMPLES_CONTROLS_HOME` / `SAMPLES_HOME` / `SAMPLES_STACK_HOME` / `AI_VIEW_CHECK_HOME` / `ABAP_CLOUD_GUI_HOME` environment variables are passed to the server, and local `mcp-server` / `linter` checkouts found here are preferred over downloading via npx. |
 | `abap2ui5.report2cloud.path` | `""` | Folder of an [abap-cloud-gui](https://github.com/abap2UI5-addons/abap-cloud-gui) checkout (with `npm ci` done) whose converter *"abap2UI5: Migrate Classic Report to abap2UI5"* runs - report2UI5 in `tools/report2ui5`, or report2cloud in `tools/report2cloud` in a checkout of the addon's 1.0.0; it is not on npm. Leave empty to use the checkout `ABAP_CLOUD_GUI_HOME` names, the variable the MCP server's `migrate_report` reads for the same purpose, or else the copy *"abap2UI5: Install Report Converter"* downloaded. |

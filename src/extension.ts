@@ -39,6 +39,7 @@ import { registerOpenLink } from "./openlinkview";
 import { registerNewApp, registerNewProject } from "./wizard";
 import { registerAgentSetup } from "./agentsetupview";
 import { registerConvert } from "./convert";
+import { registerBrowserTools } from "./browsertoolsview";
 import { registerNavMap } from "./navview";
 import { registerPropertyEditor } from "./propview";
 import { takeScreenshot } from "./screenshot";
@@ -817,6 +818,7 @@ export function activate(context: vscode.ExtensionContext): void {
   registerNewProject(context);
   registerAgentSetup(context);
   registerConvert(context, log);
+  registerBrowserTools(context, log);
   registerNavMap(context, log);
   registerPropertyEditor(context, log);
   registerViewCheck(context, log, showLog);

@@ -45,6 +45,22 @@
     the whole `src/` without a system - the runner the Testing view uses -
     and answers per test method with its status, message, file and line.
     Refused in Restricted Mode.
+- **Open in Browser Playground, Open in Layout Editor, Copy Share Link.** The
+  browser tools could hand a class to VS Code, but VS Code could not hand it
+  back. Three new commands on a `.clas.abap` (editor title `…` menu, the
+  editor's abap2UI5 context menu, the palette - on the desktop and on
+  vscode.dev) open the class in the abap2UI5 playground (with its local
+  classes, local types and unit tests beside it) or in the layout editor, or
+  copy the playground's share link. The source travels inside the link, in
+  the format the tools' own share links use: it is read in your browser and
+  sent to no server, but it lands in the browser's history - so the first
+  open asks, and *Open, Don't Ask Again* turns the question off
+  (`abap2ui5.browserTools.confirm`, which a workspace cannot change). A class
+  too long for a link (over 32,000 characters of link) is never cut: when
+  GitHub serves it exactly as it is in the editor, the tool fetches it from
+  GitHub instead; otherwise the command tells you why it cannot.
+  A namespaced class opens in the layout editor only - the playground runs
+  classes with a plain name.
 
 ## 0.33.0
 
