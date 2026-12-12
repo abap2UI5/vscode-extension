@@ -124,6 +124,21 @@ test("the vendored folders hold nothing the record does not know", () => {
   }
 });
 
+test("the README links the snapshot contract at the vendored commit", () => {
+  // scripts/vendor-agent.mjs moves the link with the pin; a link at another
+  // commit documents a client the extension does not run
+  const readme = fs.readFileSync(path.join(ROOT, "README.md"), "utf8");
+  const commits = [
+    ...readme.matchAll(
+      /https:\/\/github\.com\/abap2UI5\/mcp-server\/blob\/([0-9a-f]{40})\/docs\/agent-snapshot\.md/g
+    ),
+  ].map((m) => m[1]);
+  assert.ok(commits.length >= 1, "README.md links docs/agent-snapshot.md at a commit");
+  for (const commit of commits) {
+    assert.equal(commit, RECORD.commit, "re-run `npm run agent-vendor` instead of editing the link");
+  }
+});
+
 // ------------------------------------------------------- the parsers ----
 
 test("viewxml: namespaces, bindings, expressions and wires", () => {
@@ -290,7 +305,7 @@ test("a selection dialog is a table and its confirm is the pick, row-valued para
   // ${$parameters>/selectedItem}.getBindingContext().getPath() of the picked row
   assert.deepEqual(f4.sent[4].S_FRONT.T_EVENT_ARG, ["/MR_VIEW/*/0"]);
   // the '*' node of a data reference carries the __delta (abap2UI5 #3026,
-  // mcp-server #73) - shipped whole, a windowed table's edit is dropped
+  // mcp-server #73)
   assert.deepEqual(f4.sent[4].MODEL, { MR_VIEW: { "*": { __delta: { 0: { ZZSELKZ: true } } } } });
   assert.equal(f4.snaps[4].fields.find((f: { name: string }) => f.name === "P_PLANT")?.value, "3000");
 });
@@ -316,18 +331,13 @@ test("protocol 3 (abap2UI5 1.151.0 on) is read: VIEWS in slot order, ACTIONS as 
   assert.equal(protocolOf({ S_FRONT: {} }), 2, "a backend older than the field");
 });
 
-test("the app-driven window of protocol 3 names the app's event, MORE / SORT / FILTER with both parts", async () => {
-  const win = await run("window-agent-p3");
-  assert.deepEqual(win.sent[1].S_FRONT.T_EVENT_ARG, ["/ROWS", "ROWS", "MORE", "5", "5"]);
-  assert.deepEqual(win.sent[2].S_FRONT.T_EVENT_ARG, [
-    "/ROWS",
-    "ROWS",
-    "FILTER",
-    "0",
-    "5",
-    JSON.stringify([{ PATH: "DUE", DESCENDING: true }]),
-    JSON.stringify([[["STATUS", "EQ", "OPEN", null]]]),
-  ]);
+test("MODEL.__WINDOW of a backend up to 1.152.0 is ignored: no total, no window, never sent back", async () => {
+  // abap2UI5 removed window_bind_tab after 1.152.0 and the client followed;
+  // cgui-f4-06 was recorded on 1.149.0, its value help bound with it
+  const f4 = await run("cgui-f4-06");
+  assert.ok(f4.sent.every((b) => !b.MODEL || !("__WINDOW" in (b.MODEL as object))));
+  assert.ok(f4.snaps[2].tables.every((t) => !("total" in t) && !("window" in t)));
+  assert.ok(!JSON.stringify(f4.snaps).includes("__WINDOW"));
 });
 
 test("a response of a protocol the client does not read is refused whole", async () => {

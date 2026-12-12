@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **The agent app tools follow abap2UI5's removal of windowed tables.**
+  abap2UI5 removed `window_bind_tab( )` after 1.152.0, and the agent client
+  the extension takes from the abap2UI5 MCP server dropped it with it - now
+  vendored at that server's current main. `app_act` no longer takes
+  `window` and refuses a call that still sends it (nothing is sent), and a
+  table's snapshot carries no `total` and no `window`: it is the rows the
+  model holds. A system on abap2UI5 1.149.0 to 1.152.0 keeps working - its
+  windowed tables show the rows the response carried. The README's link to
+  the snapshot contract now names the commit the extension actually runs.
 - **The `deprecatedAt` of a repository's `abap2ui5lint.jsonc` is honoured.**
   The linter and CI report what was deprecated between the UI5 floor and that
   release as `deprecated-after-target`; the editor ignored the key and never

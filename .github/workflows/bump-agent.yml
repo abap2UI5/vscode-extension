@@ -15,10 +15,17 @@
 # A new mcp-server commit that touched none of the vendored files would only
 # move the commit in every header and in source.json; the regenerate step
 # skips that case, so a PR here always carries a change of the client, its
-# parsers or its fixtures. A RED run means the new copy does not fit this
-# repository as it is (an export changed shape, a recorded session no longer
-# replays): re-vendor by hand (`npm run agent-vendor -- <checkout> --ref
-# <commit>`) and update the .d.ts, the tests or src/agentapps.ts with it.
+# parsers or its fixtures. The script also moves the README's link to
+# mcp-server's docs/agent-snapshot.md to the new commit.
+#
+# A RED gate means the new copy does not fit this repository as it is (an
+# export changed shape, a recorded session no longer replays). That used to
+# end as a red run and nothing else - the pin stayed behind mcp-server's
+# main after a Monday run failed unseen (mcp-server removed windowed
+# tables; two tests here still drove them). bump-snapshot.yml now
+# opens the change as a DRAFT PR naming the failed commands: adapt the .d.ts,
+# the tests or src/agentapps.ts on a branch of your own from it (re-vendor
+# with `npm run agent-vendor -- <checkout> --ref <commit>`).
 #
 # The mechanics live in bump-snapshot.yml, shared with the other bumps.
 
@@ -51,6 +58,7 @@ jobs:
       paths: |
         src/vendor/agent
         src/test/fixtures/agent
+        README.md
       regenerate: |
         set -euo pipefail
         MCP="$RUNNER_TEMP/mcp-server"

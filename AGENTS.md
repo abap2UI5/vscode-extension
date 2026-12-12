@@ -147,11 +147,11 @@ find a German string anywhere, it is a leftover — translate it.
 | `src/agentloop.ts` | `vscode`-free: the agent's back channel, three tools of the system server over injected `AgentLoopDeps` - `get_activation_result` (read-only: the window's `ActivationLog` as JSON, each message with severity, text, workspace-relative file, line, column - what Problems shows), `push_and_activate` (Restricted Mode, then `abap2ui5.agent.enablePush` refused before anything; `files` resolved inside a workspace folder and to one file per class, `pushTargets`; each class through `pushflow.ts` as an agent's call; a declined class stops the rest) and `run_workspace_unit_tests` (refused in Restricted Mode; `unitTestTarget`: one class with its test include, a named folder or the only one; `unitTestReport`: one entry per test method of the covered includes through `outcomesFor` - skipped after the first failure, never passed -, the declaration's line where the runner reports none, fixtures and broken runs as their own entries, failure texts cut at 2000 characters). NOT `run_unit_tests`: mcp-server, registered in the same window, has a sandbox tool of that name. Not LM tools (T10 option a: nothing offered twice) |
 | `src/agentloopview.ts` | Its plumbing (desktop only): the folders, the opt-in read per call, the push through `pushactivate.ts`'s `pushForAgent`, and the unit-test run with the runner, arguments (`--json`) and timeout the Testing view uses, through `childproc.run`, plus the test includes it covers (from the editor where one is open) |
 | `src/agent-client.ts` | The entry of the `dist/agent-client.js` bundle (the vendored client, snapshot and viewxml alone) `agentapps.ts` loads on the first app_* call - ~50 KB that stays out of the activation bundle, the way `rendergate-tar.ts` keeps `tar` out; the test build puts the same file in `dist-test/` so the real loader runs in `npm test` |
-| `src/agentapps.ts` | `vscode`-free: the agent app tools on a real system (`app_list`, `app_start`, `app_describe`, `app_act`) - the vendored client loaded through `createRequire` from `dist/agent-client.js` on first use (`agentClient( )`), the client's `transport` through the auth proxy (endpoint, method, cookies - the CSRF handshake and the `sap-contextid` per session are the vendored client's, the transport only carries their headers) and its `location` (the system's launch URL), the system selection and the `abap2ui5.agent.enableAppTools` gate around mcp-server's vendored client, and the confirmation of every acting step (`abap2ui5.agent.confirmActions`: an `app_act` event or `window` request and the first `app_start` of a class wait for the injected `confirm` - the modal itself is `confirmAgentStep` in `mcpsystem.ts` - with a timeout, one question at a time, and the per-system-and-class *Allow for This Session* memory), and a session the client left out of sync (an event that may have run, its answer lost) refused BEFORE that question - the screen the question shows is read with an event-less `act`, never `describe`, which is the client's resync |
+| `src/agentapps.ts` | `vscode`-free: the agent app tools on a real system (`app_list`, `app_start`, `app_describe`, `app_act`) - the vendored client loaded through `createRequire` from `dist/agent-client.js` on first use (`agentClient( )`), the client's `transport` through the auth proxy (endpoint, method, cookies - the CSRF handshake and the `sap-contextid` per session are the vendored client's, the transport only carries their headers) and its `location` (the system's launch URL), the system selection and the `abap2ui5.agent.enableAppTools` gate around mcp-server's vendored client, and the confirmation of every acting step (`abap2ui5.agent.confirmActions`: an `app_act` event and the first `app_start` of a class wait for the injected `confirm` - the modal itself is `confirmAgentStep` in `mcpsystem.ts` - with a timeout, one question at a time, and the per-system-and-class *Allow for This Session* memory), and a session the client left out of sync (an event that may have run, its answer lost) refused BEFORE that question - the screen the question shows is read with an event-less `act`, never `describe`, which is the client's resync |
 | `src/vendor/playground/` | VENDORED from abap2UI5/browser-playground (`src/editor/instrument.mjs`, `src/runtime/debug.mjs`, `src/runtime/app-state.mjs` as `.js`) at the commit `source.json` records - the playground's debugger; never edited here, the `.d.ts` beside each copy are this repository's own typings |
-| `scripts/vendor-playground.mjs` | Copies those modules at a commit: the sibling imports to `.js`, and in `debug.js` the worker transport (`self.postMessage`) replaced by a settable sink (`setDebugSink`) - an exact-match replacement that refuses to vendor when upstream changed those lines; writes the header and `source.json`; `--check` fails when a copy drifts from the recorded commit |
+| `scripts/vendor-playground.mjs` | Copies those modules at a commit: the sibling imports to `.js`, and in `debug.js` the worker transport (`self.postMessage`) replaced by a settable sink (`setDebugSink`) - an exact-match replacement that refuses to vendor when upstream changed those lines; writes the header and `source.json`; `--check` fails when a copy drifts from the recorded commit; `bump-playground.yml` re-vendors from the playground's main weekly |
 | `src/vendor/agent/` | VENDORED from abap2UI5/mcp-server (`lib/viewxml.mjs`, `lib/snapshot.mjs`, `lib/appclient.mjs` as `.js`) at the commit `source.json` records - never edited here; the `.d.ts` beside each copy are this repository's own typings |
-| `scripts/vendor-agent.mjs` | Copies those modules and mcp-server's `test/fixtures/agent/*.json` (into `src/test/fixtures/agent/`) at a commit, writes the header and `source.json`; `--check` fails when a copy drifts from the recorded commit |
+| `scripts/vendor-agent.mjs` | Copies those modules and mcp-server's `test/fixtures/agent/*.json` (into `src/test/fixtures/agent/`) at a commit, writes the header and `source.json`, and moves the README's link to mcp-server's `docs/agent-snapshot.md` to that commit; `--check` fails when a copy or that link drifts from the recorded commit |
 | `src/traffic.ts` | Formatting for the proxy's traffic log (the "abap2UI5 Traffic" channel and the roundtrip badge) |
 | `src/roundtrips.ts` | `vscode`-free: the last 20 roundtrips' request and response bodies (`RoundtripBuffer`, owned by the proxy; a body over 512 KB decoded is not kept and the entry says so; IN MEMORY ONLY, in `#private` fields that neither serialize nor print - never a file, an output channel or the bug report - and emptied when the proxy stops or the system changes), what counts as the model before and after a roundtrip (the previous answer's `MODEL` plus the request's own delta -> this answer's `MODEL`, unknown rather than guessed when the chain is not stored), the changed/added/removed paths (`diffModels`), the event and its arguments out of the abap2UI5 request body, and the replay (`replayRoundtrip`: refused in Restricted Mode and on a production system before anything is asked, a confirmation every time, sent to the proxy's own loopback origin) |
 | `src/roundtripview.ts` | "Show Roundtrip" / "Replay Roundtrip": the picker, the virtual documents both sides of the diff editor are served from (a map in memory, emptied with the ring), the modal confirmation |
@@ -206,7 +206,7 @@ find a German string anywhere, it is a leftover — translate it.
 | `snippets/` | ABAP snippets contributed to the editor |
 | `media/` | Icons: `icon.svg` (panel), `icon-light/dark.svg` (preview tab), `icon.png` (gallery) |
 | `esbuild.js` | Bundles `src/extension.ts` into `dist/extension.js` (plus `src/rendergate-tar.ts` into `dist/rendergate-tar.js` and `src/agent-client.ts` into `dist/agent-client.js`, both loaded on first use, and `src/localdebug-host.ts` into the ES module `dist/localdebug-host.mjs`, which the local backend's launcher imports when debugging), `src/web/extension.ts` into `dist/web/extension.js`, and `src/test/` into `dist-test/` (with its own `agent-client.js` and `localdebug-host.mjs`); copies the linter's data files and the extension's own two runtime-read snapshots (`app-template.json`, `client-api.json`) next to the bundles |
-| `.github/workflows/` | `ci.yml` builds every push and PR, `release.yml` publishes a tagged `.vsix`, `bump-snapshot.yml` is the one implementation the seven weekly `bump-*.yml` callers share |
+| `.github/workflows/` | `ci.yml` builds every push and PR, `release.yml` publishes a tagged `.vsix`, `bump-snapshot.yml` is the one implementation the eight weekly `bump-*.yml` callers share |
 
 `dist/`, `dist-test/`, `node_modules/` and `*.vsix` are build output and are
 not committed.
@@ -869,7 +869,11 @@ Facts an agent cannot see from the code but will trip over:
   (`scripts/vendor-playground.mjs` -> `src/vendor/playground/`) instead of a
   second instrumentation; `src/test/playgroundvendor.test.ts` fails on a
   hand edit, `npm run playground-vendor:check -- <checkout>` on drift. Fix
-  the debugger in the playground and re-vendor. What is the extension's own
+  the debugger in the playground and re-vendor. The commit moves through
+  `bump-playground.yml` (weekly, through `bump-snapshot.yml`, the shape of
+  `bump-agent.yml`) or a hand re-vendor; a changed worker transport upstream
+  makes the script refuse (a red regenerate step, no PR) - adapt
+  `NODE_TRANSPORT` in the script to the new lines. What is the extension's own
   is the glue the playground does not need (source maps from disk, which
   modules are the workspace's, the loader hook, the stdin/stdout transport,
   the DAP) - `localdebug-host.ts` and `localdebug.ts`. The debugger never
@@ -893,9 +897,13 @@ Facts an agent cannot see from the code but will trip over:
   re-vendor from mcp-server's main when one of the vendored files changed
   there, the full gate, a PR) or a hand re-vendor - a pin nobody moved
   refused abap2UI5 1.151.0's wire protocol 3 while main stayed green, which
-  is why the workflow exists. A red bump run means the new copy does not
-  fit as it is: re-vendor by hand and update the `.d.ts`, the tests or
-  `agentapps.ts` with it. Two gates: `src/test/agentvendor.test.ts` (in `npm test`, offline)
+  is why the workflow exists. A red gate means the new copy does not
+  fit as it is: the run opens a DRAFT PR naming the failed commands (see
+  the weekly bump workflows below) - re-vendor by hand on a branch of your
+  own and update the `.d.ts`, the tests or `agentapps.ts` with it. The
+  script also moves the README's link to mcp-server's
+  `docs/agent-snapshot.md` to the vendored commit, and
+  `agentvendor.test.ts` fails when that link names another commit. Two gates: `src/test/agentvendor.test.ts` (in `npm test`, offline)
   fails on a hand edit of a copy and replays mcp-server's recorded sessions
   through the vendored client; `npm run agent-vendor:check -- <checkout>`
   fails when the copies differ from the recorded commit. **Fix the snapshot
@@ -986,7 +994,14 @@ Facts an agent cannot see from the code but will trip over:
   npm and the gate run in the `bump` job with `contents: read` and no
   secret; the change goes as a patch artifact to the `pr` job, the only one
   with write permissions and `BUMP_PR_TOKEN`, which applies it and opens
-  the pull request - and runs no npm.
+  the pull request - and runs no npm. **A red gate opens a DRAFT pull
+  request**: the four commands run to the end (`continue-on-error`), the
+  patch is handed over anyway, `pr` runs on `!cancelled()` and opens the
+  PR as a draft whose body names the commands that failed, and the run
+  still ends red. A red gate used to be a red run in the Actions tab and
+  nothing else - the agent client stayed behind mcp-server's main that
+  way after a red Monday run nobody saw. Never merge such a draft as it is and never push onto
+  its branch (the next run rewrites it): adapt on a branch of your own.
 - **The `.vsix` size is a gate, not just a number.** `ci.yml` prints the
   package size and its file list and fails above `MAX_VSIX_MB`. 0.33.0 packages
   to ~1.1 MB, so the 5 MB limit is several times the package as headroom for

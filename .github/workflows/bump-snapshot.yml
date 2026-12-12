@@ -36,6 +36,22 @@
 # The PR body is generated from what actually happened, so it can no longer
 # claim a CI run that does not exist.
 #
+# ---------------------------------------------------------------------------
+# A red gate opens a DRAFT pull request
+#
+# A bump whose new copy does not fit as it is (the vendored agent client
+# changed an export, the linter added a finding) used to end as a red run in
+# the Actions tab and nothing else: no PR, no issue, and the next week's run
+# failed the same way. The agent client stayed behind mcp-server's main
+# like that after a weekly run went red unseen. So the
+# four gate commands run to the end whatever fails (`continue-on-error`), the
+# change is handed over all the same, and `pr` opens it as a DRAFT whose body
+# names the commands that failed - the work to adapt this repository starts
+# from a visible PR. The run itself still ends red. Never merge such a draft
+# as it is, and do not push the fix onto its branch either: the next run
+# rewrites the branch. Adapt on a branch of your own, from it.
+# ---------------------------------------------------------------------------
+#
 # Two jobs, for the callers' write permissions: `bump` regenerates and runs
 # the gate - the caller's regenerate script, `npm ci`, the tests and a VS
 # Code download, hundreds of packages and their install scripts - with a
@@ -112,6 +128,10 @@ jobs:
       contents: read
     outputs:
       changed: ${{ steps.diff.outputs.changed }}
+      # the gate commands that failed, space-separated ('' = all passed)
+      failed: ${{ steps.gate.outputs.failed }}
+      # the patch artifact is there for `pr` to apply
+      handed-over: ${{ steps.handover.outputs.done }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -156,17 +176,44 @@ jobs:
       - if: steps.diff.outputs.changed == 'true' && inputs.needs-npm-ci
         run: npm ci
 
-      - if: steps.diff.outputs.changed == 'true'
+      # Each command runs whatever the one before it did (see "A red gate
+      # opens a DRAFT pull request" above); `gate` sums them up.
+      - id: lint
+        if: steps.diff.outputs.changed == 'true'
+        continue-on-error: true
         run: npm run lint
-      - if: steps.diff.outputs.changed == 'true'
+      - id: test
+        if: steps.diff.outputs.changed == 'true'
+        continue-on-error: true
         run: npm test
-      - if: steps.diff.outputs.changed == 'true'
+      - id: vsix
+        if: steps.diff.outputs.changed == 'true'
+        continue-on-error: true
         run: npm run vsix
       # The web bundle actually loading in a browser host - the gate three of
       # these four workflows never had. A linter bump that breaks the web
       # build used to reach main without anything noticing.
-      - if: steps.diff.outputs.changed == 'true'
+      - id: web
+        if: steps.diff.outputs.changed == 'true'
+        continue-on-error: true
         run: npm run test:web
+
+      - name: Sum up the gate
+        id: gate
+        if: steps.diff.outputs.changed == 'true'
+        env:
+          LINT: ${{ steps.lint.outcome }}
+          TEST: ${{ steps.test.outcome }}
+          VSIX: ${{ steps.vsix.outcome }}
+          WEB: ${{ steps.web.outcome }}
+        run: |
+          set -euo pipefail
+          failed=""
+          [ "$LINT" = success ] || failed="$failed lint"
+          [ "$TEST" = success ] || failed="$failed test"
+          [ "$VSIX" = success ] || failed="$failed vsix"
+          [ "$WEB" = success ] || failed="$failed test:web"
+          echo "failed=${failed# }" >> "$GITHUB_OUTPUT"
 
       # The change as a patch of the staged paths only - additions and
       # deletions included, whatever the gate left behind elsewhere
@@ -189,13 +236,31 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+      - name: Mark the change as handed over
+        id: handover
+        if: steps.diff.outputs.changed == 'true'
+        run: echo "done=true" >> "$GITHUB_OUTPUT"
+
+      # After the hand-over, so a red gate still reaches `pr` as a draft -
+      # and the run still ends red.
+      - name: Fail the run on a red gate
+        if: steps.gate.outputs.failed != ''
+        env:
+          FAILED: ${{ steps.gate.outputs.failed }}
+        run: |
+          echo "::error::the gate failed (npm run: $FAILED) - the change goes out as a DRAFT pull request"
+          exit 1
+
   # The only job with a write token and the only one that reads
   # BUMP_PR_TOKEN - and it runs no npm and no code of the bump: the same
   # commit checked out, the patch applied, the pull request opened.
   # create-pull-request authenticates with its own token input.
   pr:
     needs: bump
-    if: needs.bump.outputs.changed == 'true'
+    # also when `bump` ended red on its gate: the change was handed over, and
+    # goes out as a draft (`!cancelled()` - a bare condition would add an
+    # implicit success( ) and skip this job on every red gate)
+    if: ${{ !cancelled() && needs.bump.outputs.handed-over == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -218,7 +283,18 @@ jobs:
         id: claim
         env:
           HAVE_TOKEN: ${{ secrets.BUMP_PR_TOKEN != '' }}
+          FAILED: ${{ needs.bump.outputs.failed }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
+          if [ -z "$FAILED" ]; then
+            echo "draft=false" >> "$GITHUB_OUTPUT"
+            echo "gate=\`npm run lint\`, \`npm test\`, \`npm run vsix\` and \`npm run test:web\` all ran and passed on this change in [the workflow run that opened this PR]($RUN_URL) - the same four commands \`ci.yml\` runs." >> "$GITHUB_OUTPUT"
+          else
+            failed=""
+            for c in $FAILED; do failed="$failed \`npm run $c\`"; done
+            echo "draft=true" >> "$GITHUB_OUTPUT"
+            echo "gate=**The gate FAILED on this change:**$failed (see [the workflow run that opened this PR]($RUN_URL)). This PR is a draft so the bump is visible instead of a red run nobody looks at - the new version does not fit this repository as it is. Do not merge it as it is and do not push onto its branch (the next run rewrites it): adapt the code, the typings or the tests on a branch of your own, from this one." >> "$GITHUB_OUTPUT"
+          fi
           if [ "$HAVE_TOKEN" = "true" ]; then
             echo "ci=This PR was opened with \`BUMP_PR_TOKEN\`, so CI runs on it like on any other pull request." >> "$GITHUB_OUTPUT"
           else
@@ -236,14 +312,13 @@ jobs:
           commit-message: ${{ inputs.title }}
           add-paths: ${{ inputs.paths }}
           delete-branch: true
+          # a red gate: visible, but not mergeable by accident
+          draft: ${{ steps.claim.outputs.draft }}
           body: |
             ${{ inputs.body }}
 
             ---
 
-            `npm run lint`, `npm test`, `npm run vsix` and `npm run test:web`
-            all ran on this change in [the workflow run that opened this
-            PR](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}) —
-            the same four commands `ci.yml` runs.
+            ${{ steps.claim.outputs.gate }}
 
             ${{ steps.claim.outputs.ci }}
