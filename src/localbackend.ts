@@ -17,8 +17,8 @@ import { parseDebugInfo, parseDebugLine, type LocalDebugInfo } from "./localdebu
  * The program is `localbackend-host.mjs` (shipped next to the bundle), a
  * launcher around mcp-server's own library: abap2ui5-unit's object
  * collection, the npm backend's build and npm-host's server. mcp-server
- * 1.0.0 offers no `serve` entry point, so the launcher imports those modules
- * by path from an EXACTLY pinned version (package.json
+ * offers no `serve` entry point (still none in 1.5.0), so the launcher
+ * imports those modules by path from an EXACTLY pinned version (package.json
  * `localBackend.mcpServer`) - docs/systemless-preview.md says why that is a
  * stop-gap. Resolution follows `resolveUnitRunner`: an mcp-server checkout
  * under `abap2ui5.mcp.reposRoot` first (used as it is - the user pointed the

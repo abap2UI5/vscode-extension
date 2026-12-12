@@ -27,6 +27,11 @@ import { optionsFromConfig, optionsFromSettings } from "./configcore";
 /** The knobs both the config file and the VS Code settings can set. */
 export interface CheckOptions {
   minUi5: string;
+  /** The config's `deprecatedAt`: the deprecation horizon past the floor.
+   *  What was deprecated after `minUi5` and up to this release is reported
+   *  as `deprecated-after-target`; the too-new rules keep judging against
+   *  the floor. Only the repo config sets it - there is no VS Code setting. */
+  deprecatedAt?: string;
   /** `"sapui5"`, `"openui5"` - or null: nobody decided, which is the linter's
    *  own default and its own answer (a SAPUI5-only control is then a hint,
    *  not silence and not an error). */
@@ -376,5 +381,8 @@ export function describeOptions(options: CheckOptions): string {
         ? ` (the config wins - the system runs ${options.abap2ui5Shadowed})`
         : "")
     : "";
-  return `target ${dist} ${options.minUi5}, from ${from}${release}`;
+  const horizon = options.deprecatedAt
+    ? `, deprecations reported up to ${options.deprecatedAt}`
+    : "";
+  return `target ${dist} ${options.minUi5}${horizon}, from ${from}${release}`;
 }

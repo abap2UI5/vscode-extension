@@ -12,7 +12,9 @@ import {
   settingsForSystem,
 } from "../configcore";
 import { findingKey } from "@abap2ui5/linter/baseline";
+import { KNOWN } from "@abap2ui5/linter/config";
 import type { LintConfig } from "@abap2ui5/linter/config";
+import type { CheckOptions } from "../lintconfig";
 
 /*
  * What an abap2ui5lint.jsonc means for a check - the half both builds share.
@@ -273,6 +275,95 @@ test("render and ignore travel into the options - CI does not run what they swit
   assert.equal(plain.render, undefined);
   assert.equal(plain.ignore, undefined);
 });
+
+test("deprecatedAt travels into the options - CI reports what it reaches", () => {
+  const options = optionsFromConfig(
+    parseLintConfig('{ "ui5": "1.71", "deprecatedAt": "1.120" }', "/repo/abap2ui5lint.jsonc"),
+    "/repo/abap2ui5lint.jsonc",
+    SETTINGS
+  );
+  assert.equal(options.deprecatedAt, "1.120");
+  assert.equal(optionsFromConfig({}, "/repo/abap2ui5lint.jsonc", SETTINGS).deprecatedAt, undefined);
+});
+
+/*
+ * Every key the linter's config knows, accounted for. `deprecatedAt` was
+ * accepted by the linter, passed on by mcp-server and dropped here - the
+ * editor stayed silent about `deprecated-after-target` while CI reported it,
+ * and no test noticed, because each mapping was tested one key at a time.
+ * Here the linter's own `KNOWN` set is the list: a key it grows lands in
+ * neither table below, and this test fails on the pin bump that brings it
+ * instead of the key being lost without a word.
+ */
+
+/** Keys the extension maps: a value in the config's JSONC spelling, the
+ *  option it must arrive as, and that option's expected value (over
+ *  SETTINGS, whose values differ from every one written here). */
+const MAPPED_KEYS: Record<string, { json: string; option: keyof CheckOptions; expect: unknown }> = {
+  ui5: { json: '"1.120"', option: "minUi5", expect: "1.120" },
+  minUi5: { json: '"1.120"', option: "minUi5", expect: "1.120" },
+  deprecatedAt: { json: '"1.136"', option: "deprecatedAt", expect: "1.136" },
+  abap2ui5: { json: '"1.140.0"', option: "abap2ui5", expect: "1.140.0" },
+  distribution: { json: '"openui5"', option: "distribution", expect: "openui5" },
+  allow: {
+    json: '["sap.m.GenericTile.systemInfo"]',
+    option: "allow",
+    expect: ["sap.m.GenericTile.systemInfo", "sap.m.X.y"],
+  },
+  render: { json: "false", option: "render", expect: false },
+  properties: { json: "false", option: "properties", expect: false },
+  allClasses: { json: "true", option: "allClasses", expect: true },
+  rules: { json: '{ "duplicate-id": false }', option: "rules", expect: { "duplicate-id": false } },
+  baseline: { json: '"base.json"', option: "baseline", expect: "/repo/base.json" },
+  ignore: { json: '["^src/99/"]', option: "ignore", expect: ["^src/99/"] },
+};
+
+/** Keys deliberately NOT mapped, each with the reason. */
+const UNMAPPED_KEYS: Record<string, string> = {
+  $schema: "editor completion for the JSONC file only - says nothing about a check",
+  extends:
+    "resolved before the mapping: the desktop's loadConfig merges the chain, " +
+    "the web host surfaces the key unfollowed (parseLintConfig)",
+  paths:
+    "what a CLI run collects when it is given no paths; the editor checks the " +
+    "document in front of it, and the sweep prunes by ignore",
+  cache: "the CLI's result cache across runs; the editor memoises per document itself",
+  failOn: "the exit code of a CLI run - the editor reports every finding with its severity",
+  maxWarnings: "the exit code of a CLI run, like failOn",
+  badge: "the shields.io files a CLI run writes - no editor output",
+};
+
+test("every key of the linter's config is mapped or deliberately unmapped", () => {
+  for (const key of KNOWN) {
+    const mapped = key in MAPPED_KEYS;
+    const unmapped = key in UNMAPPED_KEYS;
+    assert.ok(
+      mapped || unmapped,
+      `the linter's config knows '${key}', and the extension neither maps it ` +
+        "(configcore.ts optionsFromConfig, CheckOptions in lintconfig.ts, gate.ts) " +
+        "nor lists it in UNMAPPED_KEYS with a reason"
+    );
+    assert.ok(!(mapped && unmapped), `'${key}' is listed both as mapped and as unmapped`);
+  }
+  for (const key of [...Object.keys(MAPPED_KEYS), ...Object.keys(UNMAPPED_KEYS)]) {
+    assert.ok(KNOWN.has(key), `'${key}' is listed here but the linter's config no longer knows it`);
+  }
+});
+
+for (const [key, { json, option, expect }] of Object.entries(MAPPED_KEYS)) {
+  test(`the config key '${key}' arrives in the check options as '${option}'`, () => {
+    const file = "/repo/abap2ui5lint.jsonc";
+    const raw = parseLintConfig(`{ "${key}": ${json} }`, file);
+    const options = optionsFromConfig(raw, file, SETTINGS);
+    const value = options[option];
+    assert.deepEqual(Array.isArray(value) ? [...value].sort() : value, expect);
+    assert.notDeepEqual(
+      value,
+      optionsFromConfig({}, file, SETTINGS)[option],
+      `'${key}' changes nothing - the mapping dropped it`
+    );
+  });
+}
 
 test("no distribution anywhere is null - the linter's own default, not sapui5", () => {
   const undecided = { ...SETTINGS, distribution: null };

@@ -79,12 +79,6 @@ export class ClassIndexSync {
     this.lastGeneration = store.generation;
   }
 
-  /** False while the linter has no `classIndexOf` - then nothing is ever
-   *  read, and every answer is "no index". */
-  get enabled(): boolean {
-    return this.store.enabled;
-  }
-
   /** True once the first scan has finished. */
   get isReady(): boolean {
     return this.ready;
@@ -96,9 +90,8 @@ export class ClassIndexSync {
   }
 
   /**
-   * The index for the gate: undefined while the linter takes none, and until
-   * the first scan has finished - the call that finds it not started starts
-   * it.
+   * The index for the gate: undefined until the first scan has finished -
+   * the call that finds it not started starts it.
    */
   index(): ClassIndex | undefined {
     if (!this.demand()) {
@@ -185,7 +178,7 @@ export class ClassIndexSync {
 
   /** Starts the first scan when nothing has yet; true once it has finished. */
   private demand(): boolean {
-    if (!this.store.enabled || this.disposed) {
+    if (this.disposed) {
       return false;
     }
     if (!this.started) {

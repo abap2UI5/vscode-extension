@@ -10,18 +10,18 @@
 
 import * as fs from "fs";
 import { fileURLToPath } from "url";
-import * as abapRules from "@abap2ui5/linter/abap-rules";
 import {
   checkAbapRules,
   checkSourceRules,
   elementBoundSlots,
   namedModels,
   obsoleteCcHelperFindings,
+  publicReadFromOutside,
 } from "@abap2ui5/linter/abap-rules";
 import { prepareAbap } from "@abap2ui5/linter/reconstruct";
-import * as linterProperties from "@abap2ui5/linter/properties";
 import {
   checkNodes,
+  collectContainerPages,
   collectControlIds,
   collectEnumBoundFields,
   DEFAULT_TRUE_BOOLEAN,
@@ -52,20 +52,6 @@ import { snapshot } from "./snapshot";
 import type { CheckOptions } from "./lintconfig";
 import { unreadOf, UnreadSpot } from "./unread";
 
-/**
- * A linter export the PINNED release may not have yet - the function, or
- * undefined. The gate runs against whatever `@abap2ui5/linter` it is built
- * with, and an input the next release adds (the class index, the line-ending
- * pass) has to switch on with the bump rather than wait for an edit here; a
- * named import of a missing export would not even bundle. The name is a
- * parameter on purpose: read as a constant property of the namespace,
- * esbuild resolves it at build time and warns that it is always undefined.
- */
-export function linterExport<T>(ns: object, name: string): T | undefined {
-  const value = (ns as Record<string, unknown>)[name];
-  return typeof value === "function" ? (value as T) : undefined;
-}
-
 /* The linter's own `declaresApp`, `VIEWLESS_APP_RULE`, `sizeLimitRaised`,
  * `standDownUnusedNamespaces` and `matchLineEndings` are called here as of
  * the 0.9.0 pin (`./check`, `./fix`). The gate used to carry ports of each
@@ -75,28 +61,8 @@ export function linterExport<T>(ns: object, name: string): T | undefined {
  * this module (`checkcore.ts`, the parity tests) keep one import. */
 export { declaresApp, matchLineEndings, sizeLimitRaised, standDownUnusedNamespaces, VIEWLESS_APP_RULE };
 
-/** The linter's "another class reads this class's public attributes" test
- *  (from the release after 0.8.5 on): with it, `checkAbapSource` stands the
- *  two public-attribute rules down for the class, and a waiver of either is
- *  unjudged rather than unused. */
-export const LINTER_PUBLIC_READ_FROM_OUTSIDE = linterExport<
-  (source: string, classIndex?: ReadonlyMap<string, unknown> | null) => boolean
->(abapRules, "publicReadFromOutside");
-
-/** The linter's `collectContainerPages` (`./properties`, from the release
- *  after 0.8.5 on): the page ids each container control of a document holds.
- *  `checkAbapSource` hands them to `checkAbapRules` as `containerPages`, and
- *  `navigation-lost-on-rebuild` judges a bound field holding one of a
- *  container's page ids with it. Undefined at the pin, whose `checkAbapRules`
- *  takes no such input. */
-export const LINTER_COLLECT_CONTAINER_PAGES = linterExport<
-  (root: unknown) => Record<string, string[]>
->(linterProperties, "collectContainerPages");
-
-/** The linter's `./portable` module - the opt-in `portable-app` rule. The
- *  0.8.5 pin exported no such subpath, and the gate reached for it through
- *  a `require` inside a try; from 0.9.0 on it is a plain import. Exported
- *  under the name the parity tests know. */
+/** The linter's `./portable` module - the opt-in `portable-app` rule.
+ *  Exported under the name the parity tests know. */
 export const LINTER_PORTABLE = portable;
 type PortableModule = typeof portable;
 
@@ -200,8 +166,7 @@ export interface GateOptions extends CheckOptions {
    * - an INHERITED `cs_event` is the class's own (frontend-action-as-backend-
    * event), a public attribute another class reads is read
    * (`outsideReads`). Without it the editor reported what CI silences.
-   * Undefined when the pinned linter has no `classIndexOf`; a linter whose
-   * `checkAbapRules` takes no index ignores it.
+   * Undefined until the workspace's first scan has finished.
    */
   classIndex?: ReadonlyMap<string, unknown>;
 }
@@ -257,6 +222,11 @@ export function runGate(
   options: GateOptions
 ): GateResult {
   const { minUi5, allow } = options;
+  /* The config's deprecation horizon, handed to every `checkNodes` the way
+   * `checkAbapSource` / `checkXmlSource` hand it: without it a repository
+   * whose abap2ui5lint.jsonc sets `deprecatedAt` saw `deprecated-after-target`
+   * in CI and never in the editor. Only the walk reads it. */
+  const deprecatedAt = options.deprecatedAt ?? null;
   /* `""`/null is "nobody said which distribution" - the linter's own default,
    * and its own answer (a SAPUI5-only control is then a HINT). It is handed
    * on as the absence it is, never turned into "sapui5" on the way: that
@@ -317,7 +287,7 @@ export function runGate(
       return { findings: [], renderable: true, helperNote: PROPERTIES_OFF };
     }
     findings.push(
-      ...checkNodes(parseXml(text), { data, minUi5, allow, distribution })
+      ...checkNodes(parseXml(text), { data, minUi5, deprecatedAt, allow, distribution })
     );
     /* The icon scan is a TEXT scan, not a walk of the tree - an icon name
      * travels as data (a bound column, a constant) as often as it travels as
@@ -489,6 +459,7 @@ export function runGate(
           ...checkNodes(node, {
             data,
             minUi5,
+            deprecatedAt,
             allow,
             distribution,
             model: onInit ? start.initModel : prep.model,
@@ -515,9 +486,7 @@ export function runGate(
     }
     for (const node of prep.nodes) {
       Object.assign(controlIds, collectControlIds(node));
-      if (LINTER_COLLECT_CONTAINER_PAGES) {
-        Object.assign(containerPages, LINTER_COLLECT_CONTAINER_PAGES(node));
-      }
+      Object.assign(containerPages, collectContainerPages(node));
       /* Both collections resolve a property's TYPE, so they say nothing
        * without the snapshot - with `properties: false` the two row rules
        * stay silent, as in the linter. */
@@ -560,16 +529,16 @@ export function runGate(
         // removed-api judge against it and are silent without it; the repo
         // config's `abap2ui5`, else the connected system's (configcore.ts)
         abap2ui5: options.abap2ui5 ?? null,
-        // the cross-file facts CI's checkFiles judges with (see GateOptions),
-        // and the container pages navigation-lost-on-rebuild reads - spread
-        // in, because the pinned typings name neither option yet
-        ...(LINTER_COLLECT_CONTAINER_PAGES ? { containerPages } : {}),
+        // the container pages navigation-lost-on-rebuild reads, and the
+        // cross-file facts CI's checkFiles judges with (see GateOptions)
+        containerPages,
         ...(options.classIndex ? { classIndex: options.classIndex } : {}),
       } as Parameters<typeof checkAbapRules>[1])
     );
     // a stand-down that depends on the other classes leaves a waiver of the
-    // two public-attribute rules unjudged (a linter release after 0.8.5)
-    if (LINTER_PUBLIC_READ_FROM_OUTSIDE?.(text, options.classIndex ?? null)) {
+    // two public-attribute rules unjudged
+    const classIndex = (options.classIndex ?? null) as Parameters<typeof publicReadFromOutside>[1];
+    if (publicReadFromOutside(text, classIndex)) {
       stoodDown.push("unused-public-attribute", "unbound-public-attribute");
     }
     // the opt-in portable profile, documents and class together
