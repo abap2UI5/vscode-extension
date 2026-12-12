@@ -2,7 +2,7 @@ import * as vscode from "vscode";
 import { CONFIG_SECTION } from "./settings";
 import * as fs from "fs";
 import * as path from "path";
-import { SERVER_DIRS, checkoutHomes } from "./repolayout";
+import { SERVER_DIRS, checkoutHomes, serverCwd } from "./repolayout";
 import { splitCommandLine } from "./checkcore";
 
 /*
@@ -144,6 +144,10 @@ export function registerMcp(
         changed.fire();
       }
     }),
+    // the server's working directory is the first workspace folder - a
+    // folder added or removed may change which project it reads its
+    // abap2ui5lint.jsonc from
+    vscode.workspace.onDidChangeWorkspaceFolders(() => changed.fire()),
     vscode.lm.registerMcpServerDefinitionProvider(PROVIDER_ID, {
       onDidChangeMcpServerDefinitions: changed.event,
       provideMcpServerDefinitions: async () => {
@@ -151,19 +155,26 @@ export function registerMcp(
         if (config().get<boolean>("mcp.enabled", true)) {
           const resolved = resolveServerCommand();
           const [command, ...args] = resolved.command;
-          definitions.push(
-            new vscode.McpStdioServerDefinition(
-              "abap2UI5",
-              command,
-              args,
-              serverEnv()
-            )
+          const stdio = new vscode.McpStdioServerDefinition(
+            "abap2UI5",
+            command,
+            args,
+            serverEnv()
           );
+          // started in the open project, so a validate_view / fix_view
+          // without project_dir reads THIS repository's abap2ui5lint.jsonc
+          // (see serverCwd)
+          const cwd = serverCwd(vscode.workspace.workspaceFolders);
+          if (cwd) {
+            stdio.cwd = cwd;
+          }
+          definitions.push(stdio);
           // the source too: a reposRoot without a server checkout falls back
           // to npx, and this line is where that becomes visible
           log(
             `mcp: providing server definition (${resolved.source}) - ` +
-              `${command} ${args.join(" ")}`
+              `${command} ${args.join(" ")}` +
+              (cwd ? ` in ${cwd.fsPath}` : "")
           );
         }
         // The system server: real-system tools, hosted by the extension
