@@ -2,7 +2,6 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "fs";
 import * as path from "path";
-import { pathToFileURL } from "url";
 import {
   ClassIndex,
   ClassIndexOf,
@@ -21,14 +20,14 @@ import { runGate } from "../gate";
  * a store through edits, deletions, renames and new classes and compares it,
  * after every step, with a full build over the sources as they then stand.
  *
- * The pinned linter (0.8.5) has no `classIndexOf`, so the property is
- * measured against `referenceIndexOf` below - a transcription of the linter's
- * algorithm (its `factsOf` / `outsideAccesses`, lib/guide-rules.mjs on the
- * branch that adds it) with a simplified comment/literal scrub. The store
- * only relies on its contract - facts from the first CLASS DEFINITION, reads
- * recorded for the classes the run knows - and when a linter checkout sits
- * beside this repository the same comparison runs against the REAL function
- * over the real sample corpora.
+ * The fuzzing runs against `referenceIndexOf` below - a transcription of the
+ * linter's algorithm (its `factsOf` / `outsideAccesses`, lib/guide-rules.mjs)
+ * with a simplified comment/literal scrub, written while the pinned linter
+ * had no `classIndexOf` and kept because it is fast and deterministic. The
+ * store only relies on its contract - facts from the first CLASS
+ * DEFINITION, reads recorded for the classes the run knows - and the same
+ * comparison runs against the bundled linter's REAL function, over the real
+ * sample corpora when they are checked out beside this repository.
  */
 
 // ---------------------------------------------------------------------------
@@ -249,15 +248,6 @@ function fuzz(indexOf: ClassIndexOf, seed: number, steps: number, initial?: Map<
 // The store
 // ---------------------------------------------------------------------------
 
-test("without a classIndexOf the store keeps nothing and offers no index", () => {
-  const store = new ClassIndexStore(null);
-  assert.equal(store.enabled, false);
-  store.set("a", "CLASS zcl_a DEFINITION PUBLIC.\nENDCLASS.\n");
-  assert.equal(store.size, 0);
-  assert.equal(store.index(), undefined);
-  assert.equal(store.depsOf("zcl_a"), "");
-});
-
 test("the assembled index is the full build after every edit (reference classIndexOf)", () => {
   let compared = 0;
   for (const seed of [1, 2, 3, 4, 5, 6, 7, 8]) {
@@ -331,30 +321,11 @@ test("a rescan's retain drops the files that are gone", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Against the real linter, when there is one to run
+// Against the real linter
 // ---------------------------------------------------------------------------
 
-/** A linter checkout beside this repository whose abap-rules export
- *  `classIndexOf` - the release after 0.8.5, or its branch. */
-async function checkoutIndexOf(): Promise<ClassIndexOf | undefined> {
-  const file = path.join(__dirname, "..", "..", "linter", "lib", "abap-rules.mjs");
-  if (!fs.existsSync(file)) {
-    return undefined;
-  }
-  try {
-    const mod = (await import(pathToFileURL(file).href)) as { classIndexOf?: ClassIndexOf };
-    return typeof mod.classIndexOf === "function" ? mod.classIndexOf : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-test("the assembled index is the full build of the REAL classIndexOf (bundled or checkout)", async (t) => {
-  const real = LINTER_CLASS_INDEX_OF ?? (await checkoutIndexOf());
-  if (!real) {
-    t.skip("neither the pinned linter nor a ../linter checkout exports classIndexOf");
-    return;
-  }
+test("the assembled index is the full build of the REAL classIndexOf", () => {
+  const real = LINTER_CLASS_INDEX_OF;
   let compared = 0;
   for (const seed of [11, 12, 13]) {
     compared += fuzz(real, seed, 40);
@@ -399,30 +370,21 @@ test("the assembled index is the full build of the REAL classIndexOf (bundled or
 // The gate with an index
 // ---------------------------------------------------------------------------
 
-test("the gate takes a class index - and with a linter that ignores it, nothing changes", () => {
+test("the gate takes a class index, and judges the class-level rules with it", () => {
   const dir = path.join(__dirname, "..", "src", "test", "fixtures", "classindex");
-  const store = new ClassIndexStore(LINTER_CLASS_INDEX_OF ?? referenceIndexOf);
+  const store = new ClassIndexStore(LINTER_CLASS_INDEX_OF);
   for (const file of fs.readdirSync(dir)) {
     store.set(file, fs.readFileSync(path.join(dir, file), "utf8").replace(/\r\n/g, "\n"));
   }
   const worklist = fs.readFileSync(path.join(dir, "zcl_fx_worklist.clas.abap"), "utf8").replace(/\r\n/g, "\n");
   const options = { minUi5: "1.71", allow: [], rules: {}, distribution: null };
-  const without = runGate(worklist, "src/zcl_fx_worklist.clas.abap", false, options).findings;
   const withIndex = runGate(worklist, "src/zcl_fx_worklist.clas.abap", false, {
     ...options,
     classIndex: store.index(),
   }).findings;
   const rule = "frontend-action-as-backend-event";
-  if (!LINTER_CLASS_INDEX_OF) {
-    // the pinned linter takes no index: the option must be harmless
-    assert.deepEqual(
-      withIndex.map((f) => [f.type, f.offset]),
-      without.map((f) => [f.type, f.offset])
-    );
-    return;
-  }
-  // a linter that reads it: the inherited cs_event is the class's own, as
-  // `checkFiles` (CI) judges it with the index it builds over the run
+  // the inherited cs_event is the class's own, as `checkFiles` (CI) judges
+  // it with the index it builds over the run
   assert.ok(!withIndex.some((f) => f.type === rule), `${rule} reported on an inherited cs_event`);
   const popup = fs.readFileSync(path.join(dir, "zcl_fx_close_popup.clas.abap"), "utf8").replace(/\r\n/g, "\n");
   assert.ok(

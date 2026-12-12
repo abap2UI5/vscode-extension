@@ -195,7 +195,7 @@ export function gateOptionsFor(
   isXml: boolean
 ): GateOptions {
   // the workspace's class index: what CI's checkFiles judges the class-level
-  // rules with (classindexfeed.ts), undefined while the linter takes none
+  // rules with (classindexfeed.ts), undefined until its first scan is in
   return isXml
     ? options
     : { ...options, prep: preparedAbapOf(doc), classIndex: workspaceClassIndex() };

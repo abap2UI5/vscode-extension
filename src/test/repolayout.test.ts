@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as path from "path";
 import {
+  serverCwd,
   CLOUD_GUI_DIRS,
   CORPUS_DIRS,
   checkoutHomes,
@@ -91,4 +92,18 @@ test("no repos root, or nothing under it, hands nothing over", () => {
   assert.deepEqual(checkoutHomes("", () => true), {});
   assert.deepEqual(checkoutHomes("   ", () => true), {});
   assert.deepEqual(checkoutHomes("/repos", () => false), {});
+});
+
+test("the MCP server starts in the first local workspace folder", () => {
+  const uri = (scheme: string, p: string) => ({ scheme, fsPath: p });
+  const local = uri("file", "/work/app");
+  // the first file: folder - the project whose abap2ui5lint.jsonc a
+  // validate_view without project_dir has to read
+  assert.equal(serverCwd([{ uri: local }, { uri: uri("file", "/work/other") }]), local);
+  // a virtual folder is no directory a process can start in: skipped
+  assert.equal(serverCwd([{ uri: uri("vscode-vfs", "/github/repo") }, { uri: local }]), local);
+  // no folder open (or only virtual ones): no cwd, VS Code's default
+  assert.equal(serverCwd(undefined), undefined);
+  assert.equal(serverCwd([]), undefined);
+  assert.equal(serverCwd([{ uri: uri("vscode-vfs", "/github/repo") }]), undefined);
 });

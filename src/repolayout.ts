@@ -101,3 +101,24 @@ export function checkoutHomes(
   }
   return env;
 }
+
+/**
+ * The working directory the stdio MCP server is started in: the first
+ * workspace folder on the local file system, or undefined.
+ *
+ * mcp-server's `validate_view` / `fix_view` judge a source by the
+ * `abap2ui5lint.jsonc` of the project an agent names (`project_dir`) and,
+ * when it names none, of the directory the server was STARTED in. Without a
+ * `cwd` that was whatever VS Code's own process sat in - another
+ * repository's config, or none - so an agent that left out `project_dir`
+ * was told findings the open project's CI has configured away (or missed
+ * the ones it switched on). A folder of a virtual file system (a remote
+ * repository opened in the browser) is no directory a process can start
+ * in, so only a `file:` folder counts. Generic over the URI type, so the
+ * test needs no `vscode`.
+ */
+export function serverCwd<U extends { scheme: string }>(
+  folders: ReadonlyArray<{ uri: U }> | undefined
+): U | undefined {
+  return folders?.find((f) => f.uri.scheme === "file")?.uri;
+}

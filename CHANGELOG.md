@@ -11,6 +11,21 @@
   model holds. A system on abap2UI5 1.149.0 to 1.152.0 keeps working - its
   windowed tables show the rows the response carried. The README's link to
   the snapshot contract now names the commit the extension actually runs.
+- **The `deprecatedAt` of a repository's `abap2ui5lint.jsonc` is honoured.**
+  The linter and CI report what was deprecated between the UI5 floor and that
+  release as `deprecated-after-target`; the editor ignored the key and never
+  showed those findings. It now judges with the same horizon, and the output
+  log names it next to the floor.
+- **The abap2UI5 MCP server starts in your project.** Its `validate_view` and
+  `fix_view` tools judge a source by the project's `abap2ui5lint.jsonc`; when
+  an agent did not name the project, the server could pick up another
+  repository's config, or none. It is now started in the first workspace
+  folder, so it reads the config of the project you have open.
+- **The inline `@since` hints use the same UI5 floor as the view check.**
+  They compared against the VS Code setting (or the active system's
+  profile) and ignored the `ui5` / `minUi5` of the repository's
+  `abap2ui5lint.jsonc`, so a control the check and *Control Properties*
+  called fine could still be marked as too new, and the other way round.
 - **The release-gated rules know which abap2UI5 the system runs.** After a
   launch or a passed *Check System Connection*, the extension reads the
   system's abap2UI5 release (the `version` constant of `z2ui5_if_app`, over

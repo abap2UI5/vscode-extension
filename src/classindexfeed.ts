@@ -15,9 +15,7 @@ import {
  * in `classindexsync.ts`.
  *
  * Both entries register it (the web host has `workspace.fs` and the same
- * watcher), and both skip it entirely while the pinned linter has no
- * `classIndexOf`: no listener, `workspaceClassIndex( )` undefined. With one,
- * nothing is read either until the first check asks for the index (see
+ * watcher). Nothing is read until the first check asks for the index (see
  * `classindexsync.ts` on why the scan is lazy).
  */
 
@@ -44,8 +42,8 @@ const sync = new ClassIndexSync(new ClassIndexStore(), {
  *  the checks drop their memos and re-check what is open. */
 export const onDidChangeClassIndex = changed.event;
 
-/** The index for the gate, or undefined when the linter takes none (or the
- *  first scan, which this call starts, is still out). */
+/** The index for the gate, or undefined while the first scan, which this
+ *  call starts, is still out. */
 export function workspaceClassIndex(): ClassIndex | undefined {
   return sync.index();
 }
@@ -59,7 +57,7 @@ export function classIndexStamp(uriKey: string): string {
 let registered = false;
 
 export function registerClassIndex(context: vscode.ExtensionContext): void {
-  if (!sync.enabled || registered) {
+  if (registered) {
     return;
   }
   registered = true;

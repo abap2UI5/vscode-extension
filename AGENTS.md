@@ -118,7 +118,7 @@ find a German string anywhere, it is a leftover — translate it.
 | `src/catalogue.ts` | `vscode`-free: parses the sample repositories' committed `catalogue.json` (three sibling shapes, pinned in `src/test/fixtures/catalogue-*.json`) and matches a control against the entries |
 | `src/exampleview.ts` | "Show Examples for this Control": catalogue discovery, the remote-catalogue fallback (fetch + day cache in memory and `globalState`), QuickPick, opens the hit (editor or GitHub) |
 | `src/annotations.ts` | `vscode`-free: what a line deserves to be told about it - `@since` and deprecation per control/member (of a builder chain, and of a raw XML view through the linter's `parseXml`, each element in its own namespace scope - `xmlNamespaceScopes`), roundtrip cost per PUBLIC attribute |
-| `src/inlineview.ts` | The one decoration pass that renders all three inline annotations (findings, `@since`/deprecation, cost) - for builder classes and raw XML views; per editor and style it remembers what it last set (`decorationSignature`, `annotations.ts`) and skips `setDecorations` for an identical list - the pass runs twice per typing pause, and the second one repeated the first |
+| `src/inlineview.ts` | The one decoration pass that renders all three inline annotations (findings, `@since`/deprecation, cost) - for builder classes and raw XML views; `@since` compares against `optionsFor( ).minUi5`, the floor the view check uses; per editor and style it remembers what it last set (`decorationSignature`, `annotations.ts`) and skips `setDecorations` for an identical list - the pass runs twice per typing pause, and the second one repeated the first |
 | `src/abbreviation.ts` | `vscode`-free: Emmet-style abbreviations -> element tree -> chain (emitted by `xmltoabap.ts`) |
 | `src/appview.ts` | The "abap2UI5 Apps" tree: every z2ui5_if_app class with run/preview/check - listed from the app-class index (`appClassEntries`), never from a sweep of its own, so a save moves one node - and the index announces a save or an open only when the entry changed (`sameAppClassEntry`), so most do not re-render the tree |
 | `src/findingsview.ts` | The "abap2UI5 Findings" tree in the Explorer: the published diagnostics grouped by rule |
@@ -139,7 +139,7 @@ find a German string anywhere, it is a leftover — translate it.
 | `src/localdebugview.ts` | Its plumbing (desktop only): the inline adapter (`DebugAdapterInlineImplementation`) for the `abap2ui5-local` debugger type, its configuration provider, "Debug App (No System)"; registers the session as the local backend's debug controller (`setDebugController` in `localbackendview.ts`), starts the debug host, shows the app after `configurationDone`, and sets the proxy's forward hold while stopped |
 | `src/unittests.ts` | The command's plumbing: the one reused "abap2UI5 unit tests" terminal (recreated when cwd or the `*_HOME` env changed), the class from the tree node / lens / active editor, the Restricted Mode refusal |
 | `src/testexplorer.ts` | The same tests in the Testing view (desktop only): a `TestController` with items per include / test class / method and one *Run* profile, run through `childproc.run` with `unitTestArgs` plus `--json`. Lazy - the workspace is searched when the Testing view asks, an include is parsed when it is expanded, opened or run; follows the test includes through the one watcher in `codelens.ts` (`onDidChangeTestInclude`). A failure is shown at the method's declaration, because the runner names no line |
-| `src/mcp.ts` | Registers the abap2UI5 MCP server (mcp-server) and the in-extension system server for MCP clients in the window; `checkoutEnv()` is the `*_HOME` set the unit-test runner shares |
+| `src/mcp.ts` | Registers the abap2UI5 MCP server (mcp-server, started in the first local workspace folder) and the in-extension system server for MCP clients in the window; `checkoutEnv()` is the `*_HOME` set the unit-test runner shares |
 | `src/mcprpc.ts` | Minimal MCP JSON-RPC dispatch (initialize, tools/list, tools/call) behind the system server |
 | `src/chattools.ts` | `vscode`-free: the three read-only language model tools the editor's chat gets (`abap2ui5_get_view_findings`, `abap2ui5_get_reconstructed_view`, `abap2ui5_get_running_app_model`) - only what the window knows and no MCP server offers, so nothing is offered twice and none acts on a system (hence no `prepareInvocation`). Each tool is one `McpTool` over an injected `ChatToolHost`; `CHAT_TOOLS` is what `contributes.languageModelTools` is held to (`manifestEntry`, with the `when` that follows `abap2ui5.chatTools` and keeps the model tool out of the web host), `invokeChatTool` the adapter to the language-model-tool shape, and every answer is capped at 50 KB (`capText`) and says when it was cut. Imports `mcprpc.ts` as types only - that module pulls node's `crypto`, and this one is in the web bundle |
 | `src/chattoolsview.ts` | The plumbing around it, shared by both entries: the findings out of the published diagnostics (never a check of its own), the view through `xmlpreview.ts`'s `reconstructedXmlOf`, the running app's model handed in by the desktop entry (`requestModelDump` in `preview.ts` - the `{ }` button's command, answered to the caller instead of a document), and the registration with `vscode.lm.registerTool` - feature-detected, and following `abap2ui5.chatTools` |
@@ -174,7 +174,7 @@ find a German string anywhere, it is a leftover — translate it.
 | `scripts/coverage.mjs` | `npm run test:coverage`: runs the suite with `NODE_V8_COVERAGE` over the build of `node esbuild.js --tests --coverage` and prints a per-module line table for `src/` (into `$GITHUB_STEP_SUMMARY` in CI); the arithmetic - source-map segments, V8 ranges, the table - is `scripts/lib/coverage.mjs`, pinned by `src/test/coverage.test.ts` |
 | `scripts/generate-app-template.mjs` | Regenerates `src/data/app-template.json` (the template's `files.shared` and `files.named`, BOM stripped, plus its `template.json`) from abap2UI5/app-template (local checkout or GitHub raw), refusing a template whose shape the scaffold or the extension's texts no longer fit; `--check` fails when it is stale |
 | `src/rendergate-tar.ts` | The entry of the `dist/rendergate-tar.js` bundle (`tar` alone - `x`, and the `Parser` it unpacks with, which "Install Report Converter" reads its archives with) `rendergate.ts` loads on first use (`loadTar`, exported for `migratereport.ts`) |
-| `src/repolayout.ts` | The sibling-checkout directory names, out of the generated `src/data/repo-dirs.json` snapshot, and the `*_HOME` variable each checkout is handed to mcp-server as (`checkoutHomes`) |
+| `src/repolayout.ts` | The sibling-checkout directory names, out of the generated `src/data/repo-dirs.json` snapshot, and the `*_HOME` variable each checkout is handed to mcp-server as (`checkoutHomes`); the directory the stdio server starts in, the first `file:` workspace folder (`serverCwd`) - mcp-server's `validate_view`/`fix_view` read that project's `abap2ui5lint.jsonc` when an agent names no `project_dir` |
 | `scripts/generate-repo-dirs.mjs` | Regenerates `src/data/repo-dirs.json` from abap2UI5/mcp-server's `lib/repo-dirs.json` (local checkout or GitHub raw); `--check` fails when it is stale |
 | `scripts/generate-settings.mjs` | Regenerates the settings table in `README.md` from `contributes.configuration`; `--check` fails when it is stale (`src/test/settings.test.ts`) |
 | `scripts/generate-commands.mjs` | Regenerates the command table in `README.md` from `contributes.commands`, with the keys off `contributes.keybindings`; `--check` fails when it is stale (`src/test/commands.test.ts`). abap2UI5/docs sends the reader here for it — *"the full settings and command tables are in the repository README"* — and before it there was no command table: 43 commands, one of them named in the file |
@@ -185,7 +185,7 @@ find a German string anywhere, it is a leftover — translate it.
 | `src/propchild.ts` | `vscode`-free: "Add child…" - the control's aggregations (default first, inherited Control/Element ones left out) with the chain's count in each, the controls of the declared libraries an aggregation's type takes (`assignableTo` in `metadata.ts`, interfaces included; newer than the floor marked), and the edit at the end of that aggregation: before the closing `end( )`, at the statement end (closing deeper open containers first), or turning a `tag( )` leaf into `ele( )` + `end( )`; the lines are the linter's chain writer's, written inside a stand-in of the container. Refuses a chain statement with a comment, a statement whose variable the method goes on using (the browser playground's two rules), a chain not one call per line, a filled single aggregation |
 | `src/navmap.ts` | App navigation graph: nav_app_call extraction, column layout, SVG rendering |
 | `src/navview.ts` | "Show App Navigation Map": workspace scan + the webview panel around the SVG |
-| `src/snapshot.ts` | Loads the bundled UI5 metadata once, for the gate and the language features |
+| `src/snapshot.ts` | Loads the bundled UI5 metadata once, for the gate and the language features - the linter's `loadSnapshot` on the desktop, its `snapshotFromJson` over the text the web entry reads (`setSnapshotText`) |
 | `src/abapscan.ts` | The ONE ABAP lexer: where the literals, comments and string templates are, and the blanked source every regex-reading feature runs over - plus `lineStartAt`, the line start that is right at offset 0 too (never `lastIndexOf("\n", offset - 1)`, which reads -1 as 0) |
 | `src/classindex.ts` | `vscode`-free: the cross-file class index the linter's class-level rules read (superclass chain, `cs_event`, `outsideReads`) - built from the linter's own `classIndexOf`, assembled incrementally per file so a save recomputes one file, pinned to a full build in `classindex.test.ts`; disabled while the pinned linter exports no `classIndexOf`. Holds a file's text (and word set) only when the file reads through a reference (`->`, the one case `readsOf` re-reads it), a content hash (`hashOf`) for every other |
 | `src/classindexsync.ts` | `vscode`-free: WHEN that index is read and when the checks hear of it - LAZY (nothing is read until a check first asks; the extension activates on any `*.clas.abap`, and indexing samples-controls' 644 classes costs ~0.7 s of the shared host), no partial index ever handed out (undefined until the first scan is in, then one change notice), saved state only (disk files, plus open documents without one), debounced change notices, everything stopped on dispose - `classindexsync.test.ts` |
@@ -219,8 +219,10 @@ not committed.
 `colors.ts`, `xmltoabap.ts`, `propedit.ts`, `propform.ts`, `propbind.ts`, `propchild.ts`, `navmap.ts`, `mcprpc.ts`, `chattools.ts`, `examples.ts`,
 `catalogue.ts`, `agentapps.ts` (and the vendored `src/vendor/agent/`),
 `abapscan.ts`, `appindex.ts`, `classindex.ts`, `classindexsync.ts`, `sharedscan.ts`, `sourcecache.ts`, `checkschedule.ts`, `settings.ts`, `linterrelease.ts`, `text.ts`,
-`configcore.ts` (which must stay free of `path` too - the web bundle's shim
-does not implement it), `renamewires.ts`, `extractview.ts`, `annotations.ts`, `openlink.ts`, `browsertools.ts`,
+`configcore.ts` (which stays free of `path` too: it works on the
+'/'-separated paths a workspace URI carries in both builds, which node's
+`path` on Windows would not keep - the web shim, `scripts/web-shims/path.js`,
+is a full POSIX `path` by now), `renamewires.ts`, `extractview.ts`, `annotations.ts`, `openlink.ts`, `browsertools.ts`,
 `abbreviation.ts`, `connectcheck.ts`, `certtrust.ts`, `unread.ts`, `frameworkrelease.ts`, `linterdrift.ts`, `handlerstub.ts`, `mockgen.ts`, `agentsetup.ts`,
 `unitrunner.ts`, `unitdiscovery.ts`, `unitresults.ts`, `pushflow.ts`, `agentloop.ts`, `localbackend.ts`, `localdebug.ts`, `localdebug-host.ts` (and the vendored `src/vendor/playground/`), `report2cloud.ts`, `report2ui5install.ts`, `report.ts`, `logon.ts`, `browserlogon.ts`, `cdp.ts`, `clientcert.ts`, `oauth.ts`, `oauthflow.ts`, `roundtrips.ts`, `adtwrite.ts`, `adtmessages.ts`, `baselinefile.ts`, `repolayout.ts`, `systemprofile.ts`, `web/linterdata.ts`, `web/startup.ts`,
 `proxy.ts` with its parts `proxyadt.ts`, `proxyhtml.ts`, `proxybody.ts` and `proxyheaders.ts`, `authstrategy.ts`, `previewcore.ts`, `activationwatch.ts`, `languagecore.ts`,
@@ -375,8 +377,8 @@ identity (see Conventions).
   (`appclasses.ts`), the class index (`classindexsync.ts`), the apps tree
   (built from the former) and the UI5 snapshot (`snapshot.ts`, read at the
   first gate or completion) all wait for the first ABAP document, the first
-  check or the first ask. What activation still does: loads the bundle (0.62
-  MB - the render gate's `tar` and the vendored agent client are bundles of
+  check or the first ask. What activation still does: loads the bundle (~1.0
+  MB production build at 0.33.0 - the render gate's `tar` and the vendored agent client are bundles of
   their own, loaded on first use), creates the session's channels and status item and the
   (empty) test controller - `testexplorer.ts` searches for test includes only when the Testing
   view asks -, reads the 1.5 KB
@@ -555,7 +557,7 @@ Facts an agent cannot see from the code but will trip over:
 
 - **The linter is the npm release `@abap2ui5/linter`, pinned to an EXACT
   version — and its release commit is recorded next to it.** `package.json`
-  carries `"@abap2ui5/linter": "0.8.5"` (no caret: the bundle SHIPS this
+  carries `"@abap2ui5/linter": "0.13.2"` (no caret: the bundle SHIPS this
   release, so what a fresh install resolves must be what the tests ran
   against), `package-lock.json` the registry tarball for `npm ci`, and the
   `linterRelease` block in `package.json` the commit that version was
@@ -631,19 +633,17 @@ Facts an agent cannot see from the code but will trip over:
   (`frameworkrelease.test.ts` pins that it reaches the rule). The XML branch runs `checkIcons`
   through the linter's `./icons` export (there was a time it could not, and
   the same file was judged differently by the editor and by CI).
-  Two inputs of the linter's pipeline arrive with the release AFTER the
-  pinned 0.8.5 and are wired already, behind `linterExport( )` (a namespace
-  lookup by name - a named import of a missing export would not bundle): the
-  cross-file `classIndex` `checkFiles` builds over a run (`classindex.ts`
-  assembles the same index over the workspace) and the `matchLineEndings`
-  pass `settle` ends with (until then `gate.ts` runs a port of it, pinned to
-  the linter's behaviour in `gate.parity.test.ts`, whose fixtures run as
-  CRLF too). Both switch on with the bump, without an edit here; after it,
-  the port is dead code (the test compares the two while both exist). A
-  third, `publicReadFromOutside`, stands the two public-attribute rules down
-  for a class another class reads, the same way.
+  The cross-file inputs are plain imports of the pinned release: the
+  `classIndex` `checkFiles` builds over a run (`classIndexOf`;
+  `classindex.ts` assembles the same index over the workspace), the
+  `matchLineEndings` pass `settle` ends with (the `gate.parity.test.ts`
+  fixtures run as CRLF too), and `publicReadFromOutside`, which stands the
+  two public-attribute rules down for a class another class reads. They
+  used to sit behind a lookup of the export by name, for a pin (0.8.5) that
+  did not have them yet; "the stand-ins for linter exports: none left" in
+  `gate.parity.test.ts` fails if such a lookup comes back.
   The `settle` step is copied WHOLE, not just its calls: `applyDirectives`
-  takes `{ rules, file, ran, stoodDown }` (0.8.5 already does) - the rules
+  takes `{ rules, file, ran, stoodDown }` - the rules
   block for the directives' own findings (`unused-directive`,
   `unknown-directive-rule`), which rules ran, and which stood down on the
   source. The gate passed none of them for six releases, so a repository
@@ -662,23 +662,19 @@ Facts an agent cannot see from the code but will trip over:
   `collectFiles` collects (pinned to it in `checkcore.test.ts`), and
   `CheckOptions` carries `properties` and `allClasses`. The preview and the
   mock generator ask `isViewSource` instead: a viewless app has nothing to
-  render. More inputs of the next release are wired the same way: the
-  start-path model per document (`initModel` / `initModelShape` /
-  `initialFields` off `prepareAbap`), `sizeLimitRaised`, `containerPages`
-  (`collectContainerPages`, feature-detected) and the opt-in `portable-app`
-  (`./portable`, which the pinned typings do not declare: `gate.ts`
-  `require`s it, and `esbuild.js`'s `absentLinterExports` plugin resolves a
-  subpath the installed release does not export to an empty module, so no
-  unresolved `require` is left for node to satisfy from some other
-  `node_modules` at runtime; its profile `data/portable-v1.json` is copied
-  like `icons.json` and seeded into the web shim). Where no leaf subpath
-  exports the original (`declaresApp`, `VIEWLESS_APP_RULE`, the
-  `sizeLimitRaised` expression), `gate.ts` ports it, and "the stand-ins for
-  linter exports" in `gate.parity.test.ts` pin each port to the installed
-  `lib/index.mjs`, fail once a leaf module exports the original, and fail
-  on the bump's own pull request while a stand-in that waits for the next
-  release (the `./portable` require, `StartPath`, `matchLineEndingsPort`)
-  is still there.
+  render. More inputs are passed the same way: the start-path model per
+  document (`initModel` / `initModelShape` / `initialFields` off
+  `prepareAbap`), `sizeLimitRaised`, `containerPages`
+  (`collectContainerPages`) and the opt-in `portable-app` (`./portable`; its
+  profile `data/portable-v1.json` is copied like `icons.json` and seeded
+  into the web shim). `declaresApp`, `VIEWLESS_APP_RULE`, `sizeLimitRaised`
+  and `standDownUnusedNamespaces` come from the linter's `./check`; "the
+  stand-ins for linter exports" in `gate.parity.test.ts` pin that the gate
+  hands on the originals and that no port comes back. `esbuild.js`'s
+  `absentLinterExports` plugin (empty list at the pin) is there for the next
+  subpath a release adds: it resolves one the installed release does not
+  export to an empty module, so no unresolved `require` is left for node to
+  satisfy from some other `node_modules` at runtime.
   One known difference is left on purpose: CI's class index covers the
   files of the RUN (`checkFiles` builds it from what `collectFiles`
   collected), the editor's every class of the workspace - a non-app helper
@@ -689,7 +685,8 @@ Facts an agent cannot see from the code but will trip over:
   run" is the half to fix.
   Run `npm test` against a linter checkout before a bump (a copy of this
   tree with `node_modules/@abap2ui5/linter` linked to `git archive` of the
-  linter's branch): the parity tests that skip at the pin run there.
+  linter's branch): the parity tests show there what the next release
+  changes.
 - **The rule reference is coupled by URL, not by import.** Every diagnostic's
   code links to `https://abap2ui5.github.io/linter/#<rule-id>`, which the
   linter's `generate-rules-page` emits one anchor per rule for. The rule ids
@@ -1006,9 +1003,9 @@ Facts an agent cannot see from the code but will trip over:
   way after a red Monday run nobody saw. Never merge such a draft as it is and never push onto
   its branch (the next run rewrites it): adapt on a branch of your own.
 - **The `.vsix` size is a gate, not just a number.** `ci.yml` prints the
-  package size and its file list and fails above `MAX_VSIX_MB`. 0.25.1 packages
-  to ~457 KB, so the 5 MB limit is an order of magnitude of headroom for the
-  linter's `properties.json` drifting with the weekly pin — it exists to catch
+  package size and its file list and fails above `MAX_VSIX_MB`. 0.33.0 packages
+  to ~1.1 MB, so the 5 MB limit is several times the package as headroom for
+  the linter's `properties.json` drifting with the weekly pin — it exists to catch
   an accident (a test bundle, a downloaded VS Code, a `node_modules` tree),
   which is exactly how `dist/web/test.js` used to end up in locally built
   packages before `.vscodeignore` excluded it.

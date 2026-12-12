@@ -53,9 +53,11 @@ function copySnapshot() {
   /* The portable profile the opt-in `portable-app` rule judges against goes
    * the same way as icons.json - the linter computes its path from
    * `import.meta.url` + "../data" (`PORTABLE_PROFILE_URL`), and gate.ts reads
-   * it there. A release from before the rule ships none: then a copy from an
-   * earlier build is removed rather than kept stale. */
-  copyIfShipped(path.join(data, "portable-v1.json"), path.join("data", "portable-v1.json"));
+   * it there. */
+  fs.copyFileSync(
+    path.join(data, "portable-v1.json"),
+    path.join("data", "portable-v1.json")
+  );
   copyCompat(data, "dist");
   copyOwnData("dist");
 }

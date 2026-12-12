@@ -24,9 +24,9 @@
  *      constant time), anything else is a 404. The extension's auth proxy
  *      adds the header; the webview never talks to this process.
  *
- * mcp-server 1.0.0 has no `serve` bin, so the extension pins the package
- * EXACTLY (package.json `localBackend.mcpServer`) and imports these modules
- * by path - see docs/systemless-preview.md, section 5.
+ * mcp-server has no `serve` bin (still none in 1.5.0), so the extension
+ * pins the package EXACTLY (package.json `localBackend.mcpServer`) and
+ * imports these modules by path - see docs/systemless-preview.md, section 5.
  *
  * Environment (the extension sets it; nothing is read from argv, which every
  * local user can see):

@@ -2,7 +2,7 @@
 
 A work list of improvements to the abap2UI5 VS Code extension, written so that
 a coding agent can pick up one task and finish it without further briefing.
-Baseline: v0.31.0 plus the `Unreleased` section of `CHANGELOG.md`.
+Baseline: v0.33.0 plus the `Unreleased` section of `CHANGELOG.md`.
 
 Nothing in here is decided policy. Tasks marked **DECISION** need a maintainer's
 answer before any code is written; tasks marked **UPSTREAM** need a change in
@@ -60,12 +60,12 @@ something as unverified against a real system, it means that one case.
 | T05 | Done | Default flipped to `false`. The trust prompt and a real self-signed system are untested. |
 | T06 | Done | Four mechanisms: `basic`, `certificate`, `oauth`, `browser`. Certificate proven end to end against a local TLS server, OAuth against a fake UAA, browser logon with a real Chromium against a fake IdP. Unverified against real systems: XSUAA's acceptance of a random loopback redirect, SAML/SPNEGO cookie names, certificate user mapping - see `docs/auth.md`. |
 | T07 | Done | Push and Activate (Ctrl+F3 on a class file on disk). The ADT requests follow abap-adt-api; the fixtures are written from it, not recorded from a system. |
-| T08 | Done | `auth` now takes `basic`, `certificate`, `oauth`, `browser` (T06). The inline `@since` floor follows profile > setting but not the repository config, as before. |
+| T08 | Done | `auth` now takes `basic`, `certificate`, `oauth`, `browser` (T06). The inline `@since` floor follows the same repository config > profile > setting order as the view check and Control Properties (`optionsFor`). |
 | T09 | Done | Activation messages on their line in the right abapGit file. Untested against a real activation answer. |
 | T10 | Done as option (a) | Three read-only tools, no chat participant. Whether hosts honour `when` on a tool entry is unconfirmed. |
 | T11 | Done | The modal was never shown for real. A timed-out modal stays open; a late answer is ignored. |
 | T12 | No-go, decided | `docs/systemless-preview.md`: needs node builtins in a worker, and a transpiler in the browser would not fit the `.vsix` gate. T13 covers the systemless preview on the desktop. |
-| T13 | Done | "Local (transpiled)" in *Select System*: one real round trip ran here. Drives mcp-server 1.0.0's internals at an exact pin until it ships a `serve` bin. `<class>.mock.json` is not applied (no seam). |
+| T13 | Done | "Local (transpiled)" in *Select System*: one real round trip ran here. Drives mcp-server's internals at the exact pin `localBackend.mcpServer` in `package.json` until it ships a `serve` bin. `<class>.mock.json` is not applied (no seam). |
 | T14 | Done | Whether a real backend accepts a replayed draft id and its stored session headers is unknown. |
 | T15 | Done: floor kept, pinned by a test | `src/test/apifloor.test.ts` classifies every contribution point. Theia (API 1.144) and VSCodium are above the 1.101 floor. BAS's Code-OSS version could not be confirmed from a primary source - check Help > About in a dev space. The newer APIs are already feature-detected. |
 | T16 | Done | Scheduling stayed in `viewcheck.ts` (shared state); `SapProxy` stayed whole. |
@@ -87,8 +87,11 @@ build of that tree. The pin has moved to 0.10.0, published from
 answers (checked by a ranged GET, the way `bump-linter.yml` does). It has
 since moved to 0.11.0, published from `d771ca39fcd6`, whose
 `render-gate-bundle-d771ca39fcd6/view-check-bundle.tgz` answers the same
-ranged GET (2026-11-17). The download and install themselves were not run
-against either here; the rolling bundle is deliberately no fallback.
+ranged GET (2026-11-17). The current pin, 0.13.2, records `450ff48d17be`,
+and `render-gate-bundle-450ff48d17be` carries `view-check-bundle.tgz`
+(checked through the GitHub releases API, 2026-12-12). The download and
+install themselves were not run against any of them here; the rolling
+bundle is deliberately no fallback.
 
 Also fixed on the way: *Migrate Classic Report* after abap-cloud-gui's rename
 of report2cloud to report2UI5, and removing an attribute of an upper-case
@@ -792,20 +795,26 @@ mcp-server offering a debug build (`buildNpm({ debug: true })`) and a
 
 | For | Repository | What is needed |
 | --- | --- | --- |
-| T01 | `abap2UI5/mcp-server` | A machine-readable reporter for `abap2ui5-unit` *(verify it is missing)* |
-| T03a | `abap2UI5-addons/abap-cloud-gui` | report2cloud as an immutable, versioned artefact |
-| T03b | `abap2UI5-addons/abap-cloud-gui` | CLI accepts a namespaced class name *(verify)* |
-| T13 | Done | "Local (transpiled)" in *Select System*: one real round trip ran here. Drives mcp-server 1.0.0's internals at an exact pin until it ships a `serve` bin. `<class>.mock.json` is not applied (no seam). |
+| T03b | `abap2UI5-addons/abap-cloud-gui` | report2UI5 writes abapGit's `#ns#` file names for a namespaced class (`tools/report2ui5/lib/convert.mjs`) |
+| T13 | `abap2UI5/mcp-server` | A `serve` bin for the transpiled backend - until then the launcher imports its library at the exact pin `localBackend.mcpServer` in `package.json` |
+| T19 | `abap2UI5/browser-playground` or `abap2UI5/mcp-server` | `instrument.mjs`/`debug.mjs` as a package, or a debug build behind a `serve` bin - either would remove the vendoring |
 | all user-visible | `abap2UI5/docs` | The `advanced/vscode` page follows each feature |
+
+Met, and therefore no longer listed: T01 (`abap2ui5-unit --json` is the
+machine-readable report `unitresults.ts` reads) and T03a (the converter is
+installed from a pinned commit, each file checked by SHA-256 -
+`report2ui5Release` in `package.json` - so no published artefact was needed).
 
 ## Decisions a maintainer has to make
 
-| Task | Question |
-| --- | --- |
-| T03a | npm package or release bundle for report2cloud? |
-| T05 | Flip `allowUnauthorizedCerts` to `false` by default? |
-| T06 | Done | Four mechanisms: `basic`, `certificate`, `oauth`, `browser`. Certificate proven end to end against a local TLS server, OAuth against a fake UAA, browser logon with a real Chromium against a fake IdP. Unverified against real systems: XSUAA's acceptance of a random loopback redirect, SAML/SPNEGO cookie names, certificate user mapping - see `docs/auth.md`. |
-| T07 | Done | Push and Activate (Ctrl+F3 on a class file on disk). The ADT requests follow abap-adt-api; the fixtures are written from it, not recorded from a system. |
-| T10 | LM tools as a complement to MCP, or as a second surface for the same tools? |
-| T12 | No-go, decided | `docs/systemless-preview.md`: needs node builtins in a worker, and a transpiler in the browser would not fit the `.vsix` gate. T13 covers the systemless preview on the desktop. |
-| T15 | Keep the 1.101 floor or lower it? |
+None is open. The ones the tasks started with, and what was decided:
+
+| Task | Question | Decision |
+| --- | --- | --- |
+| T03a | npm package or release bundle for report2cloud? | Neither: a pinned commit from codeload, each file held to its SHA-256 and each npm package to its integrity (`report2ui5Release`) |
+| T05 | Flip `allowUnauthorizedCerts` to `false` by default? | Yes - `false`, and an unverifiable certificate is trusted per system by a pinned fingerprint |
+| T06 | Which logon mechanisms, in which order? | Browser > OAuth > certificate, all three built next to basic (`AUTH_KINDS`) |
+| T07 | Does writing source to a system belong in the extension? | Yes - Push and Activate |
+| T10 | LM tools as a complement to MCP, or as a second surface for the same tools? | A complement: three read-only tools, no chat participant |
+| T12 | Systemless preview in the browser? | No-go (`docs/systemless-preview.md`) |
+| T15 | Keep the 1.101 floor or lower it? | Kept, pinned by `src/test/apifloor.test.ts` |

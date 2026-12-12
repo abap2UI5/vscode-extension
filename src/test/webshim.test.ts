@@ -270,19 +270,20 @@ test("seedLinterData hands each file to the shim and reports what it could not r
       "seeded under the path the linter reads, with what was read"
     );
 
-    // a required file that cannot be read is reported with its reason; an
-    // optional one is not worth a log line
+    // a file that cannot be read is reported with its reason, the others
+    // are still seeded
     seeded.clear();
     const unreadable = await seedLinterData(async (packaged) => {
       if (packaged.join("/") === "data/icons.json") {
         throw new Error("not packaged");
       }
-      throw new Error("not packaged either");
+      return "read";
     });
-    const required = LINTER_DATA_FILES.filter((f) => !f.optional);
-    assert.ok(required.length < LINTER_DATA_FILES.length, "the fixture has an optional file");
     assert.deepEqual(unreadable, ["data/icons.json: not packaged"]);
-    assert.deepEqual([...seeded], []);
+    assert.deepEqual(
+      [...seeded.keys()],
+      LINTER_DATA_FILES.filter((f) => f.path !== "/data/icons.json").map((f) => f.path)
+    );
 
     // outside the web build there is nothing to seed and nothing to report
     delete nodeFs.seedFile;
@@ -325,12 +326,8 @@ test("the icon data is seeded where the bundled linter looks for it in the web b
   );
 });
 
-test("the portable profile is seeded where the bundled linter computes it in the web build", (t) => {
+test("the portable profile is seeded where the bundled linter computes it in the web build", () => {
   const portable = nodePath.join(LINTER_LIB, "portable.mjs");
-  if (!fs.existsSync(portable)) {
-    t.skip("the pinned linter has no portable-app rule (and no profile to seed)");
-    return;
-  }
   const { LINTER_DATA_FILES } = require("../web/linterdata") as typeof import("../web/linterdata");
   // the linter's formula, which gate.ts evaluates through the url shim
   assert.match(
@@ -421,14 +418,10 @@ export async function probe(read: (p: string[]) => Promise<string>, snapshot: st
       `unknown-icon is missing from the web build's findings: ${result.types.join(", ")}`
     );
     /* The opt-in portable-app rule reads its profile through the same seeded
-     * shim (gate.ts, the way the linter's index.mjs reads it) - on a linter
-     * that has the rule; at the pin the `./portable` require resolves to an
-     * empty module (esbuild.js, absentLinterExports) and nothing is reported. */
-    const hasPortable = fs.existsSync(nodePath.join(LINTER_LIB, "portable.mjs"));
-    assert.equal(
+     * shim (gate.ts, the way the linter's index.mjs reads it). */
+    assert.ok(
       result.portable.includes("portable-app"),
-      hasPortable,
-      `portable-app in the web build: ${result.portable.join(", ")}`
+      `portable-app is missing from the web build's findings: ${result.portable.join(", ")}`
     );
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

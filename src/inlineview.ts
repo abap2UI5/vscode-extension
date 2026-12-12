@@ -1,7 +1,8 @@
 import * as vscode from "vscode";
 import { mockFileFor } from "./viewpreview";
 import { CONFIG_SECTION } from "./settings";
-import { checkSettings, onDidChangeCheckTarget } from "./checktarget";
+import { onDidChangeCheckTarget } from "./checktarget";
+import { optionsFor } from "./viewcheckoptions";
 import { DIAG_SOURCE } from "./diagnostics";
 
 import * as fs from "fs";
@@ -152,15 +153,24 @@ export function registerInlineAnnotations(
    *  editor on the same document) does not parse the class again. */
   /** The deprecation and `@since` annotations of a view tree - the class's
    *  reconstruction or a raw view's parse, resolved against `ns`. */
-  const versionLines = (nodes: readonly ViewNode[], ns: NamespaceScope): Annotation[] => {
+  const versionLines = (
+    nodes: readonly ViewNode[],
+    ns: NamespaceScope,
+    doc: vscode.TextDocument
+  ): Annotation[] => {
     const data = snapshot();
     const showDeprecated = config().get<boolean>("inlineDeprecated", true);
     const showSince = config().get<boolean>("inlineSince", true);
     if (!data || !(showDeprecated || showSince)) {
       return [];
     }
-    // the active system's profile over the setting, as the check reads it
-    const floor = checkSettings().minUi5;
+    /* The floor the view check and Control Properties compare this document
+     * against: the repo's abap2ui5lint.jsonc, else the active system's
+     * profile, else the setting (`optionsFor`). The settings alone were
+     * read here, so a repository that pins a higher floor than the setting
+     * got `@since` warnings for what its check calls fine - and none for
+     * what it reports. */
+    const floor = optionsFor(doc).minUi5;
     const out: Annotation[] = [];
     // deprecations first - where a line carries both, the deprecation is
     // the one worth the line's single annotation
@@ -209,7 +219,7 @@ export function registerInlineAnnotations(
        * carries its offset), each element resolved against the namespaces
        * in scope at it. No roundtrip cost - a raw view ships no attributes. */
       const root = xmlRootOf(doc);
-      return root ? versionLines(root.children, xmlNamespaceScopes(root)) : [];
+      return root ? versionLines(root.children, xmlNamespaceScopes(root), doc) : [];
     }
     const text = doc.getText();
     if (!usesBuilder(text)) {
@@ -220,7 +230,7 @@ export function registerInlineAnnotations(
     if (!prep) {
       return []; // an unparsable buffer mid-edit is not worth reporting
     }
-    out.push(...versionLines(prep.nodes, abapNsMap(text)));
+    out.push(...versionLines(prep.nodes, abapNsMap(text), doc));
     if (config().get<boolean>("inlineRoundtripCost", true)) {
       const mock = mockModel(doc);
       out.push(...costAnnotations(text, mock ?? prep.model, mock !== undefined));
