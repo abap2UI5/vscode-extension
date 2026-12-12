@@ -13,6 +13,7 @@ import {
   baselineFileFor,
   baselineRootFor,
   findingsNow,
+  optionsFor,
   recheckOpenDocuments,
   registerViewCheck,
 } from "./viewcheck";
@@ -804,7 +805,8 @@ export function activate(context: vscode.ExtensionContext): void {
   registerAgentSetup(context);
   registerConvert(context, log);
   registerNavMap(context, log);
-  registerPropertyEditor(context, log);
+  // the offers follow the floor the view check compares this document against
+  registerPropertyEditor(context, log, (doc) => optionsFor(doc).minUi5);
   registerViewCheck(context, log, showLog);
   registerCompatCheck(context, compat, log);
   registerXmlPreview(context, log, findingsNow);

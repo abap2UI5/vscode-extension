@@ -82,7 +82,14 @@ https://host:44300/sap/bc/z2ui5?app_start={class}&sap-client=100
   Emmet-style abbreviations expand into one, Extract to View Method splits a
   long one, *Convert XML View to Builder Chain* turns a demo kit sample
   into ABAP, and the *Control Properties* view edits the attributes of the
-  control under the cursor.
+  control under the cursor. It also binds a property to a public attribute
+  of the class (only attributes whose type fits are offered, written as
+  `client->_bind( … )`), wires an event to a new handler
+  (`client->_event( … )` plus the `WHEN` branch in the class's
+  `CASE client->get_event( )`), and adds a child control to one of the
+  control's aggregations in the chain's house layout. What it offers follows
+  the UI5 floor the view check uses: properties, events and controls newer
+  than `viewCheck.minUi5` are shown greyed out with their `@since`.
 
   ![The Control Properties view beside a builder chain: with the cursor on the StepInput tag( ) call, the view lists the control's value, min, max and width attributes for editing and offers a field to add another property](media/readme/control-properties.png)
 - **See the view without a system** — *Preview View (No System)* renders what

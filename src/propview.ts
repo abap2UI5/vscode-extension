@@ -1,10 +1,23 @@
 import * as vscode from "vscode";
 import { ControlCall, controlCallAt } from "./context";
-import { removeAttributeEdit, sameMessage, setAttributeEdit } from "./propedit";
+import { removeAttributeEdit, sameMessage, setAttributeEdit, SpanEdit } from "./propedit";
 import { createNonce, propertyEditorHtml } from "./webview";
-import { memberInfo, membersOf, Snapshot, valuesFor, deprecationText } from "./metadata";
+import { memberInfo } from "./metadata";
 import { snapshot } from "./snapshot";
 import { usesBuilder } from "./abap";
+import { controlMessage, unboundValue } from "./propform";
+import {
+  AcceptClass,
+  acceptClassOf,
+  addEventEdits,
+  bindEdit,
+  defaultEventName,
+  eventNameError,
+  isRefusal,
+  unbindEdit,
+} from "./propbind";
+import { addChildEdits } from "./propchild";
+import { CONFIG_SECTION } from "./settings";
 
 /*
  * The "Control Properties" view: the control under the cursor as a form.
@@ -12,18 +25,24 @@ import { usesBuilder } from "./abap";
  * Inspect already answers "which builder call wrote this control"; this view
  * answers the next question - "and what may it have?" - editably. The rows
  * are the attributes the chain writes (enum properties as dropdowns, the
- * UI5 metadata supplying the values), expressions like `client->_bind( )`
- * shown read-only, and the add-row offers every member the control accepts
- * but the chain does not set yet. Every change is an ordinary text edit of
- * the class - `propedit.ts` computes it, undo works, the linter re-checks.
+ * UI5 metadata supplying the values), and the add-row offers every member the
+ * control accepts but the chain does not set yet. Beyond literals the form
+ * binds a property to a public attribute of the class (`client->_bind( )`,
+ * switched or taken back to a literal - `propbind.ts`), wires an event to a
+ * new handler (`client->_event( )` plus the WHEN branch of the
+ * `event-without-handler` quick fix) and adds a child control to one of the
+ * control's aggregations (`propchild.ts`). What it offers follows the UI5
+ * floor the view check compares against - newer members, events and
+ * controls are shown disabled with their `@since` (`propform.ts`). Every
+ * change is an ordinary text edit of the class, computed `vscode`-free;
+ * undo works, the linter re-checks.
  */
 
 const VIEW_ID = "abap2ui5.properties";
 
-/** Members offered for adding: what a literal value can express. Events
- *  want `client->_event( )` and aggregations wants children - both are the
- *  editor's business, not a form field's. */
-const ADDABLE_SECTIONS = new Set(["properties", "associations"]);
+/** The UI5 floor the view check compares a document against - handed in by
+ *  each entry, since the desktop and the web build read it differently. */
+export type FloorOf = (doc: vscode.TextDocument) => string | undefined;
 
 interface Shown {
   uri: vscode.Uri;
@@ -44,6 +63,8 @@ export class PropertyEditorProvider implements vscode.WebviewViewProvider {
   /** The last scan, keyed by uri, version and cursor offset - visibility
    *  toggles and debounced duplicate events re-render without re-scanning. */
   private lastScan?: { key: string; call: ControlCall | undefined };
+  /** The last form message, keyed by document version, control and floor. */
+  private lastForm?: { key: string; message: unknown };
   /** The last message the webview was sent - an identical one is not sent
    *  again (`sameMessage`). Forgotten whenever the view is (re)resolved or
    *  becomes visible: a hidden webview view is torn down by the host, and
@@ -59,7 +80,10 @@ export class PropertyEditorProvider implements vscode.WebviewViewProvider {
     void view.webview.postMessage(message);
   }
 
-  constructor(private readonly log: (m: string) => void) {}
+  constructor(
+    private readonly log: (m: string) => void,
+    private readonly floorOf: FloorOf
+  ) {}
 
   resolveWebviewView(view: vscode.WebviewView): void {
     this.view = view;
@@ -131,7 +155,19 @@ export class PropertyEditorProvider implements vscode.WebviewViewProvider {
       return;
     }
     this.shown = { uri: editor.document.uri, tokenStart: call.tokenStart };
-    this.post(view, controlMessage(snapshot(), call));
+    let floor: string | undefined;
+    try {
+      floor = this.floorOf(editor.document);
+    } catch {
+      floor = undefined; // an unreadable repository config filters nothing
+    }
+    // the form of one control in one version of the document, per floor: the
+    // cursor moving inside a control block does not compute it again
+    const formKey = `${editor.document.uri.toString()}@${editor.document.version}:${call.tokenStart}:${floor ?? ""}`;
+    if (this.lastForm?.key !== formKey) {
+      this.lastForm = { key: formKey, message: controlMessage(snapshot(), call, text, floor) };
+    }
+    this.post(view, this.lastForm.message);
   }
 
   private async onMessage(msg: unknown): Promise<void> {
@@ -139,6 +175,10 @@ export class PropertyEditorProvider implements vscode.WebviewViewProvider {
       type?: string;
       name?: string;
       value?: string;
+      attribute?: string;
+      event?: string;
+      aggregation?: string;
+      control?: string;
       tokenStart?: number;
     };
     const shown = this.shown;
@@ -184,7 +224,7 @@ export class PropertyEditorProvider implements vscode.WebviewViewProvider {
       });
       return;
     }
-    if (message.type !== "set" && message.type !== "remove") {
+    if (!["set", "remove", "bind", "unbind", "addEvent", "addChild"].includes(message.type ?? "")) {
       return;
     }
     // The document may have changed since the render - re-derive the call
@@ -193,6 +233,18 @@ export class PropertyEditorProvider implements vscode.WebviewViewProvider {
     const call = controlCallAt(text, shown.tokenStart);
     if (!call || call.tokenStart !== shown.tokenStart) {
       this.refresh();
+      return;
+    }
+    if (message.type === "bind" || message.type === "unbind") {
+      await this.bind(doc, text, call, message.type, String(message.name ?? ""), String(message.attribute ?? ""));
+      return;
+    }
+    if (message.type === "addEvent") {
+      await this.addEvent(doc, text, call, String(message.event ?? ""));
+      return;
+    }
+    if (message.type === "addChild") {
+      await this.addChild(doc, text, call, String(message.aggregation ?? ""), String(message.control ?? ""));
       return;
     }
     const name = String(message.name ?? "");
@@ -220,64 +272,127 @@ export class PropertyEditorProvider implements vscode.WebviewViewProvider {
     );
     this.refresh();
   }
-}
+  /** Applies span edits of one class as one undoable WorkspaceEdit. */
+  private async apply(
+    doc: vscode.TextDocument,
+    edits: readonly SpanEdit[],
+    what: string
+  ): Promise<boolean> {
+    const workspaceEdit = new vscode.WorkspaceEdit();
+    for (const edit of edits) {
+      workspaceEdit.replace(
+        doc.uri,
+        new vscode.Range(doc.positionAt(edit.start), doc.positionAt(edit.end)),
+        edit.text
+      );
+    }
+    const applied = await vscode.workspace.applyEdit(workspaceEdit);
+    this.log(`properties: ${what} ${applied ? "applied" : "FAILED"}`);
+    this.refresh();
+    return applied;
+  }
 
-/** The message that fills the form: written attributes as editable rows,
- *  everything else the control accepts as add-offers. */
-function controlMessage(data: Snapshot, call: ControlCall): unknown {
-  const control = call.control;
-  const written = new Set(call.attrs.map((a) => a.name.toLowerCase()));
-  const rows = call.attrs.map((attr) => {
-    const info = control ? memberInfo(data, control, attr.name) : undefined;
-    return {
-      name: attr.name,
-      value: attr.value,
-      literal: attr.literal,
-      type: info?.type,
-      values: control ? valuesFor(data, control, attr.name) : undefined,
-      deprecated: !!(info && deprecationText(info.deprecated)),
-    };
-  });
-  const addable = control
-    ? membersOf(data, control)
-        .filter(
-          (m) =>
-            ADDABLE_SECTIONS.has(m.section) &&
-            !written.has(m.name.toLowerCase()) &&
-            !deprecationText(m.deprecated)
-        )
-        // properties before associations, each alphabetical - the snapshot's
-        // own order interleaves inherited members, which nobody can scan
-        .sort(
-          (a, b) =>
-            (a.section === b.section ? 0 : a.section === "properties" ? -1 : 1) ||
-            a.name.localeCompare(b.name)
-        )
-        .map((m) => ({
-          name: m.name,
-          type: m.type,
-          values: valuesFor(data, control, m.name),
-        }))
-    : [];
-  return {
-    type: "control",
-    // the anchor of the control this form is OF - echoed back with every
-    // set/remove/reveal, so a message from a form the host has since
-    // repointed can be told from a current one
-    tokenStart: call.tokenStart,
-    label: call.label,
-    control,
-    canAppend: call.appendAt >= 0,
-    rows,
-    addable,
-  };
+  /** "Bind…": `client->_bind( attribute )` for `member`, or back to a
+   *  literal (the metadata's default) for "unbind". */
+  private async bind(
+    doc: vscode.TextDocument,
+    text: string,
+    call: ControlCall,
+    kind: "bind" | "unbind",
+    member: string,
+    attribute: string
+  ): Promise<void> {
+    const data = snapshot();
+    const info = call.control ? memberInfo(data, call.control, member) : undefined;
+    let result;
+    if (kind === "unbind" && info?.section === "aggregations") {
+      result = { error: `${member} is an aggregation - it has no literal to go back to; remove the attribute instead.` };
+    } else if (kind === "unbind") {
+      result = unbindEdit(text, call, member, unboundValue(data, call.control, member));
+    } else {
+      const accepts: AcceptClass =
+        (info && acceptClassOf(info.type, info.section, !!(info.type && data.__enums?.[info.type]))) ||
+        "any";
+      result = bindEdit(text, call, member, attribute, accepts);
+    }
+    if (isRefusal(result)) {
+      void vscode.window.showInformationMessage(`abap2UI5: ${result.error}`);
+      this.refresh();
+      return;
+    }
+    await this.apply(doc, [result], `${kind} ${member}${attribute ? ` to ${attribute}` : ""} on ${call.label}`);
+  }
+
+  /** "Add handler…": asks for the event name, then wires it and adds the
+   *  WHEN branch the class's event dispatcher lacks. */
+  private async addEvent(
+    doc: vscode.TextDocument,
+    text: string,
+    call: ControlCall,
+    event: string
+  ): Promise<void> {
+    const name = await vscode.window.showInputBox({
+      title: `abap2UI5: Handler for ${call.label} ${event}`,
+      prompt: "The event name the handler's WHEN branch compares against",
+      value: defaultEventName(call, event),
+      validateInput: (value) => eventNameError(value.trim()),
+    });
+    if (name === undefined) {
+      return;
+    }
+    // the input box gave the user time - the document may have moved on
+    const now = doc.getText();
+    const current = now === text ? call : controlCallAt(now, call.tokenStart);
+    if (!current || current.tokenStart !== call.tokenStart) {
+      this.refresh();
+      return;
+    }
+    const plan = addEventEdits(now, current, event, name.trim());
+    if (isRefusal(plan)) {
+      void vscode.window.showInformationMessage(`abap2UI5: ${plan.error}`);
+      return;
+    }
+    const applied = await this.apply(doc, plan.edits, `event ${event} -> ${plan.name} on ${call.label}`);
+    if (applied && plan.handler === "none") {
+      void vscode.window.showInformationMessage(
+        `abap2UI5: ${event} raises '${plan.name}' now - the class has no ` +
+          "CASE client->get_event( ) to add its handler to, so add one yourself."
+      );
+    }
+  }
+
+  /** "Add child": the control into the aggregation, then the cursor onto it
+   *  so the form follows the new control. */
+  private async addChild(
+    doc: vscode.TextDocument,
+    text: string,
+    call: ControlCall,
+    aggregation: string,
+    control: string
+  ): Promise<void> {
+    const plan = addChildEdits(text, call, snapshot(), aggregation, control);
+    if (isRefusal(plan)) {
+      void vscode.window.showInformationMessage(`abap2UI5: ${plan.error}`);
+      return;
+    }
+    const applied = await this.apply(doc, plan.edits, `child ${control} into ${call.label}.${aggregation}`);
+    if (applied) {
+      const at = doc.positionAt(plan.reveal);
+      await vscode.window.showTextDocument(doc, {
+        selection: new vscode.Range(at, at),
+        preserveFocus: false,
+      });
+    }
+  }
 }
 
 export function registerPropertyEditor(
   context: vscode.ExtensionContext,
-  log: (m: string) => void
+  log: (m: string) => void,
+  floorOf: FloorOf = () =>
+    vscode.workspace.getConfiguration(CONFIG_SECTION).get<string>("viewCheck.minUi5", "1.71")
 ): PropertyEditorProvider {
-  const provider = new PropertyEditorProvider(log);
+  const provider = new PropertyEditorProvider(log, floorOf);
   let timer: NodeJS.Timeout | undefined;
   const schedule = () => {
     if (timer) {
@@ -291,6 +406,12 @@ export function registerPropertyEditor(
     vscode.window.onDidChangeActiveTextEditor(schedule),
     vscode.workspace.onDidChangeTextDocument((e) => {
       if (e.document === vscode.window.activeTextEditor?.document) {
+        schedule();
+      }
+    }),
+    // the floor the offers are filtered by
+    vscode.workspace.onDidChangeConfiguration((e) => {
+      if (e.affectsConfiguration(`${CONFIG_SECTION}.viewCheck`)) {
         schedule();
       }
     }),

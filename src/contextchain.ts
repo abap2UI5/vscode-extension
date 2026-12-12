@@ -614,6 +614,11 @@ export interface ChainAttribute {
    *  literals. */
   valueStart?: number;
   valueEnd?: number;
+  /** What a new expression replaces when the value is one already: from its
+   *  first character to its last (trailing blanks before the call's `)`
+   *  excluded). Only set for expressions. */
+  exprStart?: number;
+  exprEnd?: number;
   /** The a-call's `(` and its matching `)` (usually on the next chain line). */
   aOpen: number;
   aClose?: number;
@@ -765,6 +770,8 @@ export function controlCallAt(
           name: nameText,
           value: source.slice(expression.start, expression.end),
           literal: false,
+          exprStart: expression.start,
+          exprEnd: expression.end,
           aOpen: a.open,
           aClose: a.close,
         });

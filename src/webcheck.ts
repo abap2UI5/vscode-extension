@@ -181,6 +181,12 @@ function options(doc: vscode.TextDocument): CheckOptions {
   return optionsForPath(doc.uri.path);
 }
 
+/** The UI5 floor the web check compares `doc` against - what the Control
+ *  Properties view filters its offers by. */
+export function webFloorOf(doc: vscode.TextDocument): string | undefined {
+  return options(doc).minUi5;
+}
+
 /** The options plus the language features' memoised reconstruction of this
  *  document - one `prepareAbap` per version instead of one per consumer,
  *  exactly like the desktop check (see `GateOptions.prep`). */
