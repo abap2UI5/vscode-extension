@@ -228,6 +228,9 @@ export function optionsFromConfig(
   return {
     // `ui5` has already been folded into `minUi5` by the linter's validation
     minUi5: raw.minUi5 ?? settings.minUi5,
+    // the deprecation horizon (`deprecated-after-target`) - the config's
+    // alone, as for the CLI: there is no setting for it
+    deprecatedAt: raw.deprecatedAt,
     // the config's own word, or the settings' - and `null` when neither
     // decided, which the linter treats as its own answer (see gate.ts)
     distribution: raw.distribution ?? settings.distribution,

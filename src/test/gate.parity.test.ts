@@ -521,6 +521,49 @@ for (const [name, xml] of Object.entries(XML_FIXTURES)) {
 }
 
 
+/* The deprecation horizon (`deprecatedAt`): sap.m.MessagePage is deprecated
+ * as of 1.112 - past the 1.71 floor, so `control-deprecated` stays silent and
+ * only a horizon at or above 1.112 reports it, as `deprecated-after-target`.
+ * The gate dropped the key: a repository whose config set it saw the finding
+ * in CI and never in the editor, and no fixture above sets a horizon. */
+const DEPRECATED_AT = "1.120";
+const DEPRECATION_FIXTURES: Array<{ name: string; file: string; xml: boolean; source: string }> = [
+  {
+    name: "a raw view",
+    file: "src/view.view.xml",
+    xml: true,
+    source: '<mvc:View xmlns:mvc="sap.ui.core.mvc" xmlns="sap.m">\n  <MessagePage text="Gone"/>\n</mvc:View>',
+  },
+  {
+    name: "a builder class",
+    file: "src/zcl_parity.clas.abap",
+    xml: false,
+    source: clazz(`            )->tag( n = \`MessagePage\`
+                )->a( n = \`text\` v = \`Gone\``),
+  },
+];
+
+for (const fixture of DEPRECATION_FIXTURES) {
+  test(`the deprecation horizon reaches the gate - ${fixture.name}`, () => {
+    const mine = runGate(fixture.source, fixture.file, fixture.xml, {
+      ...OPTIONS,
+      deprecatedAt: DEPRECATED_AT,
+    });
+    const opts = { ...linterOptions(fixture.file), deprecatedAt: DEPRECATED_AT };
+    const theirs = fixture.xml
+      ? checkXmlSource(fixture.source, opts)
+      : checkAbapSource(fixture.source, opts);
+    assert.deepEqual(reduce(mine.findings), reduce(theirs.findings), "gate.ts and the linter disagree");
+    assert.ok(
+      mine.findings.some((f) => f.type === "deprecated-after-target"),
+      "deprecated-after-target never fired - the fixture no longer proves the horizon arrives"
+    );
+    // and without a horizon, nothing: the floor alone does not report it
+    const plain = runGate(fixture.source, fixture.file, fixture.xml, OPTIONS);
+    assert.ok(!plain.findings.some((f) => f.type === "deprecated-after-target"));
+  });
+}
+
 /* --- CRLF ------------------------------------------------------------------
  *
  * Every fixture above is LF, and so was every fixture here until a CRLF file

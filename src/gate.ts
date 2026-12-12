@@ -257,6 +257,11 @@ export function runGate(
   options: GateOptions
 ): GateResult {
   const { minUi5, allow } = options;
+  /* The config's deprecation horizon, handed to every `checkNodes` the way
+   * `checkAbapSource` / `checkXmlSource` hand it: without it a repository
+   * whose abap2ui5lint.jsonc sets `deprecatedAt` saw `deprecated-after-target`
+   * in CI and never in the editor. Only the walk reads it. */
+  const deprecatedAt = options.deprecatedAt ?? null;
   /* `""`/null is "nobody said which distribution" - the linter's own default,
    * and its own answer (a SAPUI5-only control is then a HINT). It is handed
    * on as the absence it is, never turned into "sapui5" on the way: that
@@ -317,7 +322,7 @@ export function runGate(
       return { findings: [], renderable: true, helperNote: PROPERTIES_OFF };
     }
     findings.push(
-      ...checkNodes(parseXml(text), { data, minUi5, allow, distribution })
+      ...checkNodes(parseXml(text), { data, minUi5, deprecatedAt, allow, distribution })
     );
     /* The icon scan is a TEXT scan, not a walk of the tree - an icon name
      * travels as data (a bound column, a constant) as often as it travels as
@@ -489,6 +494,7 @@ export function runGate(
           ...checkNodes(node, {
             data,
             minUi5,
+            deprecatedAt,
             allow,
             distribution,
             model: onInit ? start.initModel : prep.model,

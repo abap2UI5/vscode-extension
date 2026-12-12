@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **The `deprecatedAt` of a repository's `abap2ui5lint.jsonc` is honoured.**
+  The linter and CI report what was deprecated between the UI5 floor and that
+  release as `deprecated-after-target`; the editor ignored the key and never
+  showed those findings. It now judges with the same horizon, and the output
+  log names it next to the floor.
 - **The release-gated rules know which abap2UI5 the system runs.** After a
   launch or a passed *Check System Connection*, the extension reads the
   system's abap2UI5 release (the `version` constant of `z2ui5_if_app`, over
