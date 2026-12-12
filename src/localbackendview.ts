@@ -43,6 +43,11 @@ import {
  * repository's code), one host per window, stopped with the session, on a
  * system switch and when the window closes. The build log goes to the
  * "abap2UI5 Local Backend" output channel.
+ *
+ * The debugger (`localdebugview.ts`) asks for a host started with the
+ * debugger (`startDebugHost`) and registers itself as the one controller:
+ * while it is there every (re)start is a debug start, each new host is
+ * handed to it, and each stop is reported - final, or only for a rebuild.
  */
 
 interface Running extends HostIdentity {
@@ -57,6 +62,22 @@ let running: Running | undefined;
 /** One start at a time; a second F9 waits for the first and then decides. */
 let queue: Promise<unknown> = Promise.resolve();
 let context: vscode.ExtensionContext | undefined;
+
+/** The debug session's side of the hosts - see `setDebugController`. */
+export interface LocalDebugController {
+  /** A host with the debugger is ready (a first start, or a rebuild). */
+  attached(host: LocalHost): void;
+  /** The host is gone: `final` - for good; otherwise a rebuild follows. */
+  detached(why: string, final: boolean): void;
+  /** One debugger event the host printed. */
+  event(event: Record<string, unknown>): void;
+}
+let debugController: LocalDebugController | undefined;
+
+/** The debug session registers (and, ending, clears) itself here. */
+export function setDebugController(controller: LocalDebugController | undefined): void {
+  debugController = controller;
+}
 
 function channel(): vscode.OutputChannel {
   output ??= vscode.window.createOutputChannel("abap2UI5 Local Backend");
@@ -84,12 +105,17 @@ export function registerLocalBackend(ctx: vscode.ExtensionContext): void {
   });
 }
 
-/** Stops the host, if one runs. */
-export function stopLocalBackend(why: string): void {
+/** Stops the host, if one runs. `final`: no restart follows (the debug
+ *  session ends with it). */
+export function stopLocalBackend(why: string, final = true): void {
   if (running) {
     channel().appendLine(`stopped (${why})`);
-    running.host.stop();
+    const host = running.host;
     running = undefined;
+    host.stop();
+    if (host.debug) {
+      debugController?.detached(why, final);
+    }
   }
 }
 
@@ -152,8 +178,12 @@ function showFailure(message: string): void {
 async function ensureHost(
   session: Session,
   className: string,
-  force: boolean
+  force: boolean,
+  debugAsked = false
 ): Promise<Running | undefined> {
+  // while a debug session runs, every start is a debug start - a rebuild
+  // keeps the debugger, and so does a plain F9 in between
+  const debug = debugAsked || debugController !== undefined;
   const ctx = context ?? session.ctx;
   if (!vscode.workspace.isTrusted) {
     void vscode.window.showWarningMessage(
@@ -198,6 +228,7 @@ async function ensureHost(
   const wanted: HostIdentity = {
     key: JSON.stringify([command.cmd, command.args, command.env, source.folder, runtime.version ?? ""]),
     fingerprint: sourceFingerprint(source.folder),
+    debug,
   };
   const decision = decideStart(
     running && { key: running.key, fingerprint: running.fingerprint, alive: running.host.alive },
@@ -211,10 +242,13 @@ async function ensureHost(
   }
 
   const previousPort = running?.host.port;
-  stopLocalBackend(decision === "restart" ? "rebuilding" : "replaced");
+  stopLocalBackend(decision === "restart" ? "rebuilding" : "replaced", false);
   log.appendLine("");
   log.appendLine(`build: ${source.folder} (${source.from}) for ${className}`);
   log.appendLine(`mcp-server: ${command.from} (${command.source})`);
+  if (debug) {
+    log.appendLine("debugger: on (the workspace's own classes are instrumented; the build installs @abaplint/core once)");
+  }
   if (runtime.note) {
     log.appendLine(`framework: ${runtime.note}`);
   } else {
@@ -244,6 +278,7 @@ async function ensureHost(
             workspace,
             port: previousPort,
             runtime: runtime.version,
+            debug,
           }),
           onLog: (line) => {
             log.appendLine(line);
@@ -255,14 +290,25 @@ async function ensureHost(
     );
     log.appendLine(`ready: ${host.origin} - ${host.banner}`);
     session.log(`local backend: ready on ${host.origin} (@abap2ui5/node-runtime ${host.runtime})`);
-    running = { ...wanted, host, token, folder: source.folder };
+    running = { ...wanted, debug: !!host.debug && !host.debug.unavailable, host, token, folder: source.folder };
     const started = running;
     void host.exited.then((code) => {
       if (running === started) {
         log.appendLine(`the local backend ended (exit code ${code ?? "none"})`);
         running = undefined;
+        if (host.debug) {
+          debugController?.detached(`it ended with exit code ${code ?? "none"}`, true);
+        }
       }
     });
+    if (host.debug) {
+      host.onDebugEvent((event) => debugController?.event(event));
+      if (host.debug.unavailable) {
+        log.appendLine(`debugger: unavailable - ${host.debug.unavailable}`);
+      } else {
+        debugController?.attached(host);
+      }
+    }
     return running;
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err);
@@ -270,8 +316,20 @@ async function ensureHost(
     log.appendLine(`failed: ${reason}`);
     session.log(`local backend: not started - ${reason}`);
     showFailure(reason);
+    if (debug) {
+      debugController?.detached(`it did not start: ${reason}`, true);
+    }
     return undefined;
   }
+}
+
+/**
+ * The debugger's start: a host with the debugger for the class's folder - the
+ * running one when it has it and nothing changed, else built and started.
+ * Undefined when it did not start (the reason was shown).
+ */
+export function startDebugHost(session: Session, className: string): Promise<LocalHost | undefined> {
+  return serialize(async () => (await ensureHost(session, className, false, true))?.host);
 }
 
 /** Points the proxy at the host and builds the app's two urls. */

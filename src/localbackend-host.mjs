@@ -40,6 +40,7 @@
  *                               port when it can); 0 or unset: any free one
  *   A2UI5_MCP_WORKSPACE         mcp-server's workspace (the runtime install)
  *   A2UI5_MCP_RUNTIME_VERSION   the node-runtime release, when pinned
+ *   ABAP2UI5_LOCAL_DEBUG        1: start with the debugger (below)
  *
  * Output: the build's log on stderr, line by line; on stdout exactly one
  * machine-readable line,
@@ -48,11 +49,22 @@
  *   ABAP2UI5_LOCAL_FAILED {"reason":"..."}
  * (then exit 1). Runs until killed, or until its stdin closes - the
  * extension host that started it is gone then.
+ *
+ * With ABAP2UI5_LOCAL_DEBUG=1 the build also installs @abaplint/core into the
+ * runtime directory (buildNpm's `withLint`), and the workspace's own modules
+ * are served instrumented - the browser playground's debugger, vendored into
+ * localdebug-host.mjs next to this file (src/localdebug-host.ts). The ready
+ * line then carries `debug`: `{ files, stops, problems, modules }`, or
+ * `{ unavailable }` with the reason the app runs without it. From then on
+ * stdout also carries the debugger's events (`ABAP2UI5_DEBUG {...}`), and
+ * stdin its commands, one JSON object per line. The app's roundtrips are
+ * handed to the framework one at a time while the debugger is on.
  */
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { timingSafeEqual } from 'node:crypto';
+import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 
 const READY = 'ABAP2UI5_LOCAL_READY ';
@@ -97,11 +109,16 @@ function portToUse(preferred) {
   });
 }
 
-/** In front of everything the host does with a request: the token, or 404. */
-function requireToken(server, token) {
+/** In front of everything the host does with a request: the token, or 404.
+ *  `wrap` (the debugger's roundtrip gate) goes between the check and the
+ *  host's own handlers. */
+function requireToken(server, token, wrap = (next) => next) {
   const expected = Buffer.from(token);
   const handlers = server.listeners('request');
   server.removeAllListeners('request');
+  const handle = wrap((req, res) => {
+    for (const h of handlers) h.call(server, req, res);
+  });
   server.on('request', (req, res) => {
     const given = Buffer.from(String(req.headers[TOKEN_HEADER] || ''));
     if (given.length !== expected.length || !timingSafeEqual(given, expected)) {
@@ -110,12 +127,63 @@ function requireToken(server, token) {
       return;
     }
     delete req.headers[TOKEN_HEADER];
-    for (const h of handlers) h.call(server, req, res);
+    handle(req, res);
   });
   // nothing of this host is a WebSocket; an upgrade without the token is not
   // handed on either
   server.removeAllListeners('upgrade');
   server.on('upgrade', (_req, socket) => socket.destroy());
+}
+
+/**
+ * The debugger, set up between the build and the host's start: the debug
+ * build of the workspace's own modules served from now on, the runtime half
+ * wired to stdout. Never fails the start - what cannot be set up is the
+ * `unavailable` reason, and the app runs plain.
+ */
+async function startDebugger(runtimeDir, box, objects) {
+  const req = createRequire(path.join(runtimeDir, 'package.json'));
+  let core;
+  try {
+    core = req('@abaplint/core');
+  } catch {
+    return { info: { unavailable: `@abaplint/core is not installed in ${runtimeDir} - the debugger needs it for abaplint's statements` } };
+  }
+  try {
+    const dbg = await import(new URL('./localdebug-host.mjs', import.meta.url).href);
+    const modules = dbg.findDevModules(path.join(runtimeDir, 'apps'), box);
+    if (!modules.length) return { info: { unavailable: 'the build holds no module transpiled from this workspace\'s classes' } };
+    const build = dbg.debugBuild(modules, dbg.statementsOf(core, box));
+    if (!build.modules.length) return { info: { unavailable: `no module could be instrumented: ${build.problems.join('; ') || 'nothing to stop at'}` } };
+    dbg.serveDebugBuild(build);
+    const runtime = dbg.startDebugRuntime((line) => process.stdout.write(line));
+    // the ABAP files the stops name, back to where they are in the workspace
+    const files = {};
+    for (const o of objects) for (const f of o.files) if (/\.abap$/i.test(f.name)) files[f.name] = f.path;
+    for (const p of build.problems) log(`local backend: debugger: ${p}`);
+    log(`local backend: debugger on for ${build.modules.join(', ')}`);
+    return {
+      info: { files, stops: build.stops, problems: build.problems, modules: build.modules },
+      runtime,
+      wrap: (next) => dbg.roundtripGate(next, () => runtime.operationEnded()),
+    };
+  } catch (e) {
+    return { info: { unavailable: `the debugger could not be set up: ${(e && e.message) || e}` } };
+  }
+}
+
+/** Splits a stream into lines. */
+function onLines(stream, fn) {
+  let rest = '';
+  stream.setEncoding('utf8');
+  stream.on('data', (chunk) => {
+    rest += chunk;
+    let at;
+    while ((at = rest.indexOf('\n')) >= 0) {
+      fn(rest.slice(0, at).replace(/\r$/, ''));
+      rest = rest.slice(at + 1);
+    }
+  });
 }
 
 async function main() {
@@ -126,6 +194,7 @@ async function main() {
   const source = env.ABAP2UI5_LOCAL_SOURCE;
   if (!source || !fs.existsSync(source)) fail(`the source folder does not exist: ${source || '(none given)'}`);
   if (!env.A2UI5_MCP_WORKSPACE) fail('no workspace was handed in (A2UI5_MCP_WORKSPACE)');
+  const debug = env.ABAP2UI5_LOCAL_DEBUG === '1';
 
   const dir = mcpServerDir(env);
   if (!dir) {
@@ -151,18 +220,23 @@ async function main() {
 
   // 2. the build
   const started = Date.now();
-  const built = await backend.buildNpm({ inputDir: box, appsName: 'apps', withLint: false, onLine: log });
+  const built = await backend.buildNpm({ inputDir: box, appsName: 'apps', withLint: debug, onLine: log });
   if (!built.ok) fail(`the build failed: ${built.reason || 'no reason given'}`);
   log(`local backend: built against @abap2ui5/node-runtime ${built.version} in ${Date.now() - started} ms`);
+
+  // the debugger, before the host imports the modules it instruments
+  const debugging = debug ? await startDebugger(built.dir, box, objects) : null;
+  if (debugging && debugging.info.unavailable) log(`local backend: debugger unavailable - ${debugging.info.unavailable}`);
 
   // 3. + 4. the host, with the token in front
   const port = await portToUse(Number(env.ABAP2UI5_LOCAL_PORT || 0));
   const { server, banner } = await host.startHost({ dir: built.dir, port, host: HOST });
-  requireToken(server, token);
+  requireToken(server, token, (debugging && debugging.wrap) || undefined);
   const addr = server.address();
   const bound = addr && typeof addr === 'object' ? addr.port : port;
-  process.stdout.write(`${READY}${JSON.stringify({ port: bound, runtime: built.version, banner })}\n`);
+  process.stdout.write(`${READY}${JSON.stringify({ port: bound, runtime: built.version, banner, ...(debugging ? { debug: debugging.info } : {}) })}\n`);
 
+  if (debugging && debugging.runtime) onLines(process.stdin, (line) => debugging.runtime.command(line));
   process.stdin.on('end', () => process.exit(0));
   process.stdin.on('close', () => process.exit(0));
   process.stdin.resume();

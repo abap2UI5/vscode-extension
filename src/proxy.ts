@@ -155,6 +155,24 @@ export class SapProxy {
   private token?: string;
 
   /**
+   * While this answers true, a forwarded request that went quiet is not given
+   * up after `FORWARD_TIMEOUT_MS`: the local backend's debugger holds the
+   * roundtrip at a breakpoint (`localdebugview.ts` sets it), and a reader
+   * looking at the variables for two minutes is not a system that hung. The
+   * timer is armed again; the request is given up only once it is quiet
+   * while nothing holds it.
+   */
+  private holdForward: () => boolean = () => false;
+  /** The quiet time a forwarded request is given - a field so the tests can
+   *  shorten it. */
+  forwardTimeoutMs = FORWARD_TIMEOUT_MS;
+
+  /** Sets (or, with undefined, clears) what holds quiet requests open. */
+  setForwardHold(hold: (() => boolean) | undefined): void {
+    this.holdForward = hold ?? (() => false);
+  }
+
+  /**
    * Secondary tokens, each accepted for exactly ONE authorized request and
    * retired the moment it is used.
    *
@@ -1318,9 +1336,15 @@ export class SapProxy {
 
     // a system that accepts the connection and then says nothing would
     // otherwise hold this request open for as long as the socket lives
-    proxyReq.setTimeout(FORWARD_TIMEOUT_MS, () =>
-      proxyReq.destroy(new Error(`no answer within ${FORWARD_TIMEOUT_MS} ms`))
-    );
+    const quiet = this.forwardTimeoutMs;
+    const onQuiet = () => {
+      if (this.holdForward()) {
+        proxyReq.setTimeout(quiet, onQuiet);
+        return;
+      }
+      proxyReq.destroy(new Error(`no answer within ${quiet} ms`));
+    };
+    proxyReq.setTimeout(quiet, onQuiet);
 
     proxyReq.on("error", (raw) => {
       const err = this.explained(raw, target);

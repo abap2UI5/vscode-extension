@@ -59,6 +59,7 @@ import {
   registerLocalBackend,
   stopLocalBackend,
 } from "./localbackendview";
+import { registerLocalDebug } from "./localdebugview";
 import { registerTestExplorer } from "./testexplorer";
 import { registerMigrateReport } from "./migratereport";
 import { DEVICE_WIDTHS } from "./webview";
@@ -834,6 +835,8 @@ export function activate(context: vscode.ExtensionContext): void {
   registerUnitTests(context, log);
   // the "Local (transpiled)" system: its host ends with the window
   registerLocalBackend(context);
+  // ... and its debugger (the browser playground's, run in that host)
+  registerLocalDebug(context, session, provider);
   registerTestExplorer(context, log);
   registerMigrateReport(context, log);
   registerQuickFix(context, log);

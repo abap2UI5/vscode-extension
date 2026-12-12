@@ -106,6 +106,12 @@
         "icon": "$(search)"
       },
       {
+        "command": "abap2ui5.debugLocalApp",
+        "category": "abap2UI5",
+        "title": "Debug App (No System)",
+        "icon": "$(debug-alt)"
+      },
+      {
         "command": "abap2ui5.previewInPanel",
         "category": "abap2UI5",
         "title": "Show the Preview in the Panel",
@@ -492,6 +498,10 @@
           "when": "!isWeb"
         },
         {
+          "command": "abap2ui5.debugLocalApp",
+          "when": "!isWeb"
+        },
+        {
           "command": "abap2ui5.previewInPanel",
           "when": "!isWeb"
         },
@@ -777,6 +787,11 @@
         {
           "command": "abap2ui5.activate",
           "group": "1_run@2",
+          "when": "!isWeb && resourceLangId == abap"
+        },
+        {
+          "command": "abap2ui5.debugLocalApp",
+          "group": "1_run@3",
           "when": "!isWeb && resourceLangId == abap"
         },
         {
@@ -1288,6 +1303,49 @@
         "path": "./snippets/abap2ui5.code-snippets"
       }
     ],
+    "breakpoints": [
+      {
+        "language": "abap"
+      }
+    ],
+    "debuggers": [
+      {
+        "type": "abap2ui5-local",
+        "label": "abap2UI5: Local (transpiled)",
+        "languages": [
+          "abap"
+        ],
+        "when": "!isWeb",
+        "configurationAttributes": {
+          "launch": {
+            "properties": {
+              "class": {
+                "type": "string",
+                "description": "The app class to start (z2ui5_if_app). Default: the app class in the active editor."
+              }
+            }
+          }
+        },
+        "initialConfigurations": [
+          {
+            "type": "abap2ui5-local",
+            "request": "launch",
+            "name": "Debug App (No System)"
+          }
+        ],
+        "configurationSnippets": [
+          {
+            "label": "abap2UI5: Debug App (No System)",
+            "description": "Builds this workspace's classes, runs the app on this machine and stops at breakpoints in them - never a real system.",
+            "body": {
+              "type": "abap2ui5-local",
+              "request": "launch",
+              "name": "Debug App (No System)"
+            }
+          }
+        ]
+      }
+    ],
     "jsonValidation": [
       {
         "fileMatch": [
@@ -1425,6 +1483,8 @@
     "report2ui5:check": "node scripts/generate-report2ui5.mjs --check",
     "agent-vendor": "node scripts/vendor-agent.mjs",
     "agent-vendor:check": "node scripts/vendor-agent.mjs --check",
+    "playground-vendor": "node scripts/vendor-playground.mjs",
+    "playground-vendor:check": "node scripts/vendor-playground.mjs --check",
     "settings": "node scripts/generate-settings.mjs",
     "settings:check": "node scripts/generate-settings.mjs --check",
     "commands": "node scripts/generate-commands.mjs",

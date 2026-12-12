@@ -86,6 +86,25 @@ function copyOwnData(outDir) {
   );
 }
 
+/** The local backend's debugger half (src/localdebug-host.ts with the
+ *  playground's vendored debugger): an ES module next to the launcher, which
+ *  imports it only when the extension starts a debug session - so it is a
+ *  bundle of its own, in the format the launcher imports. */
+function localDebugHostConfig(outfile) {
+  return {
+    entryPoints: ["src/localdebug-host.ts"],
+    bundle: true,
+    format: "esm",
+    minify: production,
+    sourcemap: !production,
+    sourcesContent: false,
+    platform: "node",
+    target: "node20",
+    outfile,
+    logLevel: "info",
+  };
+}
+
 /** Copies a data file the bundled linter release may not ship yet; removes a
  *  stale copy when it does not. */
 function copyIfShipped(source, target) {
@@ -250,6 +269,8 @@ async function buildTests() {
   // bundle (src/agent-client.ts) - the test bundles sit in dist-test/, so
   // the real loader needs the file there too
   await esbuild.build(agentClientConfig("dist-test/agent-client.js"));
+  // the launcher (copied above) imports the debugger half from next to itself
+  await esbuild.build(localDebugHostConfig("dist-test/localdebug-host.mjs"));
 }
 
 /** The vendored agent client as its own file next to the bundle -
@@ -401,22 +422,27 @@ async function main() {
   // the vendored agent client, for the system MCP server's app_* tools
   // alone - agentapps.ts loads it on the first call (see src/agent-client.ts)
   const agentCtx = await esbuild.context(agentClientConfig("dist/agent-client.js"));
+  // the local backend's debugger half, next to the launcher that imports it
+  const debugHostCtx = await esbuild.context(localDebugHostConfig("dist/localdebug-host.mjs"));
 
   if (watch) {
     await ctx.watch();
     await webCtx.watch();
     await tarCtx.watch();
     await agentCtx.watch();
+    await debugHostCtx.watch();
     console.log("[watch] esbuild is watching for changes...");
   } else {
     await ctx.rebuild();
     await webCtx.rebuild();
     await tarCtx.rebuild();
     await agentCtx.rebuild();
+    await debugHostCtx.rebuild();
     await ctx.dispose();
     await webCtx.dispose();
     await tarCtx.dispose();
     await agentCtx.dispose();
+    await debugHostCtx.dispose();
   }
 }
 

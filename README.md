@@ -474,6 +474,51 @@ What to know:
   and the agent app tools do not work on this profile.
 - Desktop only.
 
+### Debugging an app without a system
+
+*abap2UI5: Debug App (No System)* (or F5 with the launch configuration
+"Debug App (No System)", debugger type `abap2ui5-local`) starts the app in
+the active editor on the **Local (transpiled)** backend with a debugger:
+
+- breakpoints in the `.abap` files of the built folder - the class and its
+  local-class include - with a condition if wanted (`lv_x = 5`,
+  `lv_a > lv_b`, `lv_x IS INITIAL`). A breakpoint on a comment, a `DATA` or
+  an `ELSE` moves to the next statement of the method, as SAP's does;
+- *Continue*, *Step Over*, *Step Into*, *Step Out* and *Pause*; the call
+  stack; per frame its locals and parameters, `me`'s attributes (a static
+  method: the class's static attributes) and the system fields. Structures,
+  tables (in blocks of 50 rows), objects and references open in the
+  Variables view, and a value can be changed there;
+- watches and hovers - a variable path (`ls_s-comp`, `lt_t[ 2 ]-field`,
+  `me->attr`, `zcl_x=>attr`, `sy-subrc`), never an expression: nothing typed
+  is run as code;
+- the exception filter **RAISE EXCEPTION** stops where your code raises
+  one, and `BREAK-POINT` stops too.
+
+It is the [browser playground](https://github.com/abap2UI5/browser-playground)'s
+debugger, run in the local backend: the build installs `@abaplint/core`
+next to the runtime once (for abaplint's statements), and each of your
+transpiled classes is served with a hook in front of every statement -
+on disk the build stays as the transpiler wrote it. A plain F9 reuses a
+host started for debugging; a save rebuilds and keeps the breakpoints.
+
+Limits, enforced:
+
+- **Only the workspace's own classes are stepped** - the classes of the
+  built folder. abap2UI5 and the standard library are not instrumented:
+  *Step Into* a framework call steps over it, the stack shows your frames
+  above one line for the framework, and a breakpoint in a file outside the
+  build stays unverified.
+- **Never a real system.** There is no attach and no configuration that
+  names a system; the debugger exists only for the local profile.
+- **Desktop only**, and not in Restricted Mode (the local backend is not).
+- While stopped, the proxy keeps the roundtrip open; the app's own frontend
+  gives up a roundtrip after its request timeout (ten minutes in current
+  abap2UI5 releases) and shows "No backend response". The app's roundtrips
+  are handled one at a time while the debugger is on.
+- A runtime error (a division by zero raised by the runtime, not a `RAISE`)
+  is not stopped at; it ends the roundtrip with its dump, as before.
+
 ## Commands
 
 All of them are in the Command Palette (`Ctrl/Cmd + Shift + P`) under
@@ -490,6 +535,7 @@ reference is generated from `package.json` with `npm run commands`, and
 | Push and Activate | `abap2ui5.pushActivate` |  |
 | Run a Recently Launched App | `abap2ui5.runRecent` |  |
 | Run an App from the System | `abap2ui5.runFromSystem` |  |
+| Debug App (No System) | `abap2ui5.debugLocalApp` |  |
 | Show the Preview in the Panel | `abap2ui5.previewInPanel` |  |
 | Show the Preview in an Editor Tab | `abap2ui5.previewInTab` |  |
 | Go to the Running App | `abap2ui5.revealApp` |  |

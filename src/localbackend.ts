@@ -6,6 +6,7 @@ import type { AuthStrategy, UnauthorizedVerdict } from "./authstrategy";
 import { killTree, shellSafe } from "./childproc";
 import { compareRelease, frameworkPinOf, releaseParts } from "./compat";
 import { startingFolder } from "./agentsetup";
+import { parseDebugInfo, parseDebugLine, type LocalDebugInfo } from "./localdebug";
 
 /*
  * The "Local (transpiled)" system - the decisions behind it, without
@@ -251,12 +252,19 @@ export function launcherEnv(req: {
   workspace: string;
   port?: number;
   runtime?: string;
+  /** Start with the debugger (`localdebug.ts`). */
+  debug?: boolean;
 }): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...req.base, ...req.command.env };
   env.ABAP2UI5_LOCAL_TOKEN = req.token;
   env.ABAP2UI5_LOCAL_SOURCE = req.source;
   env.A2UI5_MCP_WORKSPACE = req.workspace;
   env.ABAP2UI5_LOCAL_PORT = String(req.port ?? 0);
+  if (req.debug) {
+    env.ABAP2UI5_LOCAL_DEBUG = "1";
+  } else {
+    delete env.ABAP2UI5_LOCAL_DEBUG;
+  }
   if (req.runtime && !req.base.A2UI5_MCP_RUNTIME_VERSION) {
     env.A2UI5_MCP_RUNTIME_VERSION = req.runtime;
   }
@@ -268,7 +276,7 @@ export function launcherEnv(req: {
 // ---------------------------------------------------------------------------
 
 export type LauncherLine =
-  | { kind: "ready"; port: number; runtime: string; banner: string }
+  | { kind: "ready"; port: number; runtime: string; banner: string; debug?: LocalDebugInfo }
   | { kind: "failed"; reason: string };
 
 /** One stdout line of the launcher - undefined for anything that is not one
@@ -297,6 +305,7 @@ export function parseLauncherLine(line: string): LauncherLine | undefined {
       port,
       runtime: typeof ready.runtime === "string" ? ready.runtime : "?",
       banner: typeof ready.banner === "string" ? ready.banner : "",
+      ...(ready.debug !== undefined ? { debug: parseDebugInfo(ready.debug) } : {}),
     };
   }
   const failed = json(FAILED_PREFIX);
@@ -324,6 +333,13 @@ export interface LocalHost {
   readonly banner: string;
   /** `http://127.0.0.1:<port>` - what the proxy forwards to. */
   readonly origin: string;
+  /** What the debugger's half reported, when started with it. */
+  readonly debug?: LocalDebugInfo;
+  /** One line to the launcher's stdin - a debugger command. False when the
+   *  process is gone. */
+  send(line: string): boolean;
+  /** Every debugger event the launcher prints from now on (`parseDebugLine`). */
+  onDebugEvent(listener: (event: Record<string, unknown>) => void): void;
   /** False once the process ended, for whatever reason. */
   readonly alive: boolean;
   /** Resolves with the exit code once the process ended. */
@@ -400,6 +416,7 @@ export function startLocalHost(
     }
     let settled = false;
     let alive = true;
+    const debugListeners: ((event: Record<string, unknown>) => void)[] = [];
     const exited = new Promise<number | null>((done) => {
       child.on("close", (code) => {
         alive = false;
@@ -434,6 +451,17 @@ export function startLocalHost(
     child.stdout?.on(
       "data",
       lineReader((line) => {
+        const event = parseDebugLine(line);
+        if (event) {
+          for (const listener of debugListeners) {
+            try {
+              listener(event);
+            } catch {
+              /* a listener's failure is not the launcher's */
+            }
+          }
+          return;
+        }
         const parsed = parseLauncherLine(line);
         if (!parsed) {
           if (line.trim()) {
@@ -455,6 +483,17 @@ export function startLocalHost(
           port: parsed.port,
           runtime: parsed.runtime,
           banner: parsed.banner,
+          ...(parsed.debug ? { debug: parsed.debug } : {}),
+          send: (text: string) => {
+            if (!alive || !child.stdin || child.stdin.destroyed) {
+              return false;
+            }
+            child.stdin.write(`${text.replace(/[\r\n]+/g, " ")}\n`);
+            return true;
+          },
+          onDebugEvent: (listener) => {
+            debugListeners.push(listener);
+          },
           origin: `http://127.0.0.1:${parsed.port}`,
           get alive() {
             return alive;
@@ -533,6 +572,8 @@ export interface HostIdentity {
   key: string;
   /** `sourceFingerprint` of the folder at the start. */
   fingerprint: string;
+  /** Started with the debugger. */
+  debug?: boolean;
 }
 
 /**
@@ -545,6 +586,9 @@ export interface HostIdentity {
  *   apps once at boot, so a rebuild is a restart (~1 s on top of the build).
  * `force` (a save on the local profile, Ctrl+F3) restarts a running host
  * even when the fingerprint did not move - the user asked for a rebuild.
+ * A host with the debugger serves a plain run as well (its hooks cost next
+ * to nothing without a breakpoint); a debug run needs one, so a plain host is
+ * restarted for it.
  */
 export function decideStart(
   running: (HostIdentity & { alive: boolean }) | undefined,
@@ -554,7 +598,12 @@ export function decideStart(
   if (!running || !running.alive) {
     return "start";
   }
-  if (!force && running.key === wanted.key && running.fingerprint === wanted.fingerprint) {
+  if (
+    !force &&
+    running.key === wanted.key &&
+    running.fingerprint === wanted.fingerprint &&
+    (!wanted.debug || running.debug === true)
+  ) {
     return "reuse";
   }
   return "restart";

@@ -38,6 +38,10 @@ const STABLE_SINCE: Record<string, string> = {
   submenus: "1.54.0",
   viewsWelcome: "1.44.0",
   walkthroughs: "1.60.0",
+  // the local backend's debugger (localdebugview.ts): an inline adapter,
+  // DebugAdapterInlineImplementation, is 1.42
+  debuggers: "1.0.0",
+  breakpoints: "1.0.0",
   // https://code.visualstudio.com/updates/v1_95 - "finalized our LanguageModelTool API"
   languageModelTools: "1.95.0",
   // https://code.visualstudio.com/updates/v1_101 - MCP server definition providers

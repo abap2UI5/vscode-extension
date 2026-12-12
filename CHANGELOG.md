@@ -82,6 +82,18 @@
   compares against (`viewCheck.minUi5`, the active system's profile, or the
   repository's `abap2ui5lint.jsonc`) are shown greyed out with their
   `@since` instead of being offered.
+- **Debug an app without a system.** *abap2UI5: Debug App (No System)* (or
+  F5 with the new "Debug App (No System)" launch configuration) runs the
+  app in the active editor on the **Local (transpiled)** backend and stops
+  at breakpoints in your classes: conditional breakpoints, step over / into
+  / out, the call stack, locals, `me` and the system fields with structures
+  and tables to open, watches, changing a value, and a stop at
+  `RAISE EXCEPTION`. It is the browser playground's debugger, run on your
+  machine; only the workspace's own classes are stepped, never abap2UI5
+  itself, and never a real system. Desktop only. The first debug start
+  installs `@abaplint/core` next to the local runtime once.
+- The auth proxy no longer gives up a roundtrip after two quiet minutes
+  while the debugger holds it at a breakpoint.
 
 ## 0.33.0
 
