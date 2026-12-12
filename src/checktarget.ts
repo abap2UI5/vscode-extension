@@ -31,7 +31,9 @@ export function setCheckTargetSource(source: () => SystemTarget | undefined): vo
 /** What the active system contributes right now, as one comparable string. */
 function signature(): string {
   const system = activeTarget();
-  return system ? `${system.name}\n${system.minUi5 ?? ""}\n${system.distribution ?? ""}` : "";
+  return system
+    ? `${system.name}\n${system.minUi5 ?? ""}\n${system.distribution ?? ""}\n${system.abap2ui5 ?? ""}`
+    : "";
 }
 
 let lastSignature = "";

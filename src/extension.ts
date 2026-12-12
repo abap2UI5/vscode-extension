@@ -3,6 +3,7 @@ import * as os from "os";
 import { mcpStatus, registerMcp } from "./mcp";
 import { compatLine, readCompat } from "./compat";
 import { registerCompatCheck } from "./compatcheck";
+import { registerLinterDrift } from "./linterdriftview";
 import { createSystemMcpServer } from "./mcpsystem";
 import {
   installRenderGate,
@@ -13,6 +14,7 @@ import {
   baselineFileFor,
   baselineRootFor,
   findingsNow,
+  optionsFor,
   recheckOpenDocuments,
   registerViewCheck,
 } from "./viewcheck";
@@ -38,6 +40,7 @@ import { registerOpenLink } from "./openlinkview";
 import { registerNewApp, registerNewProject } from "./wizard";
 import { registerAgentSetup } from "./agentsetupview";
 import { registerConvert } from "./convert";
+import { registerBrowserTools } from "./browsertoolsview";
 import { registerNavMap } from "./navview";
 import { registerPropertyEditor } from "./propview";
 import { takeScreenshot } from "./screenshot";
@@ -45,6 +48,7 @@ import { killAllRunning } from "./childproc";
 import { formatTrafficLine, isRoundtrip } from "./traffic";
 import { registerRoundtripCommands } from "./roundtripview";
 import { activateOrPush, registerPushActivate } from "./pushactivate";
+import { agentLoopDeps } from "./agentloopview";
 import { MODEL_SCHEME, registerModelView } from "./modelview";
 import { registerMockFile } from "./mockfile";
 import { registerUnitTests } from "./unittests";
@@ -55,6 +59,7 @@ import {
   registerLocalBackend,
   stopLocalBackend,
 } from "./localbackendview";
+import { registerLocalDebug } from "./localdebugview";
 import { registerTestExplorer } from "./testexplorer";
 import { registerMigrateReport } from "./migratereport";
 import { DEVICE_WIDTHS } from "./webview";
@@ -97,6 +102,7 @@ import {
 } from "./systems";
 import { profileNotes } from "./systemprofile";
 import { checkTargetChanged, setCheckTargetSource } from "./checktarget";
+import { knownRelease } from "./systemrelease";
 
 /** Where the screenshot Save As dialog last saved to, per window. */
 const SHOT_DIR_STATE = "abap2ui5.screenshotSaveDir";
@@ -156,7 +162,16 @@ export function activate(context: vscode.ExtensionContext): void {
   // the view check compares against (checktarget.ts), and what a `systems`
   // entry says that nobody understands is named in the log rather than
   // silently dropped.
-  setCheckTargetSource(() => activeSystem(context));
+  // The system's abap2UI5 release rides along (`systemrelease.ts`): the last
+  // value read from it, never a request on the check's path.
+  setCheckTargetSource(() => {
+    const system = activeSystem(context);
+    if (!system) {
+      return undefined;
+    }
+    const abap2ui5 = knownRelease(context, system);
+    return abap2ui5 ? { ...system, abap2ui5 } : system;
+  });
   const logProfileNotes = () =>
     profileNotes(
       vscode.workspace.getConfiguration(CONFIG_SECTION).get<unknown>("systems", [])
@@ -738,6 +753,8 @@ export function activate(context: vscode.ExtensionContext): void {
             }
           : undefined;
       },
+      // get_activation_result, push_and_activate, run_workspace_unit_tests
+      agentLoop: agentLoopDeps(session),
       log,
     },
     String(context.extension.packageJSON.version ?? "0.0.0")
@@ -803,16 +820,23 @@ export function activate(context: vscode.ExtensionContext): void {
   registerNewProject(context);
   registerAgentSetup(context);
   registerConvert(context, log);
+  registerBrowserTools(context, log);
   registerNavMap(context, log);
-  registerPropertyEditor(context, log);
+  // the offers follow the floor the view check compares this document against
+  registerPropertyEditor(context, log, (doc) => optionsFor(doc).minUi5);
   registerViewCheck(context, log, showLog);
   registerCompatCheck(context, compat, log);
+  // the project's own linter against the bundled one - one notice when they
+  // differ, because CI would then judge differently (linterdrift.ts)
+  registerLinterDrift(context, log);
   registerXmlPreview(context, log, findingsNow);
   registerViewPreview(context, log);
   registerMockFile(context, log);
   registerUnitTests(context, log);
   // the "Local (transpiled)" system: its host ends with the window
   registerLocalBackend(context);
+  // ... and its debugger (the browser playground's, run in that host)
+  registerLocalDebug(context, session, provider);
   registerTestExplorer(context, log);
   registerMigrateReport(context, log);
   registerQuickFix(context, log);

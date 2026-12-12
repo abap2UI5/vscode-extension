@@ -1,6 +1,8 @@
 import * as vscode from "vscode";
 import * as path from "path";
 import { checkSettings } from "./checktarget";
+import { CONFIG_SECTION } from "./settings";
+import type { UnreadSpot } from "./unread";
 import { PropertyFinding } from "@abap2ui5/linter/properties";
 import { GateResult, runGate, VIEW_XML_RE } from "./gate";
 import { labelOf, noWorkspaceFolders } from "./abapsources";
@@ -17,6 +19,7 @@ import {
   textSource,
   toDiagnostics,
   toDiagnosticsPlaced,
+  unreadDiagnostics,
 } from "./diagnostics";
 import { classIndexStamp, workspaceClassIndex } from "./classindexfeed";
 import { plural } from "./text";
@@ -82,6 +85,8 @@ export interface SweptFile {
   /** `textFingerprint` of that text - what `fixWorkspace` compares the
    *  document against before it applies the offsets. */
   fingerprint?: string;
+  /** Where the reconstruction could not read the file (`unread.ts`). */
+  unread?: UnreadSpot[];
   /** The config file governing it, or undefined when the settings do - what
    *  `updateBaseline` filters on, so a nested config's files do not land in
    *  the root baseline as entries the CLI would call stale. */
@@ -338,6 +343,7 @@ async function sweepWorkspace(
       version: io.version,
       placed: entry.placed,
       fingerprint: entry.fingerprint,
+      ...(entry.unread ? { unread: entry.unread } : {}),
       configFile: opts.configFile,
     });
     return gated;
@@ -384,6 +390,9 @@ export async function checkWorkspace(
          * until the next keystroke. */
         const published = new Set<string>();
         const untouched = new Set<string>();
+        const showUnread = vscode.workspace
+          .getConfiguration(CONFIG_SECTION)
+          .get<boolean>("viewCheck.showUnread", true);
         for (const file of swept.files) {
           /* Ranges come from the text that was gated: the open document when
            * it still is what was gated, the swept text otherwise - never a
@@ -391,6 +400,7 @@ export async function checkWorkspace(
            * findings no longer describe. Opening every clean file as a
            * document just to place nothing was the old cost here. */
           let diags: vscode.Diagnostic[] = [];
+          let unread: vscode.Diagnostic[] = [];
           if (file.version !== undefined) {
             const doc = vscode.workspace.textDocuments.find(
               (d) => d.uri.toString() === file.uri.toString()
@@ -401,10 +411,16 @@ export async function checkWorkspace(
               continue;
             }
             diags = toDiagnostics(doc, file.findings, []);
-          } else if (file.findings.length && file.placed) {
-            diags = toDiagnosticsPlaced(file.findings, file.placed);
+            unread = showUnread ? unreadDiagnostics(doc, file.unread) : [];
+          } else {
+            if (file.findings.length && file.placed) {
+              diags = toDiagnosticsPlaced(file.findings, file.placed);
+            }
+            // a file read from disk: its text is gone, the spot's column is
+            // where it goes (the editor widens it to the word there)
+            unread = showUnread ? unreadDiagnostics(undefined, file.unread) : [];
           }
-          diagnostics.set(file.uri, diags);
+          diagnostics.set(file.uri, [...diags, ...unread]);
           published.add(file.uri.toString());
           problems += diags.length;
         }

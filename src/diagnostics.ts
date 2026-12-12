@@ -3,6 +3,7 @@ import { PropertyFinding } from "@abap2ui5/linter/properties";
 import { describe, RENDER_RULE, RULES } from "@abap2ui5/linter/findings";
 import { diagnosticSeverityKey, FindingSeverity } from "./checkcore";
 import { renderErrorOffset } from "./renderloc";
+import { UNREAD_CODE, UNREAD_SOURCE, unreadMessage, unreadSpan, UnreadSpot } from "./unread";
 
 /*
  * Findings -> VS Code diagnostics, extracted from `viewcheck.ts` so the web
@@ -239,6 +240,44 @@ export function toDiagnostics(
     diagnostics.push(d);
   }
   return diagnostics;
+}
+
+/**
+ * The places the check could not read (`unread.ts`), as Information
+ * diagnostics - one per spot, on its line from its column to the line's
+ * end. Information rather than Hint for the reason findings are: a Hint
+ * stays out of the Problems panel. Their own source and code keep them out
+ * of everything that acts on findings (see UNREAD_SOURCE). Without the
+ * text (`doc` undefined), an empty range at the column. Spots past the end
+ * of the text are skipped.
+ */
+export function unreadDiagnostics(
+  doc: FindingSource | undefined,
+  spots: readonly UnreadSpot[] | undefined
+): vscode.Diagnostic[] {
+  const out: vscode.Diagnostic[] = [];
+  for (const spot of spots ?? []) {
+    const span = doc
+      ? unreadSpan(spot, doc.lineCount, (line) => doc.lineAt(line).text)
+      : unreadSpan(spot, Number.MAX_SAFE_INTEGER);
+    if (!span) {
+      continue;
+    }
+    const d = new vscode.Diagnostic(
+      new vscode.Range(span.line, span.start, span.line, span.end),
+      unreadMessage(spot),
+      vscode.DiagnosticSeverity.Information
+    );
+    d.source = UNREAD_SOURCE;
+    d.code = UNREAD_CODE;
+    out.push(d);
+  }
+  return out;
+}
+
+/** Is this one of those diagnostics? */
+export function isUnreadDiagnostic(diagnostic: vscode.Diagnostic): boolean {
+  return diagnostic.source === UNREAD_SOURCE && diagnostic.code === UNREAD_CODE;
 }
 
 /**

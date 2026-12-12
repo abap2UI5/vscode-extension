@@ -1,0 +1,10 @@
+{
+  "version": 3,
+  "sources": [
+    "../../../../local-sources/zcl_app_001.clas.abap"
+  ],
+  "names": [],
+  "mappings": ";;;;;;AAsBA;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;EAEE;;;;IAEE,OAAE,OAAE,WAAS,MAAM;IAKnB,iGAA2B;6BACZ;+BACE;IACjB,6GAAoC;+BAInB;IACjB,yGAAgC;2BACnB;IACb;EAEF;EAEA;;;IAIE,UAAa,ooBAMgC;IAI7C,UAAa,wkBAI2D;mVAM3B;omBAWS;mWAIF;0GAEV;EAE5C;EAEA;IAEE,eAAK,+DAAL;QACE;wJAIoD;;EAGxD;EAEA;IACE,0WAC0D;EAC5D;AAEF",
+  "file": "zcl_app_001.clas.mjs",
+  "sourceRoot": ""
+}

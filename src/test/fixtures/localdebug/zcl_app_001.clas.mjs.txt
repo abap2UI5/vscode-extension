@@ -1,0 +1,92 @@
+const {cx_root} = await import("../open-abap-core/cx_root.clas.mjs");
+function $t_emNsX2FwcF8wMDEuY2xhcy5tanM_0() { return new abap.types.Structure({
+"product": new abap.types.String({qualifiedName: "ZCL_APP_001=>TY_S_ITEM-PRODUCT"}),
+"quantity": new abap.types.Integer({qualifiedName: "ZCL_APP_001=>TY_S_ITEM-QUANTITY"})}, "zcl_app_001=>ty_s_item"); }
+function $t_emNsX2FwcF8wMDEuY2xhcy5tanM_1() { return abap.types.TableFactory.construct($t_emNsX2FwcF8wMDEuY2xhcy5tanM_0(), {"withHeader":false,"keyType":"EMPTY","primaryKey":{"name":"primary_key","type":"STANDARD","isUnique":false,"keyFields":[]},"secondary":[]}, ""); }
+// zcl_app_001.clas.abap
+class zcl_app_001 {
+  static STATIC_SUPER = undefined;
+  static INTERNAL_TYPE = 'CLAS';
+  static INTERNAL_NAME = 'ZCL_APP_001';
+  static IMPLEMENTED_INTERFACES = ["Z2UI5_IF_APP","IF_SERIALIZABLE_OBJECT"];
+  static ATTRIBUTES = {"T_ITEMS": {"type": () => {return $t_emNsX2FwcF8wMDEuY2xhcy5tanM_1();}, "visibility": "U", "is_constant": " ", "is_class": " "},
+  "NAME": {"type": () => {return new abap.types.String({qualifiedName: "STRING"});}, "visibility": "U", "is_constant": " ", "is_class": " "},
+  "CLIENT": {"type": () => {return new abap.types.ABAPObject({qualifiedName: "Z2UI5_IF_CLIENT", RTTIName: "\\INTERFACE=Z2UI5_IF_CLIENT"});}, "visibility": "O", "is_constant": " ", "is_class": " "},
+  "Z2UI5_IF_APP~ID_DRAFT": {"type": () => {return new abap.types.String({qualifiedName: "STRING"});}, "visibility": "U", "is_constant": " ", "is_class": " "},
+  "Z2UI5_IF_APP~ID_APP": {"type": () => {return new abap.types.String({qualifiedName: "STRING"});}, "visibility": "U", "is_constant": " ", "is_class": " "},
+  "Z2UI5_IF_APP~VERSION": {"type": () => {return new abap.types.String({qualifiedName: "STRING"});}, "visibility": "U", "is_constant": "X", "is_class": "X"},
+  "Z2UI5_IF_APP~ORIGIN": {"type": () => {return new abap.types.String({qualifiedName: "STRING"});}, "visibility": "U", "is_constant": "X", "is_class": "X"},
+  "Z2UI5_IF_APP~AUTHORS": {"type": () => {return new abap.types.String({qualifiedName: "STRING"});}, "visibility": "U", "is_constant": "X", "is_class": "X"},
+  "Z2UI5_IF_APP~LICENSE": {"type": () => {return new abap.types.String({qualifiedName: "STRING"});}, "visibility": "U", "is_constant": "X", "is_class": "X"}};
+  static METHODS = {"VIEW_DISPLAY": {"visibility": "O", "parameters": {}},
+  "ON_EVENT": {"visibility": "O", "parameters": {}},
+  "MODEL_INIT": {"visibility": "O", "parameters": {}}};
+  constructor() {
+    this.me = new abap.types.ABAPObject();
+    this.me.set(this);
+    this.INTERNAL_ID = abap.internalIdCounter++;
+    this.FRIENDS_ACCESS_INSTANCE = {
+      "view_display": this.view_display.bind(this),
+      "on_event": this.on_event.bind(this),
+      "model_init": this.model_init.bind(this),
+    };
+    this.t_items = $t_emNsX2FwcF8wMDEuY2xhcy5tanM_1();
+    this.name = new abap.types.String({qualifiedName: "STRING"});
+    this.client = new abap.types.ABAPObject({qualifiedName: "Z2UI5_IF_CLIENT", RTTIName: "\\INTERFACE=Z2UI5_IF_CLIENT"});
+    this.z2ui5_if_app$version = abap.Classes['Z2UI5_IF_APP'].z2ui5_if_app$version;
+    this.z2ui5_if_app$origin = abap.Classes['Z2UI5_IF_APP'].z2ui5_if_app$origin;
+    this.z2ui5_if_app$authors = abap.Classes['Z2UI5_IF_APP'].z2ui5_if_app$authors;
+    this.z2ui5_if_app$license = abap.Classes['Z2UI5_IF_APP'].z2ui5_if_app$license;
+    if (this.z2ui5_if_app$id_draft === undefined) this.z2ui5_if_app$id_draft = new abap.types.String({qualifiedName: "STRING"});
+    if (this.z2ui5_if_app$id_app === undefined) this.z2ui5_if_app$id_app = new abap.types.String({qualifiedName: "STRING"});
+  }
+  async constructor_(INPUT) {
+    if (super.constructor_) { await super.constructor_(INPUT); }
+    return this;
+  }
+  async z2ui5_if_app$main(INPUT) {
+    let client = INPUT?.client;
+    if (client?.getQualifiedName === undefined || client.getQualifiedName() !== "Z2UI5_IF_CLIENT") { client = undefined; }
+    if (client === undefined) { client = new abap.types.ABAPObject({qualifiedName: "Z2UI5_IF_CLIENT", RTTIName: "\\INTERFACE=Z2UI5_IF_CLIENT"}).set(INPUT.client); }
+    this.me.get().client.set(client);
+    if (abap.compare.initial(await client.get().z2ui5_if_client$check_on_init({result: 1})) === false) {
+      await this.model_init();
+      await this.view_display();
+    } else if (abap.compare.initial(await client.get().z2ui5_if_client$check_on_navigated({result: 1})) === false) {
+      await this.view_display();
+    } else if (abap.compare.initial(await client.get().z2ui5_if_client$check_on_event({result: 1})) === false) {
+      await this.on_event();
+    }
+  }
+  async view_display() {
+    let view = new abap.types.ABAPObject({qualifiedName: "Z2UI5_CL_UI5_VIEW_BUILDER", RTTIName: "\\CLASS=Z2UI5_CL_UI5_VIEW_BUILDER"});
+    let page = new abap.types.ABAPObject({qualifiedName: "Z2UI5_CL_UI5_VIEW_BUILDER", RTTIName: "\\CLASS=Z2UI5_CL_UI5_VIEW_BUILDER"});
+    view.set((await (await (await (await (await (await abap.Classes['Z2UI5_CL_UI5_VIEW_BUILDER'].factory({result: 1})).get().ele({n: new abap.types.String().set(`View`), ns: new abap.types.String().set(`mvc`), result: 1})).get().a({n: new abap.types.String().set(`xmlns`), v: new abap.types.String().set(`sap.m`), result: 1})).get().a({n: new abap.types.String().set(`xmlns:mvc`), v: new abap.types.String().set(`sap.ui.core.mvc`), result: 1})).get().a({n: new abap.types.String().set(`displayBlock`), v: new abap.types.String().set(`true`), result: 1})).get().a({n: new abap.types.String().set(`height`), v: new abap.types.String().set(`100%`), result: 1})));
+    page.set((await (await (await (await (await view.get().ele({n: new abap.types.String().set(`Shell`), result: 1})).get().ele({n: new abap.types.String().set(`Page`), result: 1})).get().a({n: new abap.types.String().set(`title`), v: new abap.types.String().set(`My abap2UI5 App`), result: 1})).get().a({n: new abap.types.String().set(`showNavButton`), b: (await this.client.get().z2ui5_if_client$check_app_prev_stack({result: 1})), result: 1})).get().a({n: new abap.types.String().set(`navButtonPress`), v: (await this.client.get().z2ui5_if_client$_event_nav_app_leave({result: 1})), result: 1})));
+    await (await (await page.get().tag({n: new abap.types.String().set(`Input`), result: 1})).get().a({n: new abap.types.String().set(`value`), v: (await this.client.get().z2ui5_if_client$_bind({val: this.name, result: 1})), result: 1})).get().a({n: new abap.types.String().set(`placeholder`), v: new abap.types.String().set(`Your name`)});
+    await (await (await (await (await (await page.get().ele({n: new abap.types.String().set(`List`), result: 1})).get().a({n: new abap.types.String().set(`items`), v: (await this.client.get().z2ui5_if_client$_bind({val: this.t_items, result: 1})), result: 1})).get().ele({n: new abap.types.String().set(`items`), result: 1})).get().tag({n: new abap.types.String().set(`StandardListItem`), result: 1})).get().a({n: new abap.types.String().set(`title`), v: new abap.types.String().set(`{PRODUCT}`), result: 1})).get().a({n: new abap.types.String().set(`description`), v: new abap.types.String().set(`{QUANTITY}`)});
+    await (await (await page.get().tag({n: new abap.types.String().set(`Button`), result: 1})).get().a({n: new abap.types.String().set(`text`), v: new abap.types.String().set(`Save`), result: 1})).get().a({n: new abap.types.String().set(`press`), v: (await this.client.get().z2ui5_if_client$_event({val: new abap.types.String().set(`SAVE`), result: 1}))});
+    await this.client.get().z2ui5_if_client$view_display({val: (await view.get().stringify({result: 1}))});
+  }
+  async on_event() {
+    let unique1 = (await this.client.get().z2ui5_if_client$get_event({result: 1}));
+    if (abap.compare.eq(unique1, new abap.types.String().set(`SAVE`))) {
+      await this.client.get().z2ui5_if_client$message_toast_display({text: new abap.types.String().set(`Saved, ${abap.templateFormatting(this.name)}`)});
+    }
+  }
+  async model_init() {
+    this.t_items.set($t_emNsX2FwcF8wMDEuY2xhcy5tanM_1().appendThis($t_emNsX2FwcF8wMDEuY2xhcy5tanM_0().setField("product", new abap.types.String().set(`Notebook`)).setField("quantity", abap.IntegerFactory.get(2))).appendThis($t_emNsX2FwcF8wMDEuY2xhcy5tanM_0().setField("product", new abap.types.String().set(`Mouse`)).setField("quantity", abap.IntegerFactory.get(5))));
+  }
+}
+abap.Classes['ZCL_APP_001'] = zcl_app_001;
+zcl_app_001.z2ui5_if_app$version = new abap.types.String({qualifiedName: "STRING"});
+zcl_app_001.z2ui5_if_app$version.set(`1.152.0`);
+zcl_app_001.z2ui5_if_app$origin = new abap.types.String({qualifiedName: "STRING"});
+zcl_app_001.z2ui5_if_app$origin.set(`https://github.com/abap2UI5/abap2UI5`);
+zcl_app_001.z2ui5_if_app$authors = new abap.types.String({qualifiedName: "STRING"});
+zcl_app_001.z2ui5_if_app$authors.set(`https://github.com/abap2UI5/abap2UI5/graphs/contributors`);
+zcl_app_001.z2ui5_if_app$license = new abap.types.String({qualifiedName: "STRING"});
+zcl_app_001.z2ui5_if_app$license.set(`MIT`);
+zcl_app_001.ty_s_item = $t_emNsX2FwcF8wMDEuY2xhcy5tanM_0();
+export {zcl_app_001};
+//# sourceMappingURL=zcl_app_001.clas.mjs.map

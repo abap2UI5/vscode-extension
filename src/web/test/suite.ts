@@ -32,6 +32,10 @@ const EXPECTED_COMMANDS = [
   // rule actions register in the browser host too
   "abap2ui5.showNavMap",
   "abap2ui5.openRuleDocs",
+  // the browser tools only open a URL, so vscode.dev has them too
+  "abap2ui5.openInPlayground",
+  "abap2ui5.openInLayoutEditor",
+  "abap2ui5.copyShareLink",
 ];
 
 /** A view whose one property does not exist - `unknown-property`, an error.

@@ -7,7 +7,12 @@ import { GateOptions, runGate, VIEW_XML_RE } from "./gate";
 import { cliCollects, isAllClassesFile, isCheckableSource, mayBeCheckable } from "./checkcore";
 import { preparedAbapOf } from "./language";
 import { onDidChangeClassIndex, registerClassIndex, workspaceClassIndex } from "./classindexfeed";
-import { showProblemsMessage, textSource, toDiagnostics } from "./diagnostics";
+import {
+  showProblemsMessage,
+  textSource,
+  toDiagnostics,
+  unreadDiagnostics,
+} from "./diagnostics";
 import { plural } from "./text";
 import { isShadowScheme } from "./abap";
 import type { CheckOptions, SettingsOptions } from "./lintconfig";
@@ -181,6 +186,12 @@ function options(doc: vscode.TextDocument): CheckOptions {
   return optionsForPath(doc.uri.path);
 }
 
+/** The UI5 floor the web check compares `doc` against - what the Control
+ *  Properties view filters its offers by. */
+export function webFloorOf(doc: vscode.TextDocument): string | undefined {
+  return options(doc).minUi5;
+}
+
 /** The options plus the language features' memoised reconstruction of this
  *  document - one `prepareAbap` per version instead of one per consumer,
  *  exactly like the desktop check (see `GateOptions.prep`). */
@@ -269,6 +280,8 @@ async function sweepWorkspaceWeb(
       const results: Array<{
         uri: vscode.Uri;
         diags: vscode.Diagnostic[];
+        /** Where the check could not read the file - never a problem. */
+        unread: vscode.Diagnostic[];
         version?: number;
       }> = [];
       let checked = 0;
@@ -339,7 +352,10 @@ async function sweepWorkspaceWeb(
         // have moved on since it was read a few awaits ago
         const source = textSource(text);
         const diags = toDiagnostics(source, gate.findings, []);
-        results.push({ uri, diags, version });
+        const unread = config().get<boolean>("viewCheck.showUnread", true)
+          ? unreadDiagnostics(source, gate.unread)
+          : [];
+        results.push({ uri, diags, unread, version });
         checked++;
       }
       const cancelled = token.isCancellationRequested;
@@ -359,7 +375,7 @@ async function sweepWorkspaceWeb(
             continue;
           }
         }
-        diagnostics.set(result.uri, result.diags);
+        diagnostics.set(result.uri, [...result.diags, ...result.unread]);
         published.add(result.uri.toString());
         problems += result.diags.length;
       }
@@ -557,7 +573,14 @@ export function registerWebCheck(
       return;
     }
     const diags = toDiagnostics(doc, gate.findings, []);
-    diagnostics.set(doc.uri, diags);
+    // where the reconstruction could not read the source (unread.ts) - shown,
+    // never counted as a problem
+    diagnostics.set(doc.uri, [
+      ...diags,
+      ...(config().get<boolean>("viewCheck.showUnread", true)
+        ? unreadDiagnostics(doc, gate.unread)
+        : []),
+    ]);
     if (announce) {
       if (opts.configFile) {
         log(

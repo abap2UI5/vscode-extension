@@ -35,9 +35,16 @@ ${BASE_CSS}
     cursor: pointer;
   }
   h2:hover { text-decoration: underline; }
+  h3 {
+    margin: 14px 0 6px;
+    padding-top: 10px;
+    font-size: 0.95em;
+    font-weight: 600;
+    border-top: 1px solid var(--vscode-panel-border, rgba(128,128,128,0.25));
+  }
   .qname { opacity: 0.6; font-size: 0.86em; margin: 0 0 10px; word-break: break-all; }
-  .rows { display: grid; grid-template-columns: minmax(70px, 38%) 1fr auto; gap: 4px 8px; align-items: center; }
-  .rows label {
+  .rows { display: grid; grid-template-columns: minmax(70px, 38%) 1fr auto auto; gap: 4px 8px; align-items: center; }
+  .rows label, .mono {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -45,6 +52,7 @@ ${BASE_CSS}
     font-size: 0.92em;
   }
   .rows label.deprecated { text-decoration: line-through; opacity: 0.7; }
+  .rows label.newer, .newer { color: var(--vscode-editorWarning-foreground, #cca700); }
   input, select {
     font: inherit;
     min-width: 0;
@@ -66,25 +74,41 @@ ${BASE_CSS}
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  button.remove {
+  .expr.bound { opacity: 1; color: var(--vscode-textLink-foreground); }
+  .spacer { width: 0; }
+  button.remove, button.bind {
     padding: 2px 6px;
     opacity: 0.6;
   }
+  button.bind.open, button.bind:hover { opacity: 1; color: var(--vscode-textLink-foreground); }
   button.remove:hover { opacity: 1; color: var(--vscode-editorError-foreground, #f85149); }
+  .bindline { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(70px, 38%) 1fr; gap: 4px 8px; margin-bottom: 4px; }
+  .bindline .hint { opacity: 0.7; font-size: 0.86em; align-self: center; }
   .add {
     margin-top: 12px;
     padding-top: 10px;
     border-top: 1px solid var(--vscode-panel-border, rgba(128,128,128,0.25));
     display: grid;
-    grid-template-columns: minmax(70px, 38%) 1fr auto;
+    grid-template-columns: minmax(70px, 38%) 1fr auto auto;
     gap: 4px 8px;
   }
-  .add button {
+  .add .bindline { margin-bottom: 0; }
+  .add button.primary, .events button, .children button {
     padding: 2px 10px;
     color: var(--vscode-button-foreground);
     background: var(--vscode-button-background);
   }
-  .add button:hover { background: var(--vscode-button-hoverBackground); }
+  .add button.primary:hover, .events button:hover, .children button:hover { background: var(--vscode-button-hoverBackground); }
+  button:disabled, button:disabled:hover {
+    opacity: 0.45;
+    cursor: default;
+    background: var(--vscode-button-secondaryBackground, var(--vscode-button-background));
+  }
+  .events { display: grid; grid-template-columns: minmax(70px, 38%) 1fr auto; gap: 4px 8px; align-items: center; }
+  .children .aggs { display: grid; grid-template-columns: minmax(70px, 38%) 1fr; gap: 2px 8px; margin-bottom: 8px; }
+  .children .addchild { display: grid; grid-template-columns: minmax(70px, 38%) 1fr auto; gap: 4px 8px; }
+  .muted { opacity: 0.65; font-size: 0.86em; }
+  .note { opacity: 0.75; font-size: 0.86em; margin: 6px 0 0; }
 </style>
 </head>
 <body>
@@ -95,6 +119,12 @@ ${BASE_CSS}
   const root = document.getElementById('root');
   let state = null;
   let queued = null;
+  // which bind picker is open - a row's name, or '+' for the add row;
+  // kept while the form shows the same control
+  let openBind = null;
+  let openFor = null;
+  // the aggregation picked in the Children section, kept the same way
+  let pickedAggregation = null;
 
   function editing() {
     const el = document.activeElement;
@@ -113,6 +143,29 @@ ${BASE_CSS}
     return div.innerHTML.replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   }
 
+  function newer(item) {
+    return 'since ' + item.since + ' - newer than the UI5 floor ' + state.floor;
+  }
+
+  // The options of a bind picker for members that accept \`accepts\`.
+  function bindOptions(accepts, bound) {
+    const offers = (state.bindChoices && state.bindChoices[accepts]) || [];
+    let html = '<option value="">' + (bound ? 'bound to ' + esc(bound) : '- bind to an attribute -') + '</option>';
+    // an aggregation (or a list property) has no literal to go back to
+    if (bound && accepts !== 'table') {
+      html += '<option value="__unbind">- back to a literal -</option>';
+    }
+    if (!offers.some((o) => o.enabled)) {
+      html += '<option disabled>no public attribute of a fitting type</option>';
+    }
+    for (const o of offers) {
+      if (o.name === bound) { continue; }
+      html += '<option value="' + esc(o.name) + '"' + (o.enabled ? '' : ' disabled') + '>' +
+        esc(o.name) + (o.type ? ' : ' + esc(o.type) : '') + (o.note ? ' (' + esc(o.note) + ')' : '') + '</option>';
+    }
+    return html;
+  }
+
   function render() {
     if (!state) { return; }
     if (state.type === 'none') {
@@ -125,13 +178,20 @@ ${BASE_CSS}
     // is not the one it is showing. Capturing it here binds every message to
     // the form the user actually clicked.
     const tokenStart = state.tokenStart;
+    if (openFor !== tokenStart) {
+      openBind = null;
+      pickedAggregation = null;
+      openFor = tokenStart;
+    }
     let html = '<h2 id="title" title="Go to the builder call">' + esc(state.label) + '</h2>';
-    html += '<p class="qname">' + esc(state.control || 'unknown control - is the namespace declared?') + '</p>';
+    html += '<p class="qname">' + esc(state.control || 'unknown control - is the namespace declared?') +
+      (state.floor ? ' · UI5 floor ' + esc(state.floor) : '') + '</p>';
     html += '<div class="rows">';
     for (const row of state.rows) {
-      html += '<label class="' + (row.deprecated ? 'deprecated' : '') + '" title="' + esc(row.type || '') + '">' + esc(row.name) + '</label>';
+      const tip = [row.type || '', row.tooNew ? newer(row) : ''].filter(Boolean).join(' · ');
+      html += '<label class="' + (row.deprecated ? 'deprecated' : row.tooNew ? 'newer' : '') + '" title="' + esc(tip) + '">' + esc(row.name) + '</label>';
       if (!row.literal) {
-        html += '<span class="expr" title="' + esc(row.value) + '">' + esc(row.value) + '</span>';
+        html += '<span class="expr' + (row.bound ? ' bound' : '') + '" title="' + esc(row.value) + '">' + esc(row.value) + '</span>';
       } else if (row.values && row.values.length) {
         html += '<select data-name="' + esc(row.name) + '">' +
           row.values.map((v) => '<option' + (v === row.value ? ' selected' : '') + '>' + esc(v) + '</option>').join('') +
@@ -140,17 +200,73 @@ ${BASE_CSS}
       } else {
         html += '<input data-name="' + esc(row.name) + '" value="' + esc(row.value) + '">';
       }
+      const bindable = row.accepts && (row.literal || row.bound);
+      html += bindable
+        ? '<button class="bind' + (openBind === row.name ? ' open' : '') + '" data-bind="' + esc(row.name) + '" title="Bind to an attribute of the class…">⛓</button>'
+        : '<span class="spacer"></span>';
       html += '<button class="remove" data-remove="' + esc(row.name) + '" title="Remove this attribute">✕</button>';
+      if (bindable && openBind === row.name) {
+        html += '<div class="bindline"><span class="hint">client->_bind( )</span>' +
+          '<select data-bindsel="' + esc(row.name) + '">' + bindOptions(row.accepts, row.bound) + '</select></div>';
+      }
     }
     html += '</div>';
     if (state.canAppend) {
       html += '<div class="add">' +
         '<input id="add-name" list="members" placeholder="property">' +
         '<input id="add-value" list="member-values" placeholder="value">' +
-        '<button id="add-btn">Add</button></div>';
+        '<button class="bind' + (openBind === '+' ? ' open' : '') + '" id="add-bind" title="Bind the property instead of typing a value…">⛓</button>' +
+        '<button class="primary" id="add-btn">Add</button>' +
+        (openBind === '+' ? '<div class="bindline"><span class="hint">client->_bind( )</span><select id="add-bindsel"></select></div>' : '') +
+        '</div>';
       html += '<datalist id="members">' +
-        state.addable.map((m) => '<option value="' + esc(m.name) + '">' + esc(m.type || '') + '</option>').join('') +
+        state.addable.map((m) => '<option value="' + esc(m.name) + '">' +
+          esc((m.type || '') + (m.tooNew ? ' · ' + newer(m) : '')) + '</option>').join('') +
         '</datalist><datalist id="member-values"></datalist>';
+      const newerMembers = state.addable.filter((m) => m.tooNew);
+      if (newerMembers.length) {
+        html += '<p class="note newer">Newer than UI5 ' + esc(state.floor) + ', not offered: ' +
+          newerMembers.map((m) => esc(m.name) + ' (' + esc(m.since) + ')').join(', ') + '</p>';
+      }
+    }
+    if (state.events && state.events.length) {
+      html += '<h3>Events</h3><div class="events">';
+      for (const ev of state.events) {
+        html += '<span class="mono' + (ev.tooNew ? ' newer' : '') + '"' + (ev.tooNew ? ' title="' + esc(newer(ev)) + '"' : '') + '>' + esc(ev.name) + '</span>';
+        if (ev.wired) {
+          html += '<span class="expr" title="' + esc(ev.wired) + '">' + esc(ev.wired) + '</span><span></span>';
+        } else {
+          html += '<span class="muted">' + (ev.tooNew ? esc('since ' + ev.since) : '') + '</span>' +
+            '<button data-event="' + esc(ev.name) + '"' +
+            (ev.tooNew || !state.canAppend ? ' disabled title="' + esc(ev.tooNew ? newer(ev) : 'the chain layout does not allow adding an attribute here') + '"' : ' title="Wire this event to a new handler"') +
+            '>Add handler…</button>';
+        }
+      }
+      html += '</div>';
+    }
+    const children = state.children;
+    if (children && children.aggregations.length) {
+      html += '<h3>Children</h3><div class="children"><div class="aggs">';
+      for (const agg of children.aggregations) {
+        html += '<span class="mono' + (agg.tooNew ? ' newer' : '') + '">' + esc(agg.name) + (agg.isDefault ? ' (default)' : '') + '</span>' +
+          '<span class="muted">' + agg.count + (agg.multiple ? '' : ' of 1') + ' · ' + esc(agg.type) + (agg.tooNew ? ' · ' + esc(newer(agg)) : '') + '</span>';
+      }
+      html += '</div>';
+      const usable = children.aggregations.filter((a) => !a.full && !a.tooNew);
+      if (!pickedAggregation || !usable.some((a) => a.name === pickedAggregation)) {
+        pickedAggregation = usable.length ? usable[0].name : null;
+      }
+      const blocked = children.refusal || (usable.length ? '' : 'Every aggregation is filled or newer than the floor.');
+      html += '<div class="addchild"><select id="child-agg"' + (blocked ? ' disabled' : '') + '>' +
+        children.aggregations.map((a) => '<option value="' + esc(a.name) + '"' +
+          (a.full || a.tooNew ? ' disabled' : '') + (a.name === pickedAggregation ? ' selected' : '') + '>' +
+          esc(a.name) + (a.full ? ' (filled)' : a.tooNew ? ' (since ' + esc(a.since) + ')' : '') + '</option>').join('') +
+        '</select><select id="child-control"' + (blocked ? ' disabled' : '') + '></select>' +
+        '<button id="child-add"' + (blocked ? ' disabled title="' + esc(blocked) + '"' : ' title="Add the control at the end of the aggregation"') + '>Add child</button></div>';
+      if (children.refusal) {
+        html += '<p class="note">' + esc(children.refusal) + '</p>';
+      }
+      html += '</div>';
     }
     root.innerHTML = html;
 
@@ -167,21 +283,98 @@ ${BASE_CSS}
         vscodeApi.postMessage({ type: 'remove', name: el.dataset.remove, tokenStart: tokenStart });
       });
     }
+    for (const el of root.querySelectorAll('[data-bind]')) {
+      el.addEventListener('click', () => {
+        openBind = openBind === el.dataset.bind ? null : el.dataset.bind;
+        render();
+      });
+    }
+    for (const el of root.querySelectorAll('[data-bindsel]')) {
+      el.addEventListener('change', () => {
+        if (!el.value) { return; }
+        vscodeApi.postMessage(el.value === '__unbind'
+          ? { type: 'unbind', name: el.dataset.bindsel, tokenStart: tokenStart }
+          : { type: 'bind', name: el.dataset.bindsel, attribute: el.value, tokenStart: tokenStart });
+        openBind = null;
+        el.blur();
+      });
+    }
+    for (const el of root.querySelectorAll('[data-event]')) {
+      el.addEventListener('click', () => {
+        vscodeApi.postMessage({ type: 'addEvent', event: el.dataset.event, tokenStart: tokenStart });
+      });
+    }
     const addName = document.getElementById('add-name');
     const addBtn = document.getElementById('add-btn');
     if (addName && addBtn) {
-      addName.addEventListener('input', () => {
+      const addBind = document.getElementById('add-bind');
+      const addBindSel = document.getElementById('add-bindsel');
+      const sync = () => {
         const member = state.addable.find((m) => m.name === addName.value);
         const list = document.getElementById('member-values');
         list.innerHTML = (member && member.values ? member.values : [])
           .map((v) => '<option value="' + esc(v) + '">').join('');
-      });
+        // a member newer than the floor is shown, not offered
+        addBtn.disabled = !!(member && member.tooNew);
+        addBtn.title = member && member.tooNew ? newer(member) : '';
+        if (addBindSel) {
+          addBindSel.innerHTML = member && member.accepts && !member.tooNew
+            ? bindOptions(member.accepts, undefined)
+            : '<option value="">' + (member ? (member.tooNew ? esc(newer(member)) : 'not bindable') : 'pick a property first') + '</option>';
+        }
+      };
+      addName.addEventListener('input', sync);
+      sync();
       addBtn.addEventListener('click', () => {
         const name = addName.value.trim();
         const value = document.getElementById('add-value').value;
         if (name) {
           vscodeApi.postMessage({ type: 'set', name: name, value: value, tokenStart: tokenStart });
         }
+      });
+      addBind.addEventListener('click', () => {
+        const typed = addName.value;
+        openBind = openBind === '+' ? null : '+';
+        render();
+        const again = document.getElementById('add-name');
+        if (again) { again.value = typed; again.dispatchEvent(new Event('input')); }
+      });
+      if (addBindSel) {
+        addBindSel.addEventListener('change', () => {
+          const name = addName.value.trim();
+          if (!addBindSel.value || !name) { return; }
+          vscodeApi.postMessage({ type: 'bind', name: name, attribute: addBindSel.value, tokenStart: tokenStart });
+          openBind = null;
+          addBindSel.blur();
+        });
+      }
+    }
+    const aggSel = document.getElementById('child-agg');
+    const ctlSel = document.getElementById('child-control');
+    const childAdd = document.getElementById('child-add');
+    if (aggSel && ctlSel && childAdd && children) {
+      const fill = () => {
+        const agg = children.aggregations.find((a) => a.name === aggSel.value);
+        const offers = agg ? children.candidates[agg.type] || [] : [];
+        const option = (c) => '<option value="' + esc(c.control) + '"' + (c.tooNew ? ' disabled' : '') + '>' +
+          esc(c.label) + (c.tooNew ? ' (since ' + esc(c.since) + ')' : '') + '</option>';
+        const group = (label, list) => list.length
+          ? '<optgroup label="' + esc(label) + '">' + list.map(option).join('') + '</optgroup>'
+          : '';
+        ctlSel.innerHTML = offers.length
+          ? group('Common', offers.filter((c) => c.common && !c.tooNew)) +
+            group('All', offers.filter((c) => !c.common && !c.tooNew)) +
+            group('Newer than UI5 ' + state.floor, offers.filter((c) => c.tooNew))
+          : '<option disabled>no control of a declared library fits</option>';
+        if (!children.refusal && agg) {
+          childAdd.disabled = !offers.some((c) => !c.tooNew);
+        }
+      };
+      fill();
+      aggSel.addEventListener('change', () => { pickedAggregation = aggSel.value; fill(); });
+      childAdd.addEventListener('click', () => {
+        if (!aggSel.value || !ctlSel.value) { return; }
+        vscodeApi.postMessage({ type: 'addChild', aggregation: aggSel.value, control: ctlSel.value, tokenStart: tokenStart });
       });
     }
   }

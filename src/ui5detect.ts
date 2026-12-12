@@ -5,6 +5,7 @@ import { snapshotUi5Version } from "./snapshot";
 import { settingsForSystem } from "./configcore";
 import { isListedSystem, withDetectedUi5 } from "./systemprofile";
 import type { SystemProfile } from "./systems";
+import { releaseTooltip } from "./frameworkrelease";
 
 /*
  * "Which UI5 does this system actually run?" - answered by the system.
@@ -72,11 +73,16 @@ let statusItem: vscode.StatusBarItem | undefined;
 /** Which origin the status item currently describes. */
 let statusOrigin: string | undefined;
 
-function showStatus(
-  context: vscode.ExtensionContext,
-  origin: string,
-  info: Ui5VersionInfo
-): void {
+/** What the item says about `statusOrigin`: the UI5 it serves and the
+ *  abap2UI5 release it runs (`systemrelease.ts`), whichever is known. */
+let statusUi5: Ui5VersionInfo | undefined;
+let statusRelease: string | undefined;
+
+function renderStatus(context: vscode.ExtensionContext): void {
+  if (!statusOrigin || (!statusUi5 && !statusRelease)) {
+    statusItem?.hide();
+    return;
+  }
   if (!statusItem) {
     statusItem = vscode.window.createStatusBarItem(
       "abap2ui5.ui5version",
@@ -86,11 +92,24 @@ function showStatus(
     statusItem.name = "abap2UI5 UI5 version";
     context.subscriptions.push(statusItem);
   }
-  statusItem.text = `UI5 ${info.minor}`;
+  const origin = statusOrigin;
+  statusItem.text = [
+    statusUi5 ? `UI5 ${statusUi5.minor}` : "",
+    statusRelease ? `abap2UI5 ${statusRelease}` : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
   statusItem.tooltip = new vscode.MarkdownString(
-    `**${origin}** serves UI5 ${info.minor}` +
-      (info.distribution ? ` (${info.distribution})` : "") +
-      `\n\nClick to open the view-check settings.`
+    [
+      statusUi5
+        ? `**${origin}** serves UI5 ${statusUi5.minor}` +
+          (statusUi5.distribution ? ` (${statusUi5.distribution})` : "")
+        : "",
+      statusRelease ? releaseTooltip(origin, statusRelease) : "",
+      "Click to open the view-check settings.",
+    ]
+      .filter(Boolean)
+      .join("\n\n")
   );
   statusItem.command = {
     title: "Open settings",
@@ -98,6 +117,34 @@ function showStatus(
     arguments: ["abap2ui5.viewCheck"],
   };
   statusItem.show();
+}
+
+function showStatus(
+  context: vscode.ExtensionContext,
+  origin: string,
+  info: Ui5VersionInfo
+): void {
+  if (statusOrigin !== origin) {
+    statusRelease = undefined;
+  }
+  statusOrigin = origin;
+  statusUi5 = info;
+  renderStatus(context);
+}
+
+/** Shows the abap2UI5 release a system runs next to its UI5 version - or
+ *  takes it away (undefined) when the system answered without one. */
+export function showSystemRelease(
+  context: vscode.ExtensionContext,
+  origin: string,
+  release: string | undefined
+): void {
+  if (statusOrigin !== origin) {
+    statusUi5 = undefined;
+  }
+  statusOrigin = origin;
+  statusRelease = release;
+  renderStatus(context);
 }
 
 /**
@@ -150,6 +197,8 @@ export async function suggestSystemUi5(
     if (statusOrigin && statusOrigin !== origin) {
       statusItem?.hide();
       statusOrigin = undefined;
+      statusUi5 = undefined;
+      statusRelease = undefined;
     }
     return;
   }
@@ -159,7 +208,6 @@ export async function suggestSystemUi5(
       (info.distribution ? ` (${info.distribution})` : "")
   );
   showStatus(context, origin, info);
-  statusOrigin = origin;
 
   // The bundled metadata can only describe what existed when it was built -
   // against a NEWER system, a genuinely new control would be reported as

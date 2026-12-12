@@ -1,5 +1,100 @@
 # Changelog
 
+## Unreleased
+
+- **The release-gated rules know which abap2UI5 the system runs.** After a
+  launch or a passed *Check System Connection*, the extension reads the
+  system's abap2UI5 release (the `version` constant of `z2ui5_if_app`, over
+  ADT) in the background, shows it next to the UI5 version in the status bar
+  and checks `abap2ui5-api-too-new` and `removed-api` against it. A
+  repository's `abap2ui5lint.jsonc` that sets `abap2ui5` still wins, as in
+  CI - the output log says which value applied. Before, these rules stayed
+  silent in the editor even when the config set the release.
+- **A notice when the project's linter differs from the editor's.** When the
+  linter installed in the project, the range in its `package.json` or the
+  version a workflow runs is another release than the one the extension
+  bundles, you are told once per workspace - the editor and CI may then
+  report different findings. *Don't Show Again* remembers it for the
+  workspace.
+- **What the view checker could not read is shown.** A value or call the
+  linter cannot resolve is dropped from the view the rules judge; with a
+  linter release that places these, each is marked as an Information entry
+  (`abap2UI5(unread)`: "not checked") and counted apart in the status bar.
+  Switch it off with `abap2ui5.viewCheck.showUnread`. *Show Reconstructed XML
+  View* lists what was dropped at the end of the view - already with the
+  bundled linter.
+- **An agent hears back what happened on the system and in the tests.**
+  The abap2UI5 System MCP server has three new tools:
+  - `get_activation_result` tells an agent the last Push and Activate
+    outcome per class in this window - whether you pressed Ctrl+F3 or the
+    agent pushed: system, time, success, and every activation message with
+    its severity, text, file and line, exactly what the Problems view
+    shows. It only reads.
+  - `push_and_activate` lets an agent push class files on disk to the
+    active system and activate them - the same Push and Activate as
+    Ctrl+F3, with the same questions put to **you**: the first push of a
+    class to a system, every later push while
+    `abap2ui5.agent.confirmActions` is on (Allow / Allow for This Session /
+    Deny), a push over a change made on the server since, and the transport
+    request. No answer within two minutes declines. Refused on a production
+    system, in Restricted Mode and while the class has unsaved changes in
+    the editor. Off until you turn on the new setting
+    `abap2ui5.agent.enablePush` (User settings only). The activation
+    messages of an agent's push appear in Problems as well.
+  - `run_workspace_unit_tests` runs the ABAP Unit tests of one class or of
+    the whole `src/` without a system - the runner the Testing view uses -
+    and answers per test method with its status, message, file and line.
+    Refused in Restricted Mode.
+- **Open in Browser Playground, Open in Layout Editor, Copy Share Link.** The
+  browser tools could hand a class to VS Code, but VS Code could not hand it
+  back. Three new commands on a `.clas.abap` (editor title `…` menu, the
+  editor's abap2UI5 context menu, the palette - on the desktop and on
+  vscode.dev) open the class in the abap2UI5 playground (with its local
+  classes, local types and unit tests beside it) or in the layout editor, or
+  copy the playground's share link. The source travels inside the link, in
+  the format the tools' own share links use: it is read in your browser and
+  sent to no server, but it lands in the browser's history - so the first
+  open asks, and *Open, Don't Ask Again* turns the question off
+  (`abap2ui5.browserTools.confirm`, which a workspace cannot change). A class
+  too long for a link (over 32,000 characters of link) is never cut: when
+  GitHub serves it exactly as it is in the editor, the tool fetches it from
+  GitHub instead; otherwise the command tells you why it cannot.
+  A namespaced class opens in the layout editor only - the playground runs
+  classes with a plain name.
+- **The Control Properties view binds, wires and adds children.** Next to a
+  property, the chain-link button offers the class's public attributes
+  whose type fits it - a boolean property only `abap_bool`-like ones, a
+  number property numeric ones, an aggregation tables - and writes
+  `client->_bind( … )` (never the removed `_bind_edit( )`); the same picker
+  switches a binding to another attribute or turns it back into a literal.
+  An attribute whose type cannot be resolved (a data element, `LIKE`) is
+  listed but not offered. *Add handler…* next to an event asks for the event
+  name (the control's id and the event, upper case, by default), writes
+  `client->_event( … )` and adds the `WHEN` branch to the class's
+  `CASE client->get_event( )`, as the quick fix for an unhandled event does.
+  *Add child* puts a control into one of the control's aggregations - the
+  default one first, the controls the aggregation's type takes from the
+  libraries the view declares - at the end of that aggregation, in the
+  chain's house layout. It refuses, with the reason, a chain with comments
+  in it and a statement whose variable the method goes on using.
+- **The Control Properties view follows your UI5 floor.** Properties,
+  events, aggregations and controls newer than the release the view check
+  compares against (`viewCheck.minUi5`, the active system's profile, or the
+  repository's `abap2ui5lint.jsonc`) are shown greyed out with their
+  `@since` instead of being offered.
+- **Debug an app without a system.** *abap2UI5: Debug App (No System)* (or
+  F5 with the new "Debug App (No System)" launch configuration) runs the
+  app in the active editor on the **Local (transpiled)** backend and stops
+  at breakpoints in your classes: conditional breakpoints, step over / into
+  / out, the call stack, locals, `me` and the system fields with structures
+  and tables to open, watches, changing a value, and a stop at
+  `RAISE EXCEPTION`. It is the browser playground's debugger, run on your
+  machine; only the workspace's own classes are stepped, never abap2UI5
+  itself, and never a real system. Desktop only. The first debug start
+  installs `@abaplint/core` next to the local runtime once.
+- The auth proxy no longer gives up a roundtrip after two quiet minutes
+  while the debugger holds it at a breakpoint.
+
 ## 0.33.0
 
 - **The editor checks with linter 0.13.2** (was 0.11.3): every rule the

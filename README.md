@@ -74,6 +74,15 @@ https://host:44300/sap/bc/z2ui5?app_start={class}&sap-client=100
   waivers that CI honours, and a findings view grouping the repository's
   findings by rule. An open `abaplint.jsonc` whose abap2UI5 pin is below the
   release the bundled linter assumes gets a warning on its `branch` line.
+  When the project's own linter (installed in `node_modules`, declared in
+  `package.json`, or named in a `.github/workflows/*.yml`) is another
+  release than the one the editor bundles, one notice says so - CI may then
+  report other findings than the editor. Where the checker cannot read a
+  value or call of the view (a method result, a value filled at runtime),
+  the rules do not judge it: with a linter release that places these, each
+  is marked `abap2UI5(unread)` as an Information entry and counted apart in
+  the status bar (`abap2ui5.viewCheck.showUnread`), and *Show Reconstructed
+  XML View* lists what it dropped at the end of the view.
 
   ![A builder chain in the editor: the unknown property maxLenght on an Input is underlined in red, an obsolete _bind_edit( ) call in yellow, and the Quick Fix menu lists the fix for the obsolete binder next to the suppress and turn-off entries for both rules](media/readme/view-check-quick-fix.png)
 - **The whole UI5 API in completion and hover**, plus the binding paths your
@@ -82,7 +91,14 @@ https://host:44300/sap/bc/z2ui5?app_start={class}&sap-client=100
   Emmet-style abbreviations expand into one, Extract to View Method splits a
   long one, *Convert XML View to Builder Chain* turns a demo kit sample
   into ABAP, and the *Control Properties* view edits the attributes of the
-  control under the cursor.
+  control under the cursor. It also binds a property to a public attribute
+  of the class (only attributes whose type fits are offered, written as
+  `client->_bind( … )`), wires an event to a new handler
+  (`client->_event( … )` plus the `WHEN` branch in the class's
+  `CASE client->get_event( )`), and adds a child control to one of the
+  control's aggregations in the chain's house layout. What it offers follows
+  the UI5 floor the view check uses: properties, events and controls newer
+  than `viewCheck.minUi5` are shown greyed out with their `@since`.
 
   ![The Control Properties view beside a builder chain: with the cursor on the StepInput tag( ) call, the view lists the control's value, min, max and width attributes for editing and offers a field to add another property](media/readme/control-properties.png)
 - **See the view without a system** — *Preview View (No System)* renders what
@@ -111,7 +127,24 @@ https://host:44300/sap/bc/z2ui5?app_start={class}&sap-client=100
   together with, Find All References (Shift+F12) listing the same places, and
   a navigation map of the workspace's apps.
 - **Open a class from a link**: `vscode://abap2ui5.abap2ui5/open?code=…`
-  or `?src=<raw GitHub URL>` opens the class unsaved, ready for F9.
+  or `?src=<raw GitHub URL>` opens the class unsaved, ready for F9 - the
+  link the browser tools' *Export ▾ Open in… ▸ VS Code* writes.
+- **And back to the browser tools**: *Open in Browser Playground* and *Open
+  in Layout Editor* (editor title `…` menu and the editor's abap2UI5
+  context menu on a `.clas.abap`, desktop and vscode.dev) open the class in
+  the [playground](https://abap2ui5.github.io/browser-playground/) - with
+  its `locals_def` / `locals_imp` / `testclasses` includes beside it - or
+  the [layout editor](https://abap2ui5.github.io/browser-layout-editor/);
+  *Copy Share Link* puts the playground link in the clipboard. The source
+  travels in the link itself, in the playground's share format (`#2…`;
+  `#playground=2…` for the layout editor): read in the browser, sent to no
+  server, but it ends up in the browser's history, so the first open asks
+  (`abap2ui5.browserTools.confirm`, user settings only). A link longer than
+  32,000 characters is never cut: when GitHub serves the class exactly as it
+  is in the editor (pushed, public, unchanged), the tool fetches it from
+  there (`?src=<raw URL>`, the class alone), otherwise the command says
+  why and stops. On Windows, a link over 2,000 characters is offered for the
+  clipboard first, because the shell may not hand it to the browser.
 - **Templates**: *New App from Template* is a gallery of linter-clean
   skeletons; *New Project from Template* writes a whole
   [app-template](https://github.com/abap2UI5/app-template) project - the
@@ -213,6 +246,16 @@ display the window cannot be shown.
 as its own step, an expired browser logon as one, and for a system that
 answers without offering basic auth it names the `auth` field.
 
+After a launch and after a passed connection check, the extension also reads
+which abap2UI5 release the system runs - the `version` constant of
+`z2ui5_if_app`, over ADT - in the background, and shows it next to the UI5
+version in the status bar. The view check then judges the release-gated rules
+(`abap2ui5-api-too-new`, `removed-api`) against it, unless the repository's
+`abap2ui5lint.jsonc` sets `abap2ui5`: the config wins, as in CI. The last
+value read is kept per system, so a check never waits for the network; a user
+without ADT authorization simply keeps the old behaviour (the rules stay
+silent).
+
 ## Agent app tools on the system
 
 The **abap2UI5 System** MCP server offers four tools that operate an
@@ -265,6 +308,53 @@ real system:
   handle what a browser would - a CSRF token layer in front of the system, a
   stateful session's `sap-contextid`, the system's cookies.
 - `app_start` also accepts a namespaced class (`/ns/cl_app`).
+
+## Agent back channel: activation, push, unit tests
+
+An agent that writes code in the repository needs to hear what the system
+and the tests say about it, so it can fix the code itself. The **abap2UI5
+System** MCP server offers three tools for that:
+
+| Tool | What it does |
+| --- | --- |
+| `get_activation_result` | The last Push and Activate outcome per class in this window - yours (Ctrl+F3) or an agent's: system, time, `success`, the files written, the transport request, and every activation message with `severity`, `text`, the workspace-relative `file`, `line` and `column` - exactly what the Problems view shows. `class` narrows it to one class. Read-only; kept in memory for the window only. An activation in another ABAP tool is not seen. |
+| `push_and_activate` | Pushes the class file(s) named in `files` (one file per class, any of its abapGit files) to the active system and activates them, and answers per class with the same record - or why it was refused or declined. |
+| `run_workspace_unit_tests` | Runs the ABAP Unit tests of one class (`file`) or of every class under the folder's `src/`, without a system, through the runner the Testing view uses, and answers per test method with `status` (passed, failed, errored, skipped), `message` (`expected`/`actual` of a failed `assert_equals`), `file` and `line`. |
+
+- **`push_and_activate` is your Push and Activate, questions included.** It
+  runs the same steps as Ctrl+F3, and every question goes to **you** in a
+  dialog, never to the agent: the first push of a class to a system, every
+  later push while `abap2ui5.agent.confirmActions` is on (*Allow*, *Allow
+  for This Session* - that class on that system - or *Deny*), a push over a
+  change made on the server since you last pushed or ran the class (with
+  the diff on offer), and the transport request when the system wants one.
+  No answer within two minutes counts as declined, and nothing is sent.
+- **It is off until you allow it**: `abap2ui5.agent.enablePush`, User
+  settings only - allowing the app tools (`abap2ui5.agent.enableAppTools`)
+  does not allow an agent to write code. While it is off the tool stays
+  listed and answers with how to switch it on.
+- **What is refused before anything is asked or sent:** Restricted Mode, a
+  system whose profile (or any profile on the same host) says
+  `"role": "production"`, a file outside the workspace folders, and a class
+  that has unsaved changes in the editor - the tool pushes what is on disk.
+  It pushes to the active system and never switches; an untrusted
+  certificate is a refusal that names F9 and *Check System Connection*, as
+  for the other MCP tools.
+- The activation messages of an agent's push appear in Problems like your
+  own, and a running preview of the class reloads after the activation.
+- **The unit tests run on this machine**: the repository's classes are
+  transpiled and executed (mcp-server's `abap2ui5-unit`, see *Run Unit
+  Tests (No System)*), so the tool is refused in Restricted Mode. It needs
+  no further setting. The runner stops at the first failure - the methods
+  after it are reported as skipped, not passed - and reports no source
+  line, so `line` is the test method's declaration (`lineFrom` says which).
+  The first run clones and builds the framework and can take minutes.
+- The tool is not called `run_unit_tests`: the abap2UI5 MCP server in the
+  same window has a tool of that name for its sandbox.
+
+Nothing of this has been run against a real SAP system: the push is tested
+against the ADT request and answer shapes of the open-source ADT client
+abap-adt-api.
 
 ## Migrating a classic report
 
@@ -384,6 +474,51 @@ What to know:
   and the agent app tools do not work on this profile.
 - Desktop only.
 
+### Debugging an app without a system
+
+*abap2UI5: Debug App (No System)* (or F5 with the launch configuration
+"Debug App (No System)", debugger type `abap2ui5-local`) starts the app in
+the active editor on the **Local (transpiled)** backend with a debugger:
+
+- breakpoints in the `.abap` files of the built folder - the class and its
+  local-class include - with a condition if wanted (`lv_x = 5`,
+  `lv_a > lv_b`, `lv_x IS INITIAL`). A breakpoint on a comment, a `DATA` or
+  an `ELSE` moves to the next statement of the method, as SAP's does;
+- *Continue*, *Step Over*, *Step Into*, *Step Out* and *Pause*; the call
+  stack; per frame its locals and parameters, `me`'s attributes (a static
+  method: the class's static attributes) and the system fields. Structures,
+  tables (in blocks of 50 rows), objects and references open in the
+  Variables view, and a value can be changed there;
+- watches and hovers - a variable path (`ls_s-comp`, `lt_t[ 2 ]-field`,
+  `me->attr`, `zcl_x=>attr`, `sy-subrc`), never an expression: nothing typed
+  is run as code;
+- the exception filter **RAISE EXCEPTION** stops where your code raises
+  one, and `BREAK-POINT` stops too.
+
+It is the [browser playground](https://github.com/abap2UI5/browser-playground)'s
+debugger, run in the local backend: the build installs `@abaplint/core`
+next to the runtime once (for abaplint's statements), and each of your
+transpiled classes is served with a hook in front of every statement -
+on disk the build stays as the transpiler wrote it. A plain F9 reuses a
+host started for debugging; a save rebuilds and keeps the breakpoints.
+
+Limits, enforced:
+
+- **Only the workspace's own classes are stepped** - the classes of the
+  built folder. abap2UI5 and the standard library are not instrumented:
+  *Step Into* a framework call steps over it, the stack shows your frames
+  above one line for the framework, and a breakpoint in a file outside the
+  build stays unverified.
+- **Never a real system.** There is no attach and no configuration that
+  names a system; the debugger exists only for the local profile.
+- **Desktop only**, and not in Restricted Mode (the local backend is not).
+- While stopped, the proxy keeps the roundtrip open; the app's own frontend
+  gives up a roundtrip after its request timeout (ten minutes in current
+  abap2UI5 releases) and shows "No backend response". The app's roundtrips
+  are handled one at a time while the debugger is on.
+- A runtime error (a division by zero raised by the runtime, not a `RAISE`)
+  is not stopped at; it ends the roundtrip with its dump, as before.
+
 ## Commands
 
 All of them are in the Command Palette (`Ctrl/Cmd + Shift + P`) under
@@ -400,6 +535,7 @@ reference is generated from `package.json` with `npm run commands`, and
 | Push and Activate | `abap2ui5.pushActivate` |  |
 | Run a Recently Launched App | `abap2ui5.runRecent` |  |
 | Run an App from the System | `abap2ui5.runFromSystem` |  |
+| Debug App (No System) | `abap2ui5.debugLocalApp` |  |
 | Show the Preview in the Panel | `abap2ui5.previewInPanel` |  |
 | Show the Preview in an Editor Tab | `abap2ui5.previewInTab` |  |
 | Go to the Running App | `abap2ui5.revealApp` |  |
@@ -419,6 +555,9 @@ reference is generated from `package.json` with `npm run commands`, and
 | Show Roundtrip | `abap2ui5.showRoundtrip` |  |
 | Replay Roundtrip | `abap2ui5.replayRoundtrip` |  |
 | Convert XML View to Builder Chain | `abap2ui5.convertXml` |  |
+| Open in Browser Playground | `abap2ui5.openInPlayground` |  |
+| Open in Layout Editor | `abap2ui5.openInLayoutEditor` |  |
+| Copy Share Link (Browser Playground) | `abap2ui5.copyShareLink` |  |
 | Show App Navigation Map | `abap2ui5.showNavMap` |  |
 | Open Project on GitHub | `abap2ui5.openHomepage` |  |
 | Check Views (Static) | `abap2ui5.checkViews` |  |
@@ -472,6 +611,7 @@ when the two drift apart.
 | `abap2ui5.reloadOnSave` |  | Reload the preview when the shown app class is saved. *(deprecated)* |
 | `abap2ui5.viewCheck.onSave` | `true` | Run the static view check every time a checkable file is saved: an ABAP class building views with `z2ui5_cl_ui5_view_builder`, or a raw `*.view.xml` / `*.fragment.xml`. Findings appear in the Problems panel. The command *"abap2UI5: Check Views (Static)"* runs the same check on demand. |
 | `abap2ui5.viewCheck.live` | `true` | Also check while typing, shortly after each pause. Only the bundled property gate runs on a keystroke - it works in-process and needs no I/O; the render gate stays on save and on demand. |
+| `abap2ui5.viewCheck.showUnread` | `true` | Mark the values and calls the view checker could not read - a method result, a variable filled at runtime, an expression it does not model. They are dropped from the view the rules judge, so a clean file is clean only as far as it was read. Each one is an Information entry (`abap2UI5(unread)`) in the Problems panel, counted apart in the status bar; nothing can be fixed or waived about it. Needs a linter release that places them (the bundled one does not yet: then nothing is shown). |
 | `abap2ui5.viewCheck.command` | `""` | Command that runs the [abap2UI5-linter](https://github.com/abap2UI5/linter) CLI **for the render gate** - the property gate is bundled with the extension and needs no command. Leave empty for the default: a local checkout under `abap2ui5.mcp.reposRoot` when present (runs with VS Code's own Node.js), otherwise `npx --yes github:abap2UI5/linter` at the release commit of the linter this extension bundles. |
 | `abap2ui5.viewCheck.distribution` | `""` | Which UI5 distribution the target system serves. SAPUI5 ships libraries OpenUI5 does not (`sap.ui.comp`, `sap.suite.*`, `sap.ushell`, `sap.fe`, `sap.viz`, ...), so a SmartTable is fine on SAPUI5 and a guaranteed runtime error on OpenUI5. With `openui5` such controls are reported as errors, with `sapui5` not at all; left unset, they are hints - the same answer a configless `abap2ui5lint` run gives. |
 | `abap2ui5.viewCheck.minUi5` | `"1.71"` | The UI5 version to check against - **the version your system runs**. A control or property introduced after it is reported (it would not exist on your system), and a deprecation is only reported once it is in effect at that version. The metadata itself comes from the bundled snapshot; see the abap2UI5 output channel for the version it was generated from. |
@@ -489,10 +629,12 @@ when the two drift apart.
 | `abap2ui5.viewPreview.theme` | `"sap_horizon"` | The UI5 theme *"abap2UI5: Preview View (No System)"* renders in. Any theme name the runtime ships, e.g. `sap_horizon`, `sap_horizon_dark`, `sap_fiori_3`, `sap_belize`. |
 | `abap2ui5.viewPreview.viewport` | `"1280x900"` | The viewport(s) the systemless preview renders at, `<width>x<height>` in CSS pixels - e.g. `390x844` to see the view the way a phone lays it out. **Several, comma-separated, become a device matrix**: `390x844,1280x900` renders both in one browser session and shows them side by side. The picture is taken full-page, so a view taller than the viewport is shown whole. |
 | `abap2ui5.mcp.enabled` | `true` | Offer the [abap2UI5 MCP server](https://github.com/abap2UI5/mcp-server) to MCP clients in this window (Copilot agent mode and others). The server gives AI agents the abap2UI5 dev loop without an SAP system: capability queries, static view validation, deploy, build, headless run with screenshot. |
-| `abap2ui5.mcp.system` | `true` | Also offer the **abap2UI5 System** MCP server: real-system tools hosted by the extension itself - list the configured systems, search classes on the system (ADT quick search), run an app through the auth proxy with a headless screenshot, and - only with `abap2ui5.agent.enableAppTools` - operate an app through its JSON protocol. Uses the same credentials the preview stores; the run tool needs the render gate's Chromium. |
+| `abap2ui5.mcp.system` | `true` | Also offer the **abap2UI5 System** MCP server: real-system tools hosted by the extension itself - list the configured systems, search classes on the system (ADT quick search), run an app through the auth proxy with a headless screenshot, and - only with `abap2ui5.agent.enableAppTools` - operate an app through its JSON protocol; tell an agent the outcome of the last Push and Activate per class, run the workspace's unit tests without a system, and - only with `abap2ui5.agent.enablePush` - push and activate class files. Uses the same credentials the preview stores; the run tool needs the render gate's Chromium. |
 | `abap2ui5.chatTools` | `true` | Offer the editor's chat three read-only tools for what only this window knows: the view check's findings of a document as the Problems panel shows them (`#abap2ui5Findings`), the XML view reconstructed from an app class (`#abap2ui5View`) and the live JSON model of the app shown in the preview (`#abap2ui5Model`, desktop only). None of them contacts or changes a system - the tools that do stay with the MCP servers (`abap2ui5.mcp.system`). |
 | `abap2ui5.agent.enableAppTools` | `false` | Allow the **abap2UI5 System** MCP server's app tools (`app_list`, `app_start`, `app_describe`, `app_act`) to operate abap2UI5 apps on the **real** active system: an AI agent fills fields and fires events through the abap2UI5 JSON protocol, **as the configured user** - an event runs for real and may save, post or delete data. Off by default; while it is off the tools stay listed and answer with how to allow them, sending nothing. User settings only: a workspace cannot turn it on. |
-| `abap2ui5.agent.confirmActions` | `true` | Ask before every acting step of the **abap2UI5 System** MCP server's app tools (see `abap2ui5.agent.enableAppTools`): each event an AI agent fires with `app_act`, and the first `app_start` of a class, opens a dialog naming the system, the class, the event, its arguments and the values sent with it - **Allow**, **Allow for This Session** (that class on that system, until the window closes) or **Deny**. Deny, or no answer within two minutes, tells the agent that you declined, and nothing is sent. On by default. User settings only: a workspace cannot turn it off. |
+| `abap2ui5.agent.confirmActions` | `true` | Ask before every acting step of the **abap2UI5 System** MCP server's app tools (see `abap2ui5.agent.enableAppTools`): each event an AI agent fires with `app_act`, the first `app_start` of a class, and every `push_and_activate` after the first push of a class (see `abap2ui5.agent.enablePush`), opens a dialog naming the system, the class, the event, its arguments and the values sent with it - **Allow**, **Allow for This Session** (that class on that system, until the window closes) or **Deny**. Deny, or no answer within two minutes, tells the agent that you declined, and nothing is sent. On by default. User settings only: a workspace cannot turn it off. |
+| `abap2ui5.agent.enablePush` | `false` | Allow the **abap2UI5 System** MCP server's `push_and_activate` tool: an AI agent pushes class files on disk to the **real** active system and activates them, **as the configured user** - the same Push and Activate as Ctrl+F3, with the same questions: the first push of a class to a system, every later one while `abap2ui5.agent.confirmActions` is on, a push over a change made on the server since, and the transport request are put to you in a dialog. Refused on a production system and in Restricted Mode. Off by default; while it is off the tool stays listed and answers with how to allow it, sending nothing. User settings only: a workspace cannot turn it on. |
+| `abap2ui5.browserTools.confirm` | `true` | Ask before **Open in Browser Playground** and **Open in Layout Editor** put a class's source into the address of a page on abap2ui5.github.io. The page reads it in the browser and sends it to no server, but the link lands in the browser's history - and app source may be confidential. **Open, Don't Ask Again** in that dialog turns this off. On by default. User settings only: a workspace cannot turn it off. *Copy Share Link* never asks: it only copies. |
 | `abap2ui5.mcp.command` | `""` | Command that starts the MCP server. Leave empty for the default: a local checkout under `abap2ui5.mcp.reposRoot` when present, otherwise `npx --yes -p @abap2ui5/mcp-server abap2ui5-mcp`. |
 | `abap2ui5.mcp.reposRoot` | `""` | Folder containing the checkouts the MCP server orchestrates (`abap2UI5`, `samples-controls`, `samples`, `samples-stack`, and optionally `linter`, `mcp-server`, `abap-cloud-gui`). The matching `A2UI5_HOME` / `SAMPLES_CONTROLS_HOME` / `SAMPLES_HOME` / `SAMPLES_STACK_HOME` / `AI_VIEW_CHECK_HOME` / `ABAP_CLOUD_GUI_HOME` environment variables are passed to the server, and local `mcp-server` / `linter` checkouts found here are preferred over downloading via npx. |
 | `abap2ui5.report2cloud.path` | `""` | Folder of an [abap-cloud-gui](https://github.com/abap2UI5-addons/abap-cloud-gui) checkout (with `npm ci` done) whose converter *"abap2UI5: Migrate Classic Report to abap2UI5"* runs - report2UI5 in `tools/report2ui5`, or report2cloud in `tools/report2cloud` in a checkout of the addon's 1.0.0; it is not on npm. Leave empty to use the checkout `ABAP_CLOUD_GUI_HOME` names, the variable the MCP server's `migrate_report` reads for the same purpose, or else the copy *"abap2UI5: Install Report Converter"* downloaded. |

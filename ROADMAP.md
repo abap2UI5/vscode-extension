@@ -71,6 +71,7 @@ something as unverified against a real system, it means that one case.
 | T16 | Done | Scheduling stayed in `viewcheck.ts` (shared state); `SapProxy` stayed whole. |
 | T17 | Done | Nothing needed hiding; three manifest tests now pin that. |
 | T18 | Done | The CI step has not run on GitHub yet. Follow-up done: no own module below 92 % (total 93.8 %). |
+| T19 | Done | A breakpoint stopped a real roundtrip of app-template's starter app here, through the inline adapter's logic and the proxy (`localbackend.test.ts`, opt-in). The VS Code UI around it (gutter, Variables view, F5) was not driven; the frontend's own request timeout (ten minutes) still ends a longer stop. |
 
 All maintainer decisions below were taken in favour of implementing: the
 extension writes source to a system (T07), logon order browser > OAuth >
@@ -93,9 +94,23 @@ Also fixed on the way: *Migrate Classic Report* after abap-cloud-gui's rename
 of report2cloud to report2UI5, and removing an attribute of an upper-case
 chain in Control Properties.
 
+**Follow-up done across T01, T07, T09, T10, T11: the agent's back
+channel.** What the extension did only for the user now reaches an agent
+too, as three tools of the system MCP server (`agentloop.ts`, the push as
+one flow with the command in `pushflow.ts`): `get_activation_result`
+(read-only, the window's last activation outcome per class with the
+messages T09 puts into Problems), `push_and_activate` (T07's push with
+every guard of the command, the T11 question for an agent's later pushes,
+the transport asked of the user; behind the new machine-scoped, restricted
+`abap2ui5.agent.enablePush`) and `run_workspace_unit_tests` (T01's runner,
+per test method; not `run_unit_tests`, which is mcp-server's sandbox tool
+in the same window). MCP only, not LM tools - T10's option (a). Still
+open: nothing of it ran against a real system (the push is tested against
+the T07 fixtures), and no MCP client was driven against the new tools here.
+
 Follow-up in `abap2UI5/docs` (`advanced/vscode`) for everything marked done
 and user-visible: T01, T02, T03a, T05, T06, T07, T08, T09, T10, T11, T13, T14,
-and the report2UI5 rename.
+the report2UI5 rename, and the agent back channel above.
 
 ## Order and dependencies
 
@@ -624,8 +639,9 @@ and the model view shows the changed attribute.
 
 **Size:** M
 
-**Why.** There is no debugger. The traffic log shows that a roundtrip
-happened and how long it took, but not what changed.
+**Why.** The traffic log shows that a roundtrip happened and how long it
+took, but not what changed. (A debugger exists since T19, but only for the
+local backend; against a system there is still none.)
 
 **Where.** `src/proxy.ts` (`TrafficEntry`), `src/traffic.ts`,
 `src/modelview.ts`, `src/previewcore.ts`.
@@ -745,6 +761,30 @@ they leave untouched.
 
 **Acceptance.** The CI summary shows the table; `npm test` locally is not
 slower by more than a few seconds; the `.vsix` contains no source map.
+
+---
+
+## T19 — Debugger for the local backend
+
+**Size:** L
+
+**Why.** The browser playground debugs transpiled ABAP; the extension ran
+the same transpiled backend (T13) with no debugger at all.
+
+**Done as.** The playground's debugger, vendored at a recorded commit
+(`scripts/vendor-playground.mjs`): its statement hooks (`instrument.mjs` -
+the transpiler has no hook option, the hooks are written into its output
+from the source maps and abaplint's statements) and its runtime half
+(`debug.mjs`, its worker transport swapped for a sink). The launcher builds
+with `withLint` (for `@abaplint/core`), instruments only the modules whose
+source map points into the collected folder, serves them through a module
+loader hook, and talks to the extension over stdin/stdout - no listener.
+`localdebug.ts` is the DAP logic, `localdebugview.ts` the inline adapter.
+
+**Upstream, would remove the vendoring:** the playground publishing
+`instrument.mjs`/`debug.mjs` as a package with a transport parameter, or
+mcp-server offering a debug build (`buildNpm({ debug: true })`) and a
+`serve` bin that takes the same switch.
 
 ---
 

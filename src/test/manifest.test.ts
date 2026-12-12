@@ -554,6 +554,11 @@ const SETTING_POLICY: Record<string, "machine+restricted" | "restricted" | "open
   "abap2ui5.agent.enableAppTools": "machine+restricted",
   // whether each acting step of that agent is put to the user first
   "abap2ui5.agent.confirmActions": "machine+restricted",
+  // an agent replacing a class's source on the system as the user
+  "abap2ui5.agent.enablePush": "machine+restricted",
+  // whether the user is asked before a class's source goes into a public
+  // page's address - only the user's own settings may turn it off
+  "abap2ui5.browserTools.confirm": "machine+restricted",
   // which browser a browser logon starts (it then holds the session cookies)
   "abap2ui5.logon.browserExecutable": "machine+restricted",
   // where F9 and the credential prompt go - a team shares them per workspace,
@@ -573,6 +578,7 @@ const SETTING_POLICY: Record<string, "machine+restricted" | "restricted" | "open
   "abap2ui5.reloadOnSave": "open",
   "abap2ui5.viewCheck.onSave": "open",
   "abap2ui5.viewCheck.live": "open",
+  "abap2ui5.viewCheck.showUnread": "open",
   "abap2ui5.viewCheck.distribution": "open",
   "abap2ui5.viewCheck.minUi5": "open",
   "abap2ui5.viewCheck.allow": "open",

@@ -1,7 +1,6 @@
 import * as vscode from "vscode";
-import { classNameOf } from "./abap";
 import { isAppSource } from "./appclasses";
-import { pushClass, readServerSource, productionRefusal, AdtWriteDeps } from "./adtwrite";
+import { readServerSource } from "./adtwrite";
 import {
   ActivationMessage,
   CLASS_PARTS,
@@ -10,34 +9,45 @@ import {
   partFileName,
   partOfFileName,
 } from "./adtmessages";
-import { nodeRequest } from "./agentapps";
+import { CONFIRM_ACTIONS_KEY, nodeRequest, type ConfirmAnswer } from "./agentapps";
+import { CONFIG_SECTION } from "./settings";
 import { ensureCertificateTrust, reportTrustRefusal } from "./certprompt";
-import { activateAndReload } from "./launch";
+import { activateAndReload, makeConnectSystem } from "./launch";
 import { postToShownApp, reloadShownApp } from "./preview";
-import { isNewer, staleMessage } from "./previewcore";
+import { staleMessage } from "./previewcore";
+import {
+  ActivationRecord,
+  agentPushDetail,
+  agentPushSummary,
+  AgentPushQuestion,
+  ClassFiles,
+  PushCaller,
+  PushFlow,
+  PushFlowHost,
+  PushOutcome,
+  PushSystem,
+} from "./pushflow";
 import { Session } from "./session";
-import { allSystems, ensureSystem, SystemProfile } from "./systems";
+import { activeSystem, allSystems, ensureSystem, SystemProfile } from "./systems";
 import { reportLogonFailure, strategyForSystem } from "./logonprompt";
-import { originOf, sapClientOf } from "./urls";
 
 /*
  * "abap2UI5: Push and Activate" (T07b) and the activation errors in Problems
  * (T09) - the VS Code plumbing. What is sent and what the answers mean is
- * `adtwrite.ts` / `adtmessages.ts`, `vscode`-free and tested against
- * fixtures; this module decides WHETHER to send and shows the outcome:
+ * `adtwrite.ts` / `adtmessages.ts`; the order of the guards and questions -
+ * the same for the command and for the system MCP server's
+ * `push_and_activate` tool - is `pushflow.ts`. All three are `vscode`-free
+ * and tested; this module is the `PushFlowHost` (the files, the system, the
+ * connection, the dialogs) and shows the outcome:
  *
- *   - refused in Restricted Mode and on a system whose profile (or any
- *     profile on the same origin) says `role: "production"`, before anything
- *     is asked or sent;
- *   - a modal before the first push of a class to a system in this window;
- *   - a conflict check: the server's `changedAt` against the one seen at the
- *     last push or F9 of that class, with a diff of server vs local on offer
- *     when the server is newer;
- *   - the transport request is asked for when the system wants one, never
- *     made up;
  *   - every request goes to the auth proxy's loopback origin, so the
  *     credentials, the certificate pin and the logon strategy are the
- *     proxy's - no new outgoing connection is opened here.
+ *     proxy's - no new outgoing connection is opened here;
+ *   - the activation messages go into a diagnostic collection of their own,
+ *     cleared for the class by the next successful activation - an agent's
+ *     push included, so the user sees what the agent sees;
+ *   - the user's own push is told in notifications, an agent's goes back to
+ *     the agent (and the log).
  *
  * Ctrl+F3 (`abap2ui5.activate`) comes here for a `file:` ABAP class document
  * of an app (`activateOrPush`); an `adt:` document keeps the delegation to
@@ -47,24 +57,11 @@ import { originOf, sapClientOf } from "./urls";
 const SERVER_SCHEME = "abap2ui5-server";
 const REQUEST_TIMEOUT_MS = 120_000;
 
-/** Classes the first-push modal was answered yes for, per system - this
- *  window only. */
-const confirmed = new Set<string>();
-/** The server's `changedAt` after this window's last push, per system and
- *  class. */
-const pushedAt = new Map<string, string>();
 /** The texts the diff editor's server side is served from. */
 const serverTexts = new Map<string, string>();
 
 let diagnostics: vscode.DiagnosticCollection | undefined;
-
-/** The file of the class that `uri` belongs to, with its part. */
-function classFileOf(uri: vscode.Uri): { base: string; part: ClassPart } | undefined {
-  if (uri.scheme !== "file") {
-    return undefined;
-  }
-  return partOfFileName(uri.fsPath);
-}
+let flow: PushFlow | undefined;
 
 async function readText(uri: vscode.Uri): Promise<string | undefined> {
   const open = vscode.workspace.textDocuments.find((d) => d.uri.toString() === uri.toString());
@@ -81,10 +78,10 @@ async function readText(uri: vscode.Uri): Promise<string | undefined> {
 /** Whether `doc` is a class file on disk whose class is an app - Ctrl+F3's
  *  question. */
 async function isAppClassFile(doc: vscode.TextDocument): Promise<boolean> {
-  if (doc.languageId !== "abap") {
+  if (doc.languageId !== "abap" || doc.uri.scheme !== "file") {
     return false;
   }
-  const file = classFileOf(doc.uri);
+  const file = partOfFileName(doc.uri.fsPath);
   if (!file) {
     return false;
   }
@@ -111,7 +108,7 @@ export async function activateOrPush(session: Session): Promise<void> {
 
 /** Whether `system`, or any profile on the same origin, is a production
  *  system - the workspace's list must not be able to hide one. */
-function isProduction(system: SystemProfile, origin: string): boolean {
+function isProduction(system: PushSystem, origin: string): boolean {
   if (system.role === "production") {
     return true;
   }
@@ -160,25 +157,295 @@ function clearClass(base: string): void {
   }
 }
 
-/** Opens the diff of the server's source of `part` against the local file. */
-async function showServerDiff(
-  deps: AdtWriteDeps,
-  className: string,
-  part: ClassPart,
-  local: vscode.Uri,
-  system: string,
-  sapClient: string | undefined
-): Promise<void> {
-  const text = (await readServerSource(deps, className, part, sapClient)) ?? "";
-  const key = `${className.toLowerCase()}-${part}-${Date.now()}`;
-  serverTexts.set(key, text);
-  const left = vscode.Uri.from({ scheme: SERVER_SCHEME, path: `/${key}.abap` });
-  await vscode.commands.executeCommand(
-    "vscode.diff",
-    left,
-    local,
-    `${className} (${part}): ${system} ↔ local`
+/** Tells the user that a question was answered after an agent's deadline -
+ *  a modal cannot be taken down, so its late answer is ignored out loud. */
+function lateAnswer(signal: AbortSignal, answeredYes: boolean, what: string): boolean {
+  if (!signal.aborted) {
+    return false;
+  }
+  if (answeredYes) {
+    void vscode.window.showInformationMessage(
+      `abap2UI5: the question had already timed out - the agent was told you declined, and nothing was sent (${what}).`
+    );
+  }
+  return true;
+}
+
+const BY_AGENT = "An AI agent asks: ";
+
+/** The T11 question for an agent's push. */
+async function confirmAgentPush(question: AgentPushQuestion): Promise<ConfirmAnswer> {
+  const allow = "Allow";
+  const allowSession = "Allow for This Session";
+  const deny = "Deny";
+  const summary = agentPushSummary(question);
+  const choice = await vscode.window.showWarningMessage(
+    `abap2UI5: an AI agent wants to ${summary}.`,
+    {
+      modal: true,
+      detail:
+        `${agentPushDetail(question)}\n\n"${allowSession}" stops the questions for pushes of ` +
+        `${question.className} to '${question.system}' until this window closes.`,
+    },
+    allow,
+    allowSession,
+    deny
   );
+  if (lateAnswer(question.signal, choice === allow || choice === allowSession, summary)) {
+    return "deny";
+  }
+  return choice === allow ? "allow" : choice === allowSession ? "allow-session" : "deny";
+}
+
+/** The plumbing behind `pushflow.ts`. */
+function hostFor(session: Session): PushFlowHost {
+  const log = (m: string) => session.log(m);
+  const agentConnect = makeConnectSystem(session, { askAboutCertificates: false });
+  /** The profile behind each system handed to the flow - the logon needs
+   *  the profile itself (one `ensureSystem` just created included). */
+  const profiles = new WeakMap<PushSystem, SystemProfile>();
+  const profileOf = (system: PushSystem): SystemProfile | undefined => profiles.get(system);
+  const asSystem = (profile: SystemProfile): PushSystem => {
+    const system: PushSystem = {
+      name: profile.name,
+      role: profile.role,
+      local: profile.local,
+      launchUrlFor: (className) => session.urlFor(profile, className),
+    };
+    profiles.set(system, profile);
+    return system;
+  };
+
+  return {
+    trusted: () => vscode.workspace.isTrusted,
+    readClass: async (base: string, caller: PushCaller): Promise<ClassFiles> => {
+      const sources: Partial<Record<ClassPart, string>> = {};
+      const dirty: ClassPart[] = [];
+      for (const part of CLASS_PARTS) {
+        const partUri = vscode.Uri.file(partFileName(base, part));
+        const open = vscode.workspace.textDocuments.find((d) => d.uri.toString() === partUri.toString());
+        if (open?.isDirty) {
+          if (caller === "user") {
+            await open.save();
+          } else {
+            dirty.push(part);
+          }
+        }
+        const text = await readText(partUri);
+        if (text !== undefined) {
+          sources[part] = text;
+        }
+      }
+      return { sources, dirty };
+    },
+    system: async (caller) => {
+      if (caller === "user") {
+        const profile = await ensureSystem(session.ctx);
+        return profile && asSystem(profile);
+      }
+      // an agent's push goes to the active system, never to one it picks
+      const profile = activeSystem(session.ctx);
+      return profile
+        ? asSystem(profile)
+        : { refused: 'no active system - the user picks one with "abap2UI5: Select System"' };
+    },
+    isProduction,
+    connect: async (system, origin, caller) => {
+      if (caller === "agent") {
+        // the connect the other MCP tools use: no certificate question, and
+        // no restart of a proxy that already forwards there (its breaker
+        // holds after a rejected logon)
+        if (!(session.proxy.isRunning && session.proxy.systemOrigin === origin)) {
+          try {
+            if (!(await agentConnect())) {
+              return { refused: "the user cancelled the system/credential picker - nothing was pushed" };
+            }
+          } catch (err) {
+            return { refused: err instanceof Error ? err.message : String(err) };
+          }
+        }
+        if (!session.proxy.isRunning || session.proxy.systemOrigin !== origin) {
+          return { refused: `the auth proxy is not connected to ${new URL(origin).host} - nothing was pushed` };
+        }
+        return { base: session.proxy.origin };
+      }
+      const trust = await ensureCertificateTrust(session, origin, { interactive: true });
+      if (!trust.trusted) {
+        log(`push: not pushed - ${trust.message}`);
+        reportTrustRefusal(trust);
+        return { refused: trust.message, reported: true };
+      }
+      // the system's own logon (basic, client certificate, ...) - the same
+      // factory F9 starts the proxy with, never an assumed password
+      const profile = profileOf(system);
+      if (!profile) {
+        return { refused: `system ${system.name} is no longer configured` };
+      }
+      let auth;
+      try {
+        auth = await strategyForSystem(session.ctx, profile, origin, { mayAsk: true, log });
+      } catch (err) {
+        reportLogonFailure(err, log);
+        return { refused: err instanceof Error ? err.message : String(err), reported: true };
+      }
+      if (!auth) {
+        return { refused: "the logon was cancelled", reported: true };
+      }
+      try {
+        await session.proxy.start(origin, auth);
+      } catch (err) {
+        const reason = `could not start the proxy - ${err instanceof Error ? err.message : String(err)}`;
+        vscode.window.showErrorMessage(`abap2UI5: ${reason}`);
+        return { refused: reason, reported: true };
+      }
+      return { base: session.proxy.origin };
+    },
+    request: (url, init) => nodeRequest(url, { ...init, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) }),
+    askFirstPush: async ({ caller, className, where, fileCount, signal }) => {
+      const PUSH = "Push and Activate";
+      const COMPARE = "Compare with Server";
+      const pick = await vscode.window.showWarningMessage(
+        `abap2UI5: ${caller === "agent" ? BY_AGENT : ""}Push ${className} to ${where} and activate it?`,
+        {
+          modal: true,
+          detail:
+            `The source of ${className} on ${where} is replaced by the local files ` +
+            `(${fileCount} of them) and activated, under your user. ` +
+            `You are asked once per class and system in this window.`,
+        },
+        PUSH,
+        COMPARE
+      );
+      if (caller === "agent" && lateAnswer(signal, pick === PUSH, `push ${className}`)) {
+        return undefined;
+      }
+      return pick === PUSH ? "push" : pick === COMPARE ? "compare" : undefined;
+    },
+    askConflict: async ({ caller, className, where, serverChangedAt, seen, signal }) => {
+      const SHOW = "Show Differences";
+      const PUSH = "Push Anyway";
+      const pick = await vscode.window.showWarningMessage(
+        `abap2UI5: ${caller === "agent" ? BY_AGENT : ""}${className} was changed on ${where} since you last pushed or ran it.`,
+        {
+          modal: true,
+          detail: `Server: ${serverChangedAt}, last seen here: ${seen}. Pushing replaces that change with the local files.`,
+        },
+        SHOW,
+        PUSH
+      );
+      if (caller === "agent" && lateAnswer(signal, pick === PUSH, `push ${className}`)) {
+        return undefined;
+      }
+      return pick === SHOW ? "show" : pick === PUSH ? "push" : undefined;
+    },
+    confirmAgentPush,
+    askTransport: async ({ caller, className, reason, signal }) => {
+      // the deadline of an agent's call closes the input box with it
+      const cancel = new vscode.CancellationTokenSource();
+      const onAbort = () => cancel.cancel();
+      signal.addEventListener("abort", onAbort);
+      try {
+        const answer = await vscode.window.showInputBox(
+          {
+            title: `abap2UI5: Transport request for ${className}${caller === "agent" ? " (pushed by an AI agent)" : ""}`,
+            prompt: `${reason} Enter the transport request to record the change in (e.g. A4HK900123).`,
+            ignoreFocusOut: true,
+            validateInput: (v) =>
+              /^[A-Za-z0-9]{4,20}$/.test(v.trim()) ? undefined : "A transport request number, e.g. A4HK900123",
+          },
+          cancel.token
+        );
+        return signal.aborted ? undefined : answer?.trim().toUpperCase() || undefined;
+      } finally {
+        signal.removeEventListener("abort", onAbort);
+        cancel.dispose();
+      }
+    },
+    // read per call; anything but an explicit `false` asks (as agentapps.ts)
+    confirmActions: () =>
+      vscode.workspace.getConfiguration(CONFIG_SECTION).get<boolean>(CONFIRM_ACTIONS_KEY, true) !== false,
+    showServerDiff: async ({ deps, className, part, file, where, sapClient }) => {
+      const text = (await readServerSource(deps, className, part, sapClient)) ?? "";
+      const key = `${className.toLowerCase()}-${part}-${Date.now()}`;
+      serverTexts.set(key, text);
+      const left = vscode.Uri.from({ scheme: SERVER_SCHEME, path: `/${key}.abap` });
+      await vscode.commands.executeCommand(
+        "vscode.diff",
+        left,
+        vscode.Uri.file(file),
+        `${className} (${part}): ${where} ↔ local`
+      );
+    },
+    serverChangedAt: async (className, sapClient) =>
+      (await session.proxy.fetchClassState(className, sapClient)).changedAt,
+    previewChangedAt: (systemName, className) =>
+      session.currentTarget?.className === className && session.currentTarget.system === systemName
+        ? session.watch.shownChangedAt(className)
+        : undefined,
+    progress: async (className, run) =>
+      vscode.window.withProgress(
+        { location: vscode.ProgressLocation.Window, title: `abap2UI5: pushing ${className}` },
+        run
+      ),
+    relative: (file) => vscode.workspace.asRelativePath(file, true),
+    now: () => new Date(),
+    log,
+  };
+}
+
+/** Problems, the preview and the log after an outcome that reached the
+ *  system - for both callers; the notifications for the user's own push. */
+function showOutcome(session: Session, outcome: PushOutcome, caller: PushCaller): void {
+  const tell = caller === "user";
+  if (outcome.kind !== "sent") {
+    session.log(`push: ${outcome.kind} - ${outcome.reason}`);
+    if (tell && outcome.kind === "refused" && !outcome.reported) {
+      vscode.window.showWarningMessage(`abap2UI5: ${outcome.reason}`);
+    } else if (tell && outcome.kind === "declined" && !outcome.silent) {
+      vscode.window.showInformationMessage(`abap2UI5: ${outcome.reason}`);
+    }
+    return;
+  }
+  const { result, className, where, base, system } = outcome;
+  if (result.outcome === "refused" || result.outcome === "failed") {
+    session.log(`push: ${className} ${result.outcome} - ${result.reason}`);
+    if (tell) {
+      vscode.window.showErrorMessage(`abap2UI5: ${result.reason}`);
+    }
+    return;
+  }
+  const written = result.written.length ? result.written.join(", ") : "nothing changed";
+  const transport = result.corrNr ? ` (transport request ${result.corrNr})` : "";
+  const by = caller === "agent" ? " (asked by an agent)" : "";
+  if (result.outcome === "activation-failed") {
+    showMessages(base, result.activation.messages);
+    const errors = result.activation.messages.filter((m) => m.severity === "error").length;
+    session.log(
+      `push: ${className} written (${written})${transport}${by}, activation failed - ${errors} error(s)` +
+        (result.activation.inactive.length ? `, inactive: ${result.activation.inactive.join(", ")}` : "")
+    );
+    if (session.currentTarget?.className === className) {
+      postToShownApp(session, staleMessage("Not activated - see the Problems view"));
+    }
+    if (tell) {
+      vscode.window.showErrorMessage(
+        `abap2UI5: ${className} was written to ${where} but not activated - ` +
+          (errors ? `${errors} error(s), see the Problems view.` : "it is still inactive there.")
+      );
+    }
+    return;
+  }
+  // activated: warnings stay, errors are gone
+  showMessages(base, result.activation.messages);
+  if (!result.activation.messages.length) {
+    clearClass(base);
+  }
+  session.log(`push: ${className} written (${written})${transport}${by} and activated`);
+  if (session.currentTarget?.className === className && session.currentTarget.system === system.name) {
+    reloadShownApp(session, "Reloaded after activation", { bounceFocus: true });
+  } else if (tell) {
+    vscode.window.showInformationMessage(`abap2UI5: ${className} activated on ${where}${transport}.`);
+  }
 }
 
 /**
@@ -186,223 +453,33 @@ async function showServerDiff(
  * editor's when none is given).
  */
 export async function pushAndActivate(session: Session, uri?: vscode.Uri): Promise<void> {
-  if (!vscode.workspace.isTrusted) {
-    vscode.window.showWarningMessage(
-      "abap2UI5: Push and Activate writes source to the system as you - it is not available in Restricted Mode. Trust the workspace first."
-    );
-    return;
-  }
   const target = uri ?? vscode.window.activeTextEditor?.document.uri;
-  const file = target ? classFileOf(target) : undefined;
-  if (!target || !file) {
+  if (vscode.workspace.isTrusted && (!target || target.scheme !== "file")) {
     vscode.window.showWarningMessage(
       "abap2UI5: Push and Activate works on an ABAP class file on disk (*.clas.abap and its local includes)."
     );
     return;
   }
+  const outcome = await pushFlow(session).push(target?.fsPath ?? "", "user");
+  showOutcome(session, outcome, "user");
+}
 
-  // the class's files: save the dirty ones, read every one there is
-  const sources: Partial<Record<ClassPart, string>> = {};
-  for (const part of CLASS_PARTS) {
-    const partUri = vscode.Uri.file(partFileName(file.base, part));
-    const open = vscode.workspace.textDocuments.find((d) => d.uri.toString() === partUri.toString());
-    if (open?.isDirty) {
-      await open.save();
-    }
-    const text = await readText(partUri);
-    if (text !== undefined) {
-      sources[part] = text;
-    }
-  }
-  const mainUri = vscode.Uri.file(partFileName(file.base, "main"));
-  if (sources.main === undefined) {
-    vscode.window.showWarningMessage(`abap2UI5: ${mainUri.fsPath} cannot be read - nothing was pushed.`);
-    return;
-  }
-  const className = classNameOf(sources.main, mainUri.fsPath);
+/** The push of an agent's call (`push_and_activate`): the same flow, its
+ *  outcome shown in Problems and handed back to the agent. */
+export async function pushForAgent(session: Session, file: string): Promise<PushOutcome> {
+  const outcome = await pushFlow(session).push(file, "agent");
+  showOutcome(session, outcome, "agent");
+  return outcome;
+}
 
-  const system = await ensureSystem(session.ctx);
-  if (!system) {
-    return;
-  }
-  const externalUrl = session.urlFor(system, className);
-  const origin = originOf(externalUrl);
-  if (!origin) {
-    vscode.window.showErrorMessage(`abap2UI5: the launch URL of ${system.name} is not a valid URL.`);
-    return;
-  }
-  const where = `${system.name} (${new URL(origin).host})`;
-  if (isProduction(system, origin)) {
-    vscode.window.showWarningMessage(`abap2UI5: ${productionRefusal(where)}`);
-    return;
-  }
-  const sapClient = sapClientOf(externalUrl);
-  const key = `${origin}|${sapClient ?? ""}|${className}`;
+/** The window's activation records (`get_activation_result`). */
+export function activationRecords(session: Session, className?: string): ActivationRecord[] {
+  return pushFlow(session).activations.list(className);
+}
 
-  const trust = await ensureCertificateTrust(session, origin, { interactive: true });
-  if (!trust.trusted) {
-    session.log(`push: ${className} not pushed - ${trust.message}`);
-    reportTrustRefusal(trust);
-    return;
-  }
-  // the system's own logon (basic, client certificate, ...) - the same
-  // factory F9 starts the proxy with, never an assumed password
-  let auth;
-  try {
-    auth = await strategyForSystem(session.ctx, system, origin, {
-      mayAsk: true,
-      log: (m) => session.log(m),
-    });
-  } catch (err) {
-    reportLogonFailure(err, (m) => session.log(m));
-    return;
-  }
-  if (!auth) {
-    return;
-  }
-  try {
-    await session.proxy.start(origin, auth);
-  } catch (err) {
-    vscode.window.showErrorMessage(
-      `abap2UI5: could not start the proxy - ${err instanceof Error ? err.message : String(err)}`
-    );
-    return;
-  }
-
-  const deps: AdtWriteDeps = {
-    request: (url, init) =>
-      nodeRequest(url, { ...init, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) }),
-    base: session.proxy.origin,
-    log: (m) => session.log(m),
-    askTransport: async ({ className: cls, reason }) => {
-      const answer = await vscode.window.showInputBox({
-        title: `abap2UI5: Transport request for ${cls}`,
-        prompt: `${reason} Enter the transport request to record the change in (e.g. A4HK900123).`,
-        ignoreFocusOut: true,
-        validateInput: (v) =>
-          /^[A-Za-z0-9]{4,20}$/.test(v.trim()) ? undefined : "A transport request number, e.g. A4HK900123",
-      });
-      return answer?.trim().toUpperCase() || undefined;
-    },
-  };
-
-  // the first push of this class to this system in this window: ask
-  const COMPARE = "Compare with Server";
-  if (!confirmed.has(key)) {
-    const pick = await vscode.window.showWarningMessage(
-      `abap2UI5: Push ${className} to ${where} and activate it?`,
-      {
-        modal: true,
-        detail:
-          `The source of ${className} on ${where} is replaced by the local files ` +
-          `(${CLASS_PARTS.filter((p) => sources[p] !== undefined).length} of them) and activated, under your user. ` +
-          `You are asked once per class and system in this window.`,
-      },
-      "Push and Activate",
-      COMPARE
-    );
-    if (pick === COMPARE) {
-      await showServerDiff(deps, className, file.part, target, where, sapClient);
-      return;
-    }
-    if (pick !== "Push and Activate") {
-      return;
-    }
-    confirmed.add(key);
-  }
-
-  // conflict check: newer on the server than what this window last saw?
-  const seen =
-    pushedAt.get(key) ??
-    (session.currentTarget?.className === className && session.currentTarget.system === system.name
-      ? session.watch.shownChangedAt(className)
-      : undefined);
-  if (seen) {
-    let serverChangedAt: string | undefined;
-    try {
-      serverChangedAt = (await session.proxy.fetchClassState(className, sapClient)).changedAt;
-    } catch {
-      // no verdict - the push below says what the system answers
-    }
-    if (serverChangedAt && isNewer(serverChangedAt, seen)) {
-      const SHOW = "Show Differences";
-      const pick = await vscode.window.showWarningMessage(
-        `abap2UI5: ${className} was changed on ${where} since you last pushed or ran it.`,
-        {
-          modal: true,
-          detail: `Server: ${serverChangedAt}, last seen here: ${seen}. Pushing replaces that change with the local files.`,
-        },
-        SHOW,
-        "Push Anyway"
-      );
-      if (pick === SHOW) {
-        await showServerDiff(deps, className, file.part, target, where, sapClient);
-        return;
-      }
-      if (pick !== "Push Anyway") {
-        return;
-      }
-    }
-  }
-
-  session.log(`push: ${className} to ${where}`);
-  let result;
-  try {
-    result = await vscode.window.withProgress(
-      { location: vscode.ProgressLocation.Window, title: `abap2UI5: pushing ${className}` },
-      () => pushClass({ className, sources, sapClient }, deps)
-    );
-  } catch (err) {
-    const reason = err instanceof Error ? err.message : String(err);
-    session.log(`push: ${className} failed - ${reason}`);
-    vscode.window.showErrorMessage(`abap2UI5: Push and Activate of ${className} failed - ${reason}`);
-    return;
-  }
-
-  if (result.outcome === "refused" || result.outcome === "failed") {
-    session.log(`push: ${className} ${result.outcome} - ${result.reason}`);
-    vscode.window.showErrorMessage(`abap2UI5: ${result.reason}`);
-    return;
-  }
-
-  const written = result.written.length ? result.written.join(", ") : "nothing changed";
-  const transport = result.corrNr ? ` (transport request ${result.corrNr})` : "";
-  if (result.outcome === "activation-failed") {
-    showMessages(file.base, result.activation.messages);
-    const errors = result.activation.messages.filter((m) => m.severity === "error").length;
-    session.log(
-      `push: ${className} written (${written})${transport}, activation failed - ${errors} error(s)` +
-        (result.activation.inactive.length ? `, inactive: ${result.activation.inactive.join(", ")}` : "")
-    );
-    if (session.currentTarget?.className === className) {
-      postToShownApp(session, staleMessage("Not activated - see the Problems view"));
-    }
-    vscode.window.showErrorMessage(
-      `abap2UI5: ${className} was written to ${where} but not activated - ` +
-        (errors ? `${errors} error(s), see the Problems view.` : "it is still inactive there.")
-    );
-    return;
-  }
-
-  // activated
-  showMessages(file.base, result.activation.messages); // warnings stay, errors are gone
-  if (!result.activation.messages.length) {
-    clearClass(file.base);
-  }
-  try {
-    const state = await session.proxy.fetchClassState(className, sapClient);
-    if (state.changedAt) {
-      pushedAt.set(key, state.changedAt);
-    }
-  } catch {
-    pushedAt.delete(key);
-  }
-  session.log(`push: ${className} written (${written})${transport} and activated`);
-  if (session.currentTarget?.className === className && session.currentTarget.system === system.name) {
-    reloadShownApp(session, "Reloaded after activation", { bounceFocus: true });
-  } else {
-    vscode.window.showInformationMessage(`abap2UI5: ${className} activated on ${where}${transport}.`);
-  }
+function pushFlow(session: Session): PushFlow {
+  flow ??= new PushFlow(hostFor(session));
+  return flow;
 }
 
 /** Registers the command, the diagnostic collection and the diff's
@@ -418,6 +495,12 @@ export function registerPushActivate(context: vscode.ExtensionContext, session: 
     vscode.commands.registerCommand("abap2ui5.pushActivate", (uri?: vscode.Uri) =>
       pushAndActivate(session, uri instanceof vscode.Uri ? uri : undefined)
     ),
-    { dispose: () => serverTexts.clear() }
+    {
+      dispose: () => {
+        serverTexts.clear();
+        flow?.activations.clear();
+        flow = undefined;
+      },
+    }
   );
 }

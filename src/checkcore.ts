@@ -3,6 +3,7 @@ import { renderRuleConfig, severityOf } from "@abap2ui5/linter/findings";
 import { usesBuilder } from "./abap";
 import { declaresApp, frozenBuilderOf, VIEW_XML_RE } from "./gate";
 import { plural } from "./text";
+import { unreadSentence } from "./unread";
 
 /*
  * The `vscode`-free decisions behind the view check: what counts as
@@ -354,7 +355,9 @@ export interface FindingCounts {
   warnings: number;
   hints: number;
   /** How many of them `fixAll` would correct mechanically. */
-  fixable: number;
+  fixable: number;  /** Places the view checker could not read (`unread.ts`) - not findings:
+   *  nothing was judged there. Optional, 0 when absent. */
+  unread?: number;
 }
 
 /**
@@ -371,9 +374,13 @@ export interface FindingCounts {
  */
 export function findingsBarText(counts: FindingCounts): string {
   const { errors, warnings, hints, fixable } = counts;
+  const unread = counts.unread ?? 0;
   const total = errors + warnings + hints;
+  // what the checker could not read rides along, apart from the findings:
+  // a clean file with an unread value is clean only as far as it was read
+  const notRead = unread ? ` $(eye-closed) ${unread}` : "";
   if (!total) {
-    return "$(check) abap2UI5";
+    return `$(check) abap2UI5${notRead}`;
   }
   const parts = [
     errors ? `$(error) ${errors}` : "",
@@ -381,7 +388,7 @@ export function findingsBarText(counts: FindingCounts): string {
     hints ? `$(info) ${hints}` : "",
     fixable ? `$(wrench) ${fixable}` : "",
   ].filter(Boolean);
-  return parts.join(" ");
+  return parts.join(" ") + notRead;
 }
 
 /** The sentence under it - the counts spelled out, plus what a click does. */
@@ -390,8 +397,13 @@ export function findingsBarTooltip(counts: FindingCounts): string {
   const CLICK = " Click to open the abap2UI5 Findings view.";
   const { errors, warnings, hints, fixable } = counts;
   const total = errors + warnings + hints;
+  const notRead = unreadSentence(counts.unread ?? 0);
   if (!total) {
-    return `abap2UI5 view check: nothing found in this file.${CLICK}`;
+    return (
+      `abap2UI5 view check: nothing found in this file.` +
+      (notRead ? ` ${notRead}` : "") +
+      CLICK
+    );
   }
   const spelled = [
     errors ? `${errors} error${errors === 1 ? "" : "s"}` : "",
@@ -403,6 +415,7 @@ export function findingsBarTooltip(counts: FindingCounts): string {
     (fixable
       ? ` ${fixable} of them can be corrected mechanically.`
       : " None of them can be corrected mechanically.") +
+    (notRead ? ` ${notRead}` : "") +
     CLICK
   );
 }

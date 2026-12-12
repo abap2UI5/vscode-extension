@@ -120,6 +120,9 @@ export interface SystemTarget {
   name: string;
   minUi5?: string;
   distribution?: string;
+  /** The abap2UI5 release last read from the system (`systemrelease.ts`) -
+   *  a fact about the system rather than a profile field, cached per origin. */
+  abap2ui5?: string;
 }
 
 /*
@@ -146,17 +149,19 @@ export function settingsForSystem(
   settings: SettingsOptions,
   system: SystemTarget | undefined
 ): SettingsOptions {
-  if (!system || (!system.minUi5 && !system.distribution)) {
+  if (!system || (!system.minUi5 && !system.distribution && !system.abap2ui5)) {
     return settings;
   }
   return {
     ...settings,
     minUi5: system.minUi5 || settings.minUi5,
     distribution: system.distribution || settings.distribution,
+    ...(system.abap2ui5 ? { abap2ui5: system.abap2ui5 } : {}),
     system: {
       name: system.name,
       minUi5: !!system.minUi5,
       distribution: !!system.distribution,
+      ...(system.abap2ui5 ? { abap2ui5: true } : {}),
     },
   };
 }
@@ -165,7 +170,43 @@ export function settingsForSystem(
  *  the file. */
 export function optionsFromSettings(settings: SettingsOptions): CheckOptions {
   const { system, ...rest } = settings;
-  return system ? { ...rest, systemProfile: system.name } : { ...rest };
+  const release =
+    settings.abap2ui5 && system?.abap2ui5 ? { abap2ui5From: `system '${system.name}'` } : {};
+  return system ? { ...rest, ...release, systemProfile: system.name } : { ...rest };
+}
+
+/*
+ * THE PRECEDENCE of `abap2ui5`, the release the app runs on:
+ *
+ *   repository `abap2ui5lint.jsonc`  >  release read from the active system
+ *
+ * The config wins for the same reason as above - CI judges with it and knows
+ * no system - and the log line says so when the two differ. Without either,
+ * the release-gated rules stay silent, as in a configless CLI run.
+ */
+function releaseOf(
+  raw: LintConfig,
+  configFile: string,
+  settings: SettingsOptions
+): Pick<CheckOptions, "abap2ui5" | "abap2ui5From" | "abap2ui5Shadowed"> {
+  const fromConfig = typeof raw.abap2ui5 === "string" && raw.abap2ui5 ? raw.abap2ui5 : undefined;
+  if (fromConfig) {
+    const name = configFile.split(/[\\/]/).pop() ?? configFile;
+    return {
+      abap2ui5: fromConfig,
+      abap2ui5From: name,
+      ...(settings.abap2ui5 && settings.abap2ui5 !== fromConfig
+        ? { abap2ui5Shadowed: settings.abap2ui5 }
+        : {}),
+    };
+  }
+  if (settings.abap2ui5) {
+    return {
+      abap2ui5: settings.abap2ui5,
+      ...(settings.system ? { abap2ui5From: `system '${settings.system.name}'` } : {}),
+    };
+  }
+  return {};
 }
 
 /**
@@ -213,12 +254,15 @@ export function optionsFromConfig(
     // what CI reports, so both reach the gate
     properties: raw.properties,
     allClasses: raw.allClasses,
+    // the release the app runs on: the config's, else the system's
+    ...releaseOf(raw, configFile, settings),
     // named only while a value of the profile is actually in effect - the
     // log line answers "where did this floor come from"
     ...(settings.system &&
     ((settings.system.minUi5 && raw.minUi5 === undefined) ||
       (settings.system.distribution &&
-        (raw.distribution === undefined || raw.distribution === null)))
+        (raw.distribution === undefined || raw.distribution === null)) ||
+      (settings.system.abap2ui5 && !raw.abap2ui5))
       ? { systemProfile: settings.system.name }
       : {}),
   };

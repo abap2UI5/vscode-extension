@@ -24,11 +24,15 @@ interface ControlEntry {
   aggregations?: Record<string, MemberEntry>;
   associations?: Record<string, MemberEntry>;
   events?: Record<string, MemberEntry>;
+  /** The interfaces the control implements (`sap.m.IBar`, …) - what an
+   *  aggregation typed by an interface accepts. */
+  interfaces?: string[];
 }
 
 interface MemberEntry {
   type?: string;
   since?: string;
+  defaultValue?: unknown;
   multiple?: boolean;
   deprecated?: Deprecation;
   params?: Record<string, { type?: string }>;
@@ -60,6 +64,8 @@ export interface MemberInfo {
   since?: string;
   multiple?: boolean;
   deprecated?: Deprecation;
+  /** The property's default, as the metadata declares it. */
+  defaultValue?: unknown;
   /** Where in the parent chain it is declared — shown in the hover. */
   declaredOn: string;
 }
@@ -203,6 +209,7 @@ function computeMembersOf(data: Snapshot, control: string): MemberInfo[] {
           since: decl.since ?? entry.members?.[name],
           multiple: decl.multiple,
           deprecated: decl.deprecated,
+          ...(decl.defaultValue !== undefined ? { defaultValue: decl.defaultValue } : {}),
           declaredOn: owner,
         });
       }
@@ -221,6 +228,21 @@ export function memberInfo(
   return membersOf(data, control).find((m) => m.name === member);
 }
 
+
+/**
+ * Whether `control` may stand where `type` is asked - in an aggregation of
+ * that type: the type is the control itself or one of its ancestors, or an
+ * interface the control or an ancestor implements (`sap.m.IBar` takes a
+ * Bar, a Toolbar and an OverflowToolbar).
+ */
+export function assignableTo(data: Snapshot, control: string, type: string): boolean {
+  for (const owner of chainOf(data, control)) {
+    if (owner === type || data[owner].interfaces?.includes(type)) {
+      return true;
+    }
+  }
+  return false;
+}
 
 /** The values of an enum type, e.g. `sap.m.ButtonType` -> Default, Accept, … */
 export function enumValues(data: Snapshot, type?: string): string[] | undefined {

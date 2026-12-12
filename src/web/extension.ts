@@ -3,10 +3,11 @@ import { setSnapshotText, snapshotError } from "../snapshot";
 import { clientApiError, setClientApiText } from "../clientapi";
 import { registerLanguageFeatures } from "../language";
 import { registerXmlPreview } from "../xmlpreview";
-import { registerWebCheck, webFindingsNow } from "../webcheck";
+import { registerWebCheck, webFindingsNow, webFloorOf } from "../webcheck";
 import { registerNewApp, registerNewProject } from "../wizard";
 import { registerAgentSetup } from "../agentsetupview";
 import { registerConvert } from "../convert";
+import { registerBrowserTools } from "../browsertoolsview";
 import { registerNavMap } from "../navview";
 import { registerPropertyEditor } from "../propview";
 import { registerFindingsView } from "../findingsview";
@@ -105,13 +106,15 @@ export async function activate(
     registerNewProject(context);
     registerAgentSetup(context);
     registerConvert(context, log);
+    // the browser tools only open a URL - nothing desktop-only in them
+    registerBrowserTools(context, log);
     // The three surfaces that needed nothing a browser host lacks: the
     // navigation map (workspace scan through workspace.fs), the Control
     // Properties view (a form over the bundled snapshot) and the findings tree
     // (the published diagnostics, with the web gate as its re-check source; no
     // baseline machinery - that is a file on disk).
     registerNavMap(context, log);
-    registerPropertyEditor(context, log);
+    registerPropertyEditor(context, log, webFloorOf);
     registerFindingsView(context, webFindingsNow);
     // The chat's language model tools that need no preview: the published
     // findings and the reconstructed view (where the host has the API).

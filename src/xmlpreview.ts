@@ -2,7 +2,8 @@ import * as vscode from "vscode";
 import type { PropertyFinding } from "@abap2ui5/linter/properties";
 import { classNameOf, usesBuilder } from "./abap";
 import { preparedAbapOf } from "./language";
-import { formatDocument, lineForOffset } from "./xmlformat";
+import { formatDocument, lineForOffset, withTrailer } from "./xmlformat";
+import { droppedComment, droppedOf } from "./unread";
 
 /*
  * "Show Reconstructed XML View" - the linter's view of the class, for people.
@@ -96,9 +97,14 @@ function activeSourceDoc(): vscode.TextDocument | undefined {
 function reconstructionOf(source: vscode.TextDocument): {
   nodes: NonNullable<ReturnType<typeof preparedAbapOf>>["nodes"];
   className: string;
+  /** The comment lines naming what the reconstruction dropped - empty when
+   *  it read everything (`droppedComment`, unread.ts). */
+  trailer: string[];
 } {
+  const prep = preparedAbapOf(source);
   return {
-    nodes: preparedAbapOf(source)?.nodes ?? [],
+    nodes: prep?.nodes ?? [],
+    trailer: droppedComment(droppedOf(prep)),
     className:
       classNameOf(source.getText(), source.fileName).toUpperCase() || "this class",
   };
@@ -118,10 +124,10 @@ export function reconstructedXmlOf(source: vscode.TextDocument): {
   className: string;
   xml: string;
 } {
-  const { nodes, className } = reconstructionOf(source);
+  const { nodes, className, trailer } = reconstructionOf(source);
   return {
     className,
-    xml: nodes.length ? formatDocument(nodes, className).text : "",
+    xml: nodes.length ? withTrailer(formatDocument(nodes, className), trailer).text : "",
   };
 }
 
@@ -199,12 +205,14 @@ export function registerXmlPreview(
     // document version, shared with completion, the annotations and the
     // gate) - this used to reconstruct a second time on every refresh. An
     // unparsable buffer answers undefined there, which is "no view" here.
-    const { nodes, className } = reconstructionOf(source);
+    const { nodes, className, trailer } = reconstructionOf(source);
     if (!nodes.length) {
       const empty =
         `<!-- ${className}: no view could be reconstructed - the class calls ` +
         `z2ui5_cl_ui5_view_builder=>factory( ) but nothing checkable came out of the ` +
-        `builder chain. -->\n`;
+        `builder chain. -->\n` +
+        // what it could not read is often the reason - said where it is asked
+        (trailer.length ? `\n${trailer.join("\n")}\n` : "");
       lastContent = empty;
       lastOffsets = undefined;
       lastOffsetsFor = undefined;
@@ -213,7 +221,8 @@ export function registerXmlPreview(
       diagnostics.delete(PREVIEW_URI);
       return empty;
     }
-    const formatted = formatDocument(nodes, className);
+    // what the reconstruction dropped, listed under the view it is missing from
+    const formatted = withTrailer(formatDocument(nodes, className), trailer);
     lastContent = formatted.text;
     lastOffsets = formatted.lineOffsets;
     lastOffsetsFor = source.uri.toString();
