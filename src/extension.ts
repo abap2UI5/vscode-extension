@@ -3,6 +3,7 @@ import * as os from "os";
 import { mcpStatus, registerMcp } from "./mcp";
 import { compatLine, readCompat } from "./compat";
 import { registerCompatCheck } from "./compatcheck";
+import { registerLinterDrift } from "./linterdriftview";
 import { createSystemMcpServer } from "./mcpsystem";
 import {
   installRenderGate,
@@ -97,6 +98,7 @@ import {
 } from "./systems";
 import { profileNotes } from "./systemprofile";
 import { checkTargetChanged, setCheckTargetSource } from "./checktarget";
+import { knownRelease } from "./systemrelease";
 
 /** Where the screenshot Save As dialog last saved to, per window. */
 const SHOT_DIR_STATE = "abap2ui5.screenshotSaveDir";
@@ -156,7 +158,16 @@ export function activate(context: vscode.ExtensionContext): void {
   // the view check compares against (checktarget.ts), and what a `systems`
   // entry says that nobody understands is named in the log rather than
   // silently dropped.
-  setCheckTargetSource(() => activeSystem(context));
+  // The system's abap2UI5 release rides along (`systemrelease.ts`): the last
+  // value read from it, never a request on the check's path.
+  setCheckTargetSource(() => {
+    const system = activeSystem(context);
+    if (!system) {
+      return undefined;
+    }
+    const abap2ui5 = knownRelease(context, system);
+    return abap2ui5 ? { ...system, abap2ui5 } : system;
+  });
   const logProfileNotes = () =>
     profileNotes(
       vscode.workspace.getConfiguration(CONFIG_SECTION).get<unknown>("systems", [])
@@ -807,6 +818,9 @@ export function activate(context: vscode.ExtensionContext): void {
   registerPropertyEditor(context, log);
   registerViewCheck(context, log, showLog);
   registerCompatCheck(context, compat, log);
+  // the project's own linter against the bundled one - one notice when they
+  // differ, because CI would then judge differently (linterdrift.ts)
+  registerLinterDrift(context, log);
   registerXmlPreview(context, log, findingsNow);
   registerViewPreview(context, log);
   registerMockFile(context, log);

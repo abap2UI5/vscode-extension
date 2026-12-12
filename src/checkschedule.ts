@@ -13,6 +13,7 @@
  *     (`sweepEntryOf`, `textFingerprint`).
  */
 
+import type { UnreadSpot } from "./unread";
 import type { PropertyFinding } from "@abap2ui5/linter/properties";
 import { hashOf } from "./classindex";
 
@@ -109,6 +110,9 @@ export interface SweepEntry<P> {
   placed?: P;
   /** `textFingerprint` of that text, for the same files. */
   fingerprint?: string;
+  /** Where the reconstruction could not read the file (`unread.ts`) -
+   *  line, column and note per spot, no text; absent for none. */
+  unread?: UnreadSpot[];
 }
 
 /** A short identity of a text - length and two independent 32-bit hashes
@@ -126,21 +130,23 @@ export function textFingerprint(text: string): string {
  */
 export function sweepEntryOf<P>(
   stamp: string,
-  gate: { findings: PropertyFinding[]; nothingChecked?: string },
+  gate: { findings: PropertyFinding[]; nothingChecked?: string; unread?: UnreadSpot[] },
   text: string | undefined,
   place: (text: string, findings: PropertyFinding[]) => P
 ): SweepEntry<P> {
   if (gate.nothingChecked) {
     return { stamp, findings: [], skip: true };
   }
+  const unread = gate.unread?.length ? { unread: gate.unread } : {};
   if (text === undefined || !gate.findings.length) {
-    return { stamp, findings: gate.findings };
+    return { stamp, findings: gate.findings, ...unread };
   }
   return {
     stamp,
     findings: gate.findings,
     placed: place(text, gate.findings),
     fingerprint: textFingerprint(text),
+    ...unread,
   };
 }
 

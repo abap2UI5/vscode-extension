@@ -975,6 +975,11 @@
           "default": true,
           "markdownDescription": "Also check while typing, shortly after each pause. Only the bundled property gate runs on a keystroke - it works in-process and needs no I/O; the render gate stays on save and on demand."
         },
+        "abap2ui5.viewCheck.showUnread": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Mark the values and calls the view checker could not read - a method result, a variable filled at runtime, an expression it does not model. They are dropped from the view the rules judge, so a clean file is clean only as far as it was read. Each one is an Information entry (`abap2UI5(unread)`) in the Problems panel, counted apart in the status bar; nothing can be fixed or waived about it. Needs a linter release that places them (the bundled one does not yet: then nothing is shown)."
+        },
         "abap2ui5.viewCheck.command": {
           "type": "string",
           "default": "",

@@ -50,6 +50,7 @@ import {
 import * as portable from "@abap2ui5/linter/portable";
 import { snapshot } from "./snapshot";
 import type { CheckOptions } from "./lintconfig";
+import { unreadOf, UnreadSpot } from "./unread";
 
 /**
  * A linter export the PINNED release may not have yet - the function, or
@@ -212,6 +213,10 @@ export interface GateResult {
   /** Set when nothing was validated - the caller must not claim a pass. */
   nothingChecked?: string;
   helperNote: string;
+  /** Where the reconstruction could not read the source - values and calls
+   *  dropped from the view the rules judged (`unread.ts`). Undefined when
+   *  the linter places none (0.13.2 and older): nothing is shown then. */
+  unread?: UnreadSpot[];
 }
 
 /** What the callers say about a builder class that reconstructs no view. */
@@ -270,6 +275,8 @@ export function runGate(
   let helperNote = "";
   /** ABAP only: the builder is called but nothing was reconstructable. */
   let noView = false;
+  /** ABAP only: the reconstruction the rules judged (for its `unread`). */
+  let abapPrep: PreparedAbap | undefined;
   /** Rules that ran and withdrew their verdict on this source - a waiver of
    *  one is unjudged, not unused (the linter's `stoodDown`). */
   const stoodDown: string[] = [];
@@ -331,6 +338,7 @@ export function runGate(
     attachSuggestionFixes(findings, text, { xml: true });
   } else {
     const prep = options.prep ?? prepareAbap(text);
+    abapPrep = prep;
     if (!prep.usesBuilder) {
       /* A class on a FROZEN builder gets the findings `checkAbapSource`
        * gives it and nothing else - the other rules are written for the
@@ -366,6 +374,7 @@ export function runGate(
           checkAbapRules(text, {
             data: null,
             minUi5,
+            abap2ui5: options.abap2ui5 ?? null,
             rules: options.rules,
             ...(options.classIndex ? { classIndex: options.classIndex } : {}),
           } as Parameters<typeof checkAbapRules>[1])
@@ -393,6 +402,7 @@ export function runGate(
           const classRules = checkAbapRules(text, {
             data: null,
             minUi5,
+            abap2ui5: options.abap2ui5 ?? null,
             rules: options.rules,
             ...(options.classIndex ? { classIndex: options.classIndex } : {}),
           } as Parameters<typeof checkAbapRules>[1]);
@@ -546,6 +556,10 @@ export function runGate(
         // it every repo was judged against the 1.71 default, so a higher floor
         // reported icons in the editor that CI called fine
         minUi5,
+        // the abap2UI5 release the app runs on - abap2ui5-api-too-new and
+        // removed-api judge against it and are silent without it; the repo
+        // config's `abap2ui5`, else the connected system's (configcore.ts)
+        abap2ui5: options.abap2ui5 ?? null,
         // the cross-file facts CI's checkFiles judges with (see GateOptions),
         // and the container pages navigation-lost-on-rebuild reads - spread
         // in, because the pinned typings name neither option yet
@@ -581,15 +595,19 @@ export function runGate(
   // directives are keyed by line, so annotation has to happen before they
   // are applied; both live in `settled`
   const out = settled(findings, stoodDown);
+  // the parts of the source the reconstruction dropped - feature-detected,
+  // see unread.ts; only a builder class has a reconstruction to ask
+  const unread = isXml ? undefined : unreadOf(abapPrep);
+  const withUnread = unread?.length ? { unread } : {};
   if (noView) {
     // usesBuilder matched, but nothing was reconstructable: the ABAP-side
     // rules had their say above, the view rules had nothing to look at. With
     // no finding either, saying "passed" would claim a validation that never
     // happened - so it is "nothing checked", exactly as before.
     if (out.length === 0) {
-      return { findings: out, renderable: false, helperNote: "", nothingChecked: NO_VIEW };
+      return { findings: out, renderable: false, helperNote: "", nothingChecked: NO_VIEW, ...withUnread };
     }
-    return { findings: out, renderable: false, helperNote: ` (${NO_VIEW})` };
+    return { findings: out, renderable: false, helperNote: ` (${NO_VIEW})`, ...withUnread };
   }
-  return { findings: out, renderable, helperNote };
+  return { findings: out, renderable, helperNote, ...withUnread };
 }

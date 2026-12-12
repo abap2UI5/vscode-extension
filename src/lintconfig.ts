@@ -54,8 +54,21 @@ export interface CheckOptions {
   /** The config file the values came from, for the output channel. */
   configFile?: string;
   /** The active system whose profile supplied `minUi5` and/or
-   *  `distribution` - set only while a value of it is in effect. */
+   *  `distribution` (or whose abap2UI5 release is in effect) - set only
+   *  while a value of it is in effect. */
   systemProfile?: string;
+  /** The abap2UI5 release the app runs on (`"1.152.0"`) - what
+   *  `abap2ui5-api-too-new` and `removed-api` judge against, silent without
+   *  it. The repo config's `abap2ui5`, else the release read from the
+   *  active system (`systemrelease.ts`). */
+  abap2ui5?: string;
+  /** Where `abap2ui5` came from, for the log line: the config file's name
+   *  or `system '<name>'`. */
+  abap2ui5From?: string;
+  /** The active system's release when the repo config's `abap2ui5` won
+   *  over a DIFFERENT one - said, because the editor then judges against
+   *  what the repository claims rather than what the system runs. */
+  abap2ui5Shadowed?: string;
   /** Set when a config file was found but could not be read. */
   error?: string;
 }
@@ -69,10 +82,13 @@ export interface SettingsOptions {
   /** Per-rule severity overrides / switch-offs from the VS Code settings,
    *  in the shape `abap2ui5lint.jsonc` uses for the same thing. */
   rules?: Record<string, unknown>;
+  /** The abap2UI5 release read from the active system - there is no VS
+   *  Code setting for it; `settingsForSystem` lays it in. */
+  abap2ui5?: string;
   /** Set by `settingsForSystem` (configcore.ts): the active system, and
-   *  which of the two values above are its profile's rather than the
+   *  which of the values above are its profile's rather than the
    *  settings' own. */
-  system?: { name: string; minUi5: boolean; distribution: boolean };
+  system?: { name: string; minUi5: boolean; distribution: boolean; abap2ui5?: boolean };
 }
 
 interface CacheEntry {
@@ -353,5 +369,12 @@ export function describeOptions(options: CheckOptions): string {
     : profile
       ? `${profile} and the VS Code settings`
       : "VS Code settings";
-  return `target ${dist} ${options.minUi5}, from ${from}`;
+  const release = options.abap2ui5
+    ? `, abap2UI5 ${options.abap2ui5}` +
+      (options.abap2ui5From ? ` from ${options.abap2ui5From}` : "") +
+      (options.abap2ui5Shadowed
+        ? ` (the config wins - the system runs ${options.abap2ui5Shadowed})`
+        : "")
+    : "";
+  return `target ${dist} ${options.minUi5}, from ${from}${release}`;
 }

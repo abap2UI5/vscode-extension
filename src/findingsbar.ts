@@ -1,5 +1,5 @@
 import * as vscode from "vscode";
-import { DIAG_SOURCE } from "./diagnostics";
+import { DIAG_SOURCE, isUnreadDiagnostic } from "./diagnostics";
 
 import { findingsBarText, findingsBarTooltip, FindingCounts } from "./checkcore";
 import { fixableCount } from "./quickfix";
@@ -20,8 +20,13 @@ import { isCheckable } from "./viewcheck";
 
 
 function countsFor(doc: vscode.TextDocument): FindingCounts {
-  const counts: FindingCounts = { errors: 0, warnings: 0, hints: 0, fixable: 0 };
+  const counts: FindingCounts = { errors: 0, warnings: 0, hints: 0, fixable: 0, unread: 0 };
   for (const diagnostic of vscode.languages.getDiagnostics(doc.uri)) {
+    // the places the checker could not read - counted apart, never a finding
+    if (isUnreadDiagnostic(diagnostic)) {
+      counts.unread = (counts.unread ?? 0) + 1;
+      continue;
+    }
     if (diagnostic.source !== DIAG_SOURCE) {
       continue;
     }

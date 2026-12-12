@@ -3,6 +3,7 @@ import { classNameOf } from "./abap";
 import { isAppSource } from "./appclasses";
 import { originOf, proxiedUrl, sapClientOf, shortUrl, withParams } from "./urls";
 import { suggestSystemUi5 } from "./ui5detect";
+import { refreshSystemRelease } from "./systemrelease";
 import {
   activeSystem,
   allSystems,
@@ -216,6 +217,15 @@ export async function runApp(
     (m) => session.log(m),
     sapClientOf(externalUrl),
     system
+  );
+  // ...and which abap2UI5 release it runs, for the release-gated rules -
+  // once per system and session, in the background (systemrelease.ts)
+  void refreshSystemRelease(
+    session.ctx,
+    session.proxy,
+    origin,
+    (m) => session.log(m),
+    sapClientOf(externalUrl)
   );
 
   // Remember the cursor position; open the window in which focus stolen by
@@ -612,6 +622,20 @@ export async function checkConnection(session: Session): Promise<void> {
 
   const failed = firstFailure(steps);
   if (!failed) {
+    // the proxy holds this system's logon now: read its abap2UI5 release in
+    // the background - a check is the moment to refresh what is known
+    const checkedUrl = session.urlFor(system, "ZCL_APP");
+    const checkedOrigin = originOf(checkedUrl);
+    if (checkedOrigin) {
+      void refreshSystemRelease(
+        session.ctx,
+        session.proxy,
+        checkedOrigin,
+        (m) => session.log(m),
+        sapClientOf(checkedUrl),
+        { force: true }
+      );
+    }
     vscode.window.showInformationMessage(
       `abap2UI5: connection check passed - ${system.name} serves an ` +
         "abap2UI5 page. If the preview still stays empty, check the " +

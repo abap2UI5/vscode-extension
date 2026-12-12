@@ -1,5 +1,29 @@
 # Changelog
 
+## Unreleased
+
+- **The release-gated rules know which abap2UI5 the system runs.** After a
+  launch or a passed *Check System Connection*, the extension reads the
+  system's abap2UI5 release (the `version` constant of `z2ui5_if_app`, over
+  ADT) in the background, shows it next to the UI5 version in the status bar
+  and checks `abap2ui5-api-too-new` and `removed-api` against it. A
+  repository's `abap2ui5lint.jsonc` that sets `abap2ui5` still wins, as in
+  CI - the output log says which value applied. Before, these rules stayed
+  silent in the editor even when the config set the release.
+- **A notice when the project's linter differs from the editor's.** When the
+  linter installed in the project, the range in its `package.json` or the
+  version a workflow runs is another release than the one the extension
+  bundles, you are told once per workspace - the editor and CI may then
+  report different findings. *Don't Show Again* remembers it for the
+  workspace.
+- **What the view checker could not read is shown.** A value or call the
+  linter cannot resolve is dropped from the view the rules judge; with a
+  linter release that places these, each is marked as an Information entry
+  (`abap2UI5(unread)`: "not checked") and counted apart in the status bar.
+  Switch it off with `abap2ui5.viewCheck.showUnread`. *Show Reconstructed XML
+  View* lists what was dropped at the end of the view - already with the
+  bundled linter.
+
 ## 0.33.0
 
 - **The editor checks with linter 0.13.2** (was 0.11.3): every rule the

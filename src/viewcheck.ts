@@ -8,7 +8,7 @@ import { snapshotError, snapshotUi5Version } from "./snapshot";
 import { configRelative, GateResult, runGate, VIEW_XML_RE } from "./gate";
 import { labelOf } from "./abapsources";
 import { FindingSeverity, renderGateNote, settleRenderErrors } from "./checkcore";
-import { showProblemsMessage, toDiagnostics } from "./diagnostics";
+import { showProblemsMessage, toDiagnostics, unreadDiagnostics } from "./diagnostics";
 import { onDidChangeClassIndex, registerClassIndex } from "./classindexfeed";
 import { plural } from "./text";
 import { recheckSchedule } from "./checkschedule";
@@ -271,8 +271,19 @@ async function checkDocument(
   }
   const { gate, baselined } = gated;
 
+  // where the reconstruction could not read the source - shown unless the
+  // setting says otherwise; never counted as a problem (unread.ts)
+  const unread = config().get<boolean>("viewCheck.showUnread", true)
+    ? unreadDiagnostics(doc, gate.unread)
+    : [];
+
   if (gate.nothingChecked) {
-    diagnostics.delete(doc.uri);
+    // what could not be read is often WHY nothing came out of the chain
+    if (unread.length) {
+      diagnostics.set(doc.uri, unread);
+    } else {
+      diagnostics.delete(doc.uri);
+    }
     log(
       `view-check: ${name} [${doc.uri.scheme}] - nothing checkable ` +
         `(${gate.nothingChecked})`
@@ -361,7 +372,10 @@ async function checkDocument(
   }
 
   const diags = toDiagnostics(doc, gate.findings, renderErrors, renderSeverity);
-  diagnostics.set(doc.uri, diags);
+  diagnostics.set(doc.uri, [...diags, ...unread]);
+  const unreadNote = unread.length
+    ? ` (${plural(unread.length, "value")} the view checker could not read - not judged)`
+    : "";
   /* The scheme rides along on purpose. A window can hold a checked-out
    * repository and classes opened straight from a system at the same time,
    * and almost every difference in what the check can do comes down to which
@@ -370,7 +384,7 @@ async function checkDocument(
    * it meant guessing which kind of document each line was about. */
   log(
     `view-check: ${name} [${doc.uri.scheme}] - ${gate.findings.length} finding(s), ` +
-      `${renderErrors.length} render error(s)${helperNote}` +
+      `${renderErrors.length} render error(s)${helperNote}${unreadNote}` +
       (baselined ? ` (${baselined} baselined)` : "") +
       (options.configFile ? ` (config ${path.basename(options.configFile)})` : " (settings)")
   );
@@ -381,7 +395,7 @@ async function checkDocument(
           ? // not "passed": the half CI does not run was not run here either
             `abap2UI5: property gate passed for ${name} - render gate off by config ` +
               `(render: false in ${path.basename(options.configFile ?? "abap2ui5lint.jsonc")}).`
-          : `abap2UI5: view check passed for ${name}${helperNote}.`
+          : `abap2UI5: view check passed for ${name}${helperNote}${unreadNote}.`
       );
     } else {
       showProblemsMessage(

@@ -74,6 +74,15 @@ https://host:44300/sap/bc/z2ui5?app_start={class}&sap-client=100
   waivers that CI honours, and a findings view grouping the repository's
   findings by rule. An open `abaplint.jsonc` whose abap2UI5 pin is below the
   release the bundled linter assumes gets a warning on its `branch` line.
+  When the project's own linter (installed in `node_modules`, declared in
+  `package.json`, or named in a `.github/workflows/*.yml`) is another
+  release than the one the editor bundles, one notice says so - CI may then
+  report other findings than the editor. Where the checker cannot read a
+  value or call of the view (a method result, a value filled at runtime),
+  the rules do not judge it: with a linter release that places these, each
+  is marked `abap2UI5(unread)` as an Information entry and counted apart in
+  the status bar (`abap2ui5.viewCheck.showUnread`), and *Show Reconstructed
+  XML View* lists what it dropped at the end of the view.
 
   ![A builder chain in the editor: the unknown property maxLenght on an Input is underlined in red, an obsolete _bind_edit( ) call in yellow, and the Quick Fix menu lists the fix for the obsolete binder next to the suppress and turn-off entries for both rules](media/readme/view-check-quick-fix.png)
 - **The whole UI5 API in completion and hover**, plus the binding paths your
@@ -212,6 +221,16 @@ display the window cannot be shown.
 **Check System Connection** reports a missing or refused client certificate
 as its own step, an expired browser logon as one, and for a system that
 answers without offering basic auth it names the `auth` field.
+
+After a launch and after a passed connection check, the extension also reads
+which abap2UI5 release the system runs - the `version` constant of
+`z2ui5_if_app`, over ADT - in the background, and shows it next to the UI5
+version in the status bar. The view check then judges the release-gated rules
+(`abap2ui5-api-too-new`, `removed-api`) against it, unless the repository's
+`abap2ui5lint.jsonc` sets `abap2ui5`: the config wins, as in CI. The last
+value read is kept per system, so a check never waits for the network; a user
+without ADT authorization simply keeps the old behaviour (the rules stay
+silent).
 
 ## Agent app tools on the system
 
@@ -472,6 +491,7 @@ when the two drift apart.
 | `abap2ui5.reloadOnSave` |  | Reload the preview when the shown app class is saved. *(deprecated)* |
 | `abap2ui5.viewCheck.onSave` | `true` | Run the static view check every time a checkable file is saved: an ABAP class building views with `z2ui5_cl_ui5_view_builder`, or a raw `*.view.xml` / `*.fragment.xml`. Findings appear in the Problems panel. The command *"abap2UI5: Check Views (Static)"* runs the same check on demand. |
 | `abap2ui5.viewCheck.live` | `true` | Also check while typing, shortly after each pause. Only the bundled property gate runs on a keystroke - it works in-process and needs no I/O; the render gate stays on save and on demand. |
+| `abap2ui5.viewCheck.showUnread` | `true` | Mark the values and calls the view checker could not read - a method result, a variable filled at runtime, an expression it does not model. They are dropped from the view the rules judge, so a clean file is clean only as far as it was read. Each one is an Information entry (`abap2UI5(unread)`) in the Problems panel, counted apart in the status bar; nothing can be fixed or waived about it. Needs a linter release that places them (the bundled one does not yet: then nothing is shown). |
 | `abap2ui5.viewCheck.command` | `""` | Command that runs the [abap2UI5-linter](https://github.com/abap2UI5/linter) CLI **for the render gate** - the property gate is bundled with the extension and needs no command. Leave empty for the default: a local checkout under `abap2ui5.mcp.reposRoot` when present (runs with VS Code's own Node.js), otherwise `npx --yes github:abap2UI5/linter` at the release commit of the linter this extension bundles. |
 | `abap2ui5.viewCheck.distribution` | `""` | Which UI5 distribution the target system serves. SAPUI5 ships libraries OpenUI5 does not (`sap.ui.comp`, `sap.suite.*`, `sap.ushell`, `sap.fe`, `sap.viz`, ...), so a SmartTable is fine on SAPUI5 and a guaranteed runtime error on OpenUI5. With `openui5` such controls are reported as errors, with `sapui5` not at all; left unset, they are hints - the same answer a configless `abap2ui5lint` run gives. |
 | `abap2ui5.viewCheck.minUi5` | `"1.71"` | The UI5 version to check against - **the version your system runs**. A control or property introduced after it is reported (it would not exist on your system), and a deprecation is only reported once it is in effect at that version. The metadata itself comes from the bundled snapshot; see the abap2UI5 output channel for the version it was generated from. |

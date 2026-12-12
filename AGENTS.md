@@ -44,7 +44,12 @@ find a German string anywhere, it is a leftover — translate it.
 | `src/diagnostics.ts` | Findings -> VS Code diagnostics (ranges, severities, rule links), shared by both checks; `placeFindings` / `toDiagnosticsPlaced` split the two halves for the sweep, which places a disk file's findings while it has the text and publishes them later without it |
 | `src/selector.ts` | The document selector all view providers share |
 | `src/template.ts` | The app-class skeleton both entries insert |
-| `src/ui5detect.ts` | Reads the system's `sap-ui-version.json` and offers to align the view-check settings |
+| `src/ui5detect.ts` | Reads the system's `sap-ui-version.json` and offers to align the view-check settings; its status item also shows the system's abap2UI5 release (`showSystemRelease`) |
+| `src/frameworkrelease.ts` | `vscode`-free: which abap2UI5 release a system runs - the `version` constant of `z2ui5_if_app` parsed out of its source (`parseFrameworkRelease`: comments skipped, any keyword case, backticks or quotes, a chained `CONSTANTS:`), read over ADT (`interfaceSourcePath`: `/sap/bc/adt/oo/interfaces/<name>/source/main`, a namespace percent-encoded) through an injected fetch as a background request (`readFrameworkRelease`: `release` / `missing` / `unknown`), and the per-origin cache it is kept in (`readReleaseCache`, `withAnswer`) |
+| `src/systemrelease.ts` | Its plumbing: the cache in `globalState`, `knownRelease` for the check target (`extension.ts` lays it over the active system's profile; `configcore.ts` puts a repo config's `abap2ui5` above it), `refreshSystemRelease` in the background after a launch (once per origin and session) and a passed connection check, a changed value announced through `checkTargetChanged`. Never on the check's path |
+| `src/linterdrift.ts` | `vscode`-free: does the project's own linter differ from the bundled one - the statements in order of trust (installed `node_modules/@abap2ui5/linter/package.json`, `package.json`'s dependency blocks, `.github/workflows/*.yml`: the Action's ref and npm/npx specs), the subset of npm semver a linter spec uses (`satisfies`; no verdict on tags, git URLs, variables), the verdict (an exact version by major.minor, a range by exclusion), the notice's wording and its dismissal key |
+| `src/linterdriftview.ts` | Its plumbing: the files through `workspace.fs` per workspace folder, lazily (the first ABAP document or lint config the window shows), one non-modal notice per workspace and session with *Don't Show Again* in `workspaceState` (per pair of versions), a log line for every drift found |
+| `src/unread.ts` | `vscode`-free: the places the view checker could not read - the `unread: Array<{ line, column, text }>` a linter release after 0.13.2 puts on the reconstruction and the check result, feature-detected (`unreadOf`: absent field = the old behaviour), the Information diagnostic's message, span, code (`unread`) and its own source (`abap2UI5`, never the findings' `DIAG_SOURCE`: the quick fixes, the findings tree, the inline annotations and the chat tool act on findings by that source), the reconstructed-XML preview's list of what was dropped (`droppedOf`: the placed spots, else the reconstruction's `unresolved`/`unparsed` notes), the status bar's sentence |
 | `src/appsearch.ts` | "Run an App from the System": QuickPick over the ADT quick search |
 | `src/openlink.ts` | `vscode`-free: what a `vscode://abap2ui5.abap2ui5/open` link means - `code=` (deflate-raw, base64url) or `src=` (https on GitHub's raw hosts only), the class file name, the size cap; links are untrusted input, any web page can open one |
 | `src/openlinkview.ts` | The URI handler itself: fetches or unpacks the class, opens it as an untitled `.clas.abap`, offers F9 |
@@ -203,7 +208,7 @@ not committed.
 `abapscan.ts`, `appindex.ts`, `classindex.ts`, `classindexsync.ts`, `sharedscan.ts`, `sourcecache.ts`, `checkschedule.ts`, `settings.ts`, `linterrelease.ts`, `text.ts`,
 `configcore.ts` (which must stay free of `path` too - the web bundle's shim
 does not implement it), `renamewires.ts`, `extractview.ts`, `annotations.ts`, `openlink.ts`,
-`abbreviation.ts`, `connectcheck.ts`, `certtrust.ts`, `handlerstub.ts`, `mockgen.ts`, `agentsetup.ts`,
+`abbreviation.ts`, `connectcheck.ts`, `certtrust.ts`, `unread.ts`, `frameworkrelease.ts`, `linterdrift.ts`, `handlerstub.ts`, `mockgen.ts`, `agentsetup.ts`,
 `unitrunner.ts`, `unitdiscovery.ts`, `unitresults.ts`, `localbackend.ts`, `report2cloud.ts`, `report2ui5install.ts`, `report.ts`, `logon.ts`, `browserlogon.ts`, `cdp.ts`, `clientcert.ts`, `oauth.ts`, `oauthflow.ts`, `roundtrips.ts`, `adtwrite.ts`, `adtmessages.ts`, `baselinefile.ts`, `repolayout.ts`, `systemprofile.ts`, `web/linterdata.ts`, `web/startup.ts`,
 `proxy.ts` with its parts `proxyadt.ts`, `proxyhtml.ts`, `proxybody.ts` and `proxyheaders.ts`, `authstrategy.ts`, `previewcore.ts`, `activationwatch.ts`, `languagecore.ts`,
 `checkcore.ts`, `compat.ts` and `webview.ts` with its parts `webviewshared.ts`, `webviewpreview.ts`,
@@ -599,7 +604,11 @@ Facts an agent cannot see from the code but will trip over:
   / `duplicate-property` / `attribute-without-element`, and the icon floor)
   with no symptom beyond CI and the editor disagreeing. `gate.parity.test.ts`
   now diffs the two over fixtures and is the reason a sixth missing input
-  fails a test instead of going quiet. The XML branch runs `checkIcons`
+  fails a test instead of going quiet. A seventh, `abap2ui5` (the release
+  the app runs on, which `abap2ui5-api-too-new` and `removed-api` judge
+  against), was missing as well and slipped past it, because no parity
+  fixture sets the release; it is passed on every `checkAbapRules` call now
+  (`frameworkrelease.test.ts` pins that it reaches the rule). The XML branch runs `checkIcons`
   through the linter's `./icons` export (there was a time it could not, and
   the same file was judged differently by the editor and by CI).
   Two inputs of the linter's pipeline arrive with the release AFTER the

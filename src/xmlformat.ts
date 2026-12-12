@@ -164,6 +164,25 @@ export function formatDocument(
   return { text: out.lines.join("\n"), lineOffsets: out.offsets };
 }
 
+/**
+ * A formatted document with lines appended at its end (the list of what the
+ * reconstruction dropped, `droppedComment` in unread.ts) - lines that render
+ * no builder call, so Go to Definition and the mirrored findings skip them.
+ * The document unchanged (the same object) when there is nothing to append.
+ */
+export function withTrailer(formatted: FormattedXml, lines: readonly string[]): FormattedXml {
+  if (!lines.length) {
+    return formatted;
+  }
+  // the document ends in an empty line (a final newline): the trailer goes
+  // in front of it and keeps one after itself
+  const body = formatted.text.endsWith("\n") ? formatted.text : `${formatted.text}\n`;
+  return {
+    text: `${body}${lines.join("\n")}\n`,
+    lineOffsets: [...formatted.lineOffsets, ...lines.map(() => undefined)],
+  };
+}
+
 /** One reconstructed view, indented for reading. */
 export function prettyXml(node: ViewNode): string {
   const out: Out = { lines: [], offsets: [] };

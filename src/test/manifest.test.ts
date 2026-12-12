@@ -573,6 +573,7 @@ const SETTING_POLICY: Record<string, "machine+restricted" | "restricted" | "open
   "abap2ui5.reloadOnSave": "open",
   "abap2ui5.viewCheck.onSave": "open",
   "abap2ui5.viewCheck.live": "open",
+  "abap2ui5.viewCheck.showUnread": "open",
   "abap2ui5.viewCheck.distribution": "open",
   "abap2ui5.viewCheck.minUi5": "open",
   "abap2ui5.viewCheck.allow": "open",
