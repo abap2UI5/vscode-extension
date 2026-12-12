@@ -2347,3 +2347,35 @@ test("minting more one-shot urls than are kept drops the oldest unused one", asy
     system.close();
   }
 });
+
+test("a quiet request is given up after the forward timeout - unless the debugger holds it", async () => {
+  // a system that answers after 400 ms of silence, like a roundtrip stopped
+  // at a breakpoint of the local backend's debugger
+  const system = http.createServer((_req, res) => {
+    setTimeout(() => res.end("late answer"), 400);
+  });
+  await new Promise<void>((r) => system.listen(0, "127.0.0.1", r));
+  const origin = `http://127.0.0.1:${(system.address() as AddressInfo).port}`;
+  const proxy = new SapProxy();
+  proxy.forwardTimeoutMs = 120;
+  try {
+    await proxy.start(origin, "user", "pass");
+    const quiet = await throughProxy(proxy, "/sap/bc/z2ui5");
+    assert.equal(quiet.status, 502);
+    assert.match(quiet.body, /no answer within 120 ms/);
+
+    let held = true;
+    proxy.setForwardHold(() => held);
+    const answered = await throughProxy(proxy, "/sap/bc/z2ui5");
+    assert.equal(answered.status, 200);
+    assert.equal(answered.body, "late answer");
+
+    // cleared: given up again
+    held = false;
+    proxy.setForwardHold(undefined);
+    assert.equal((await throughProxy(proxy, "/sap/bc/z2ui5")).status, 502);
+  } finally {
+    await proxy.stop();
+    await new Promise((r) => system.close(r));
+  }
+});

@@ -1,0 +1,19 @@
+{
+  "note": "What scripts/vendor-playground.mjs copied from abap2UI5/browser-playground, at which commit, and the sha256 of every file it wrote. Generated - do not edit; src/test/playgroundvendor.test.ts holds the copies to these hashes.",
+  "repository": "abap2UI5/browser-playground",
+  "commit": "dbc399371c5ec2cd305e82ed3199ea24a43ef096",
+  "files": {
+    "src/vendor/playground/app-state.js": {
+      "from": "src/runtime/app-state.mjs",
+      "sha256": "91fdb217e0cf668c81893d361136f0bc98dc308285d387a92bb30a47f0331a5e"
+    },
+    "src/vendor/playground/debug.js": {
+      "from": "src/runtime/debug.mjs",
+      "sha256": "a302fae384bb218bcc94ff5de342acefcb5a0f9cecb8e93338b59fe0810a55f6"
+    },
+    "src/vendor/playground/instrument.js": {
+      "from": "src/editor/instrument.mjs",
+      "sha256": "18df007b162c09e53444cdb0a11f3abac551615583dd1b13beb26d0988ae93e9"
+    }
+  }
+}

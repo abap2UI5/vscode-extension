@@ -71,6 +71,7 @@ something as unverified against a real system, it means that one case.
 | T16 | Done | Scheduling stayed in `viewcheck.ts` (shared state); `SapProxy` stayed whole. |
 | T17 | Done | Nothing needed hiding; three manifest tests now pin that. |
 | T18 | Done | The CI step has not run on GitHub yet. Follow-up done: no own module below 92 % (total 93.8 %). |
+| T19 | Done | A breakpoint stopped a real roundtrip of app-template's starter app here, through the inline adapter's logic and the proxy (`localbackend.test.ts`, opt-in). The VS Code UI around it (gutter, Variables view, F5) was not driven; the frontend's own request timeout (ten minutes) still ends a longer stop. |
 
 All maintainer decisions below were taken in favour of implementing: the
 extension writes source to a system (T07), logon order browser > OAuth >
@@ -624,8 +625,9 @@ and the model view shows the changed attribute.
 
 **Size:** M
 
-**Why.** There is no debugger. The traffic log shows that a roundtrip
-happened and how long it took, but not what changed.
+**Why.** The traffic log shows that a roundtrip happened and how long it
+took, but not what changed. (A debugger exists since T19, but only for the
+local backend; against a system there is still none.)
 
 **Where.** `src/proxy.ts` (`TrafficEntry`), `src/traffic.ts`,
 `src/modelview.ts`, `src/previewcore.ts`.
@@ -745,6 +747,30 @@ they leave untouched.
 
 **Acceptance.** The CI summary shows the table; `npm test` locally is not
 slower by more than a few seconds; the `.vsix` contains no source map.
+
+---
+
+## T19 — Debugger for the local backend
+
+**Size:** L
+
+**Why.** The browser playground debugs transpiled ABAP; the extension ran
+the same transpiled backend (T13) with no debugger at all.
+
+**Done as.** The playground's debugger, vendored at a recorded commit
+(`scripts/vendor-playground.mjs`): its statement hooks (`instrument.mjs` -
+the transpiler has no hook option, the hooks are written into its output
+from the source maps and abaplint's statements) and its runtime half
+(`debug.mjs`, its worker transport swapped for a sink). The launcher builds
+with `withLint` (for `@abaplint/core`), instruments only the modules whose
+source map points into the collected folder, serves them through a module
+loader hook, and talks to the extension over stdin/stdout - no listener.
+`localdebug.ts` is the DAP logic, `localdebugview.ts` the inline adapter.
+
+**Upstream, would remove the vendoring:** the playground publishing
+`instrument.mjs`/`debug.mjs` as a package with a transport parameter, or
+mcp-server offering a debug build (`buildNpm({ debug: true })`) and a
+`serve` bin that takes the same switch.
 
 ---
 

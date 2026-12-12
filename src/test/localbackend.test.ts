@@ -7,6 +7,7 @@ import * as path from "path";
 import { inspect } from "util";
 import { SapProxy } from "../proxy";
 import { SERVER_DIRS } from "../repolayout";
+import { LocalDebugSession, type DapMessage } from "../localdebug";
 import {
   decideStart,
   FAILED_PREFIX,
@@ -473,6 +474,95 @@ test("the launcher refuses an mcp-server without the library, and a run without 
   }
 });
 
+// --------------------------------------------------------- the debugger
+
+test("a debug start says so in the launcher's environment, a plain one removes it", () => {
+  const command = stubCommand("/x");
+  const base = { PATH: "/bin", ABAP2UI5_LOCAL_DEBUG: "1" };
+  const plain = launcherEnv({ base, command, token: "t", source: "/s", workspace: "/w" });
+  assert.equal(plain.ABAP2UI5_LOCAL_DEBUG, undefined);
+  const debug = launcherEnv({ base: { PATH: "/bin" }, command, token: "t", source: "/s", workspace: "/w", debug: true });
+  assert.equal(debug.ABAP2UI5_LOCAL_DEBUG, "1");
+});
+
+test("the ready line carries the debugger's build, or why it is unavailable", () => {
+  const ready = parseLauncherLine(
+    `${READY_PREFIX}${JSON.stringify({ port: 4000, runtime: "1.152.0", banner: "b", debug: { files: { "a.clas.abap": "/a" }, stops: {}, problems: [], modules: ["a.clas.mjs"] } })}`
+  );
+  assert.equal(ready?.kind, "ready");
+  assert.deepEqual(ready?.kind === "ready" ? ready.debug?.files : undefined, { "a.clas.abap": "/a" });
+  const off = parseLauncherLine(`${READY_PREFIX}${JSON.stringify({ port: 4000, debug: { unavailable: "no core" } })}`);
+  assert.equal(off?.kind === "ready" ? off.debug?.unavailable : undefined, "no core");
+  const none = parseLauncherLine(`${READY_PREFIX}${JSON.stringify({ port: 4000 })}`);
+  assert.equal(none?.kind === "ready" ? none.debug : "x", undefined);
+});
+
+test("a debug run restarts a plain host; a plain run reuses a debug host", () => {
+  const same = { key: "k", fingerprint: "f" };
+  assert.equal(decideStart({ ...same, alive: true }, { ...same, debug: true }), "restart");
+  assert.equal(decideStart({ ...same, debug: true, alive: true }, { ...same, debug: true }), "reuse");
+  assert.equal(decideStart({ ...same, debug: true, alive: true }, { ...same }), "reuse");
+  assert.equal(decideStart({ ...same, debug: true, alive: true }, { ...same, debug: true }, true), "restart");
+});
+
+test("the launcher with the debugger: events on stdout reach the listener, commands go to stdin", async () => {
+  const dir = scratch();
+  const script = path.join(dir, "stub.js");
+  write(
+    script,
+    `process.stdout.write(${JSON.stringify(READY_PREFIX)} + JSON.stringify({ port: 45679, runtime: "1.152.0", banner: "stub", debug: { files: {}, stops: {}, problems: [], modules: [] } }) + "\\n");
+     let rest = "";
+     process.stdin.setEncoding("utf8");
+     process.stdin.on("data", (c) => {
+       rest += c;
+       let at;
+       while ((at = rest.indexOf("\\n")) >= 0) {
+         const cmd = JSON.parse(rest.slice(0, at));
+         rest = rest.slice(at + 1);
+         process.stdout.write("ABAP2UI5_DEBUG " + JSON.stringify({ type: "debug", event: "reply", id: cmd.id, ok: true, value: cmd.cmd }) + "\\n");
+       }
+     });`
+  );
+  const host = await startLocalHost(stubCommand(script), { cwd: dir, env: process.env, timeoutMs: 10_000 });
+  try {
+    assert.deepEqual(host.debug?.modules, []);
+    const got = new Promise<Record<string, unknown>>((resolve) => host.onDebugEvent(resolve));
+    assert.equal(host.send(JSON.stringify({ id: 7, cmd: "pause" })), true);
+    assert.deepEqual(await got, { type: "debug", event: "reply", id: 7, ok: true, value: "pause" });
+  } finally {
+    host.stop();
+    await host.exited;
+    assert.equal(host.send("{}"), false);
+    fs.rmSync(dir, RM_OPTIONS);
+  }
+});
+
+test("the launcher with the debugger and no @abaplint/core: the app runs, the ready line says why there is no debugger", async () => {
+  const dir = scratch();
+  const mcp = path.join(dir, "mcp");
+  const project = path.join(dir, "project", "src");
+  stubMcpServer(mcp);
+  write(path.join(project, "zcl_a.clas.abap"), "CLASS zcl_a DEFINITION. ENDCLASS.");
+  const token = newToken();
+  const command: LocalHostCommand = { ...stubCommand(LAUNCHER), env: { ABAP2UI5_LOCAL_MCP: mcp } };
+  let host;
+  try {
+    host = await startLocalHost(command, {
+      cwd: dir,
+      env: launcherEnv({ base: process.env, command, token, source: project, workspace: path.join(dir, "ws"), debug: true }),
+      timeoutMs: 30_000,
+    });
+    assert.match(host.debug?.unavailable ?? "", /@abaplint\/core is not installed/);
+    assert.equal((await get(`${host.origin}/`, { [TOKEN_HEADER]: token })).status, 200);
+  } finally {
+    if (host) {
+      host.stop();
+      await host.exited;
+    }
+    fs.rmSync(dir, RM_OPTIONS);
+  }
+});
+
 // ------------------------------------------- the real thing, opt-in
 
 /**
@@ -574,6 +664,109 @@ test("real local backend: app-template's starter app starts, and an event reache
     assert.match(event.body, /Saved, Ada/);
   } finally {
     // gone before its folder is removed - Windows will not delete a busy one
+    if (host) {
+      host.stop();
+      await host.exited;
+    }
+    await proxy.stop();
+    fs.rmSync(dir, RM_OPTIONS);
+  }
+});
+
+test("real local backend with the debugger: a breakpoint through the adapter stops the event at its line, with its variables", { skip: realSkip, timeout: 15 * 60_000 }, async () => {
+  const dir = scratch();
+  const files = (JSON.parse(fs.readFileSync(path.join(ROOT, "src", "data", "app-template.json"), "utf8")) as {
+    files: Record<string, string>;
+  }).files;
+  for (const name of [".abapgit.xml", "src/zcl_app_001.clas.abap", "src/zcl_app_001.clas.xml"]) {
+    write(path.join(dir, "project", name), files[name]);
+  }
+  const projectRoot = path.join(dir, "project");
+  const classFile = path.join(projectRoot, "src", "zcl_app_001.clas.abap");
+  // the line of the message toast in ON_EVENT, wherever the template puts it
+  const toastLine = files["src/zcl_app_001.clas.abap"].split("\n").findIndex((l) => /message_toast_display/.test(l)) + 1;
+  assert.ok(toastLine > 0);
+  const source = sourceFolderFor({ projectRoot, classFile, abapgitXml: files[".abapgit.xml"], exists: fs.existsSync });
+  const command: LocalHostCommand = { ...stubCommand(LAUNCHER), env: { ABAP2UI5_LOCAL_MCP: REAL! } };
+  const token = newToken();
+  const proxy = new SapProxy();
+  const workspace = process.env.ABAP2UI5_LOCAL_BACKEND_WORKSPACE || path.join(dir, "ws");
+  const out: DapMessage[] = [];
+  let host: Awaited<ReturnType<typeof startLocalHost>> | undefined;
+  const session = new LocalDebugSession((m) => out.push(m), {
+    launch: async () => {
+      host = await startLocalHost(command, {
+        cwd: projectRoot,
+        env: launcherEnv({ base: process.env, command, token, source: source.folder, workspace, debug: true }),
+      });
+      assert.ok(host.debug && !host.debug.unavailable, `the debugger is unavailable: ${host.debug?.unavailable}`);
+      host.onDebugEvent((e) => session.hostEvent(e));
+      await session.attach(host, host.debug);
+    },
+    configurationDone: async () => undefined,
+    end: () => undefined,
+  });
+  let seq = 1;
+  const request = async (cmd: string, args: Record<string, unknown> = {}) => {
+    const s = seq++;
+    await session.handle({ seq: s, type: "request", command: cmd, arguments: args });
+    const res = out.find((m) => m.type === "response" && m.request_seq === s) as unknown as { success: boolean; message?: string; body: Record<string, unknown> };
+    assert.ok(res.success, `${cmd}: ${res.message}`);
+    return res.body;
+  };
+  try {
+    await request("initialize");
+    await request("launch");
+    // the debugger only knows the workspace's own class
+    assert.deepEqual(host!.debug!.modules, ["zcl_app_001.clas.mjs"]);
+    assert.equal(fs.realpathSync(host!.debug!.files["zcl_app_001.clas.abap"]), fs.realpathSync(classFile));
+    const bps = (await request("setBreakpoints", { source: { path: classFile }, breakpoints: [{ line: toastLine }] }))
+      .breakpoints as { verified: boolean; line: number }[];
+    assert.deepEqual(bps.map((b) => [b.verified, b.line]), [[true, toastLine]]);
+    await request("configurationDone");
+
+    // through the proxy, as the preview does - with its quiet-time limit
+    // shortened, so a stop longer than it proves the hold
+    proxy.forwardTimeoutMs = 1500;
+    proxy.setForwardHold(() => session.isPaused);
+    await proxy.start(host!.origin, new LocalBackendAuth(token));
+    const start = await post(`${proxy.origin}/`, {
+      value: { S_FRONT: { ORIGIN: "http://127.0.0.1", PATHNAME: "/", SEARCH: "?app_start=ZCL_APP_001" } },
+    });
+    assert.equal(start.status, 200);
+    const started = JSON.parse(start.body) as { S_FRONT: { ID: string } };
+    const event = post(`${proxy.origin}/`, {
+      value: { S_FRONT: { ID: started.S_FRONT.ID, EVENT: "SAVE", T_EVENT_ARG: [] }, MODEL: { NAME: "Ada" } },
+    });
+    const deadline = Date.now() + 60_000;
+    while (!out.some((m) => m.type === "event" && m.event === "stopped") && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    const stopped = out.find((m) => m.type === "event" && m.event === "stopped") as { body: { reason: string } } | undefined;
+    assert.equal(stopped?.body.reason, "breakpoint");
+    const frames = (await request("stackTrace", { threadId: 1 })).stackFrames as { id: number; name: string; line: number; source?: { path: string } }[];
+    assert.deepEqual([frames[0].name, frames[0].line], ["ZCL_APP_001->ON_EVENT", toastLine]);
+    assert.equal(fs.realpathSync(frames[0].source!.path), fs.realpathSync(classFile));
+    assert.equal(frames[1].name, "ZCL_APP_001->Z2UI5_IF_APP~MAIN");
+    const scopes = (await request("scopes", { frameId: frames[0].id })).scopes as { name: string; variablesReference: number }[];
+    const me = (await request("variables", { variablesReference: scopes[1].variablesReference })).variables as { name: string; value: string; variablesReference: number }[];
+    assert.equal(me.find((v) => v.name === "name")?.value, "Ada");
+    const items = me.find((v) => v.name === "t_items")!;
+    assert.equal(items.value, "2 rows");
+    const rows = (await request("variables", { variablesReference: items.variablesReference })).variables as { variablesReference: number }[];
+    const row = (await request("variables", { variablesReference: rows[0].variablesReference })).variables as { name: string; value: string }[];
+    assert.deepEqual(row.map((v) => [v.name, v.value]), [["product", "Notebook"], ["quantity", "2"]]);
+    const sy = (await request("variables", { variablesReference: scopes[2].variablesReference })).variables as { name: string }[];
+    assert.ok(sy.some((v) => v.name === "sy-subrc"));
+
+    // stopped for longer than the proxy's quiet-time limit: still answered
+    await new Promise((r) => setTimeout(r, 2500));
+    await request("continue", { threadId: 1 });
+    const answer = await event;
+    assert.equal(answer.status, 200);
+    assert.match(answer.body, /Saved, Ada/);
+    await request("disconnect");
+  } finally {
     if (host) {
       host.stop();
       await host.exited;
