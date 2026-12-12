@@ -20,6 +20,7 @@ import {
   whenClauseOf,
 } from "../chattools";
 import { handleMcpMessage, schemaProblem } from "../mcprpc";
+import { AGENT_LOOP_TOOL_NAMES } from "../agentloop";
 
 const ROOT = path.join(__dirname, "..");
 
@@ -69,14 +70,16 @@ test("nothing the system MCP server offers is offered a second time", () => {
   // the decision behind this module: the chat tools complement the MCP
   // servers, so no name of `mcpsystem.ts` / `agentapps.ts` may reappear
   const acting = ["list_systems", "search_apps", "run_app_on_system", "check_view_source",
-    "get_traffic", "app_list", "app_start", "app_describe", "app_act"];
+    "get_traffic", "app_list", "app_start", "app_describe", "app_act",
+    // the agent's back channel (agentloop.ts)
+    ...AGENT_LOOP_TOOL_NAMES];
   for (const tool of CHAT_TOOLS) {
     for (const name of acting) {
       assert.ok(!tool.name.endsWith(name), `${tool.name} repeats ${name}`);
     }
   }
   const source = fs.readFileSync(path.join(ROOT, "src", "chattools.ts"), "utf8");
-  assert.ok(!/from "\.\/(mcpsystem|agentapps)"/.test(source));
+  assert.ok(!/from "\.\/(mcpsystem|agentapps|agentloop|pushflow)"/.test(source));
   // and no tool asks for a confirmation, because none acts
   const plumbing = fs.readFileSync(path.join(ROOT, "src", "chattoolsview.ts"), "utf8");
   assert.ok(!/prepareInvocation\s*[:(]/.test(plumbing));

@@ -1,5 +1,30 @@
 # Changelog
 
+## Unreleased
+
+- **An agent hears back what happened on the system and in the tests.**
+  The abap2UI5 System MCP server has three new tools:
+  - `get_activation_result` tells an agent the last Push and Activate
+    outcome per class in this window - whether you pressed Ctrl+F3 or the
+    agent pushed: system, time, success, and every activation message with
+    its severity, text, file and line, exactly what the Problems view
+    shows. It only reads.
+  - `push_and_activate` lets an agent push class files on disk to the
+    active system and activate them - the same Push and Activate as
+    Ctrl+F3, with the same questions put to **you**: the first push of a
+    class to a system, every later push while
+    `abap2ui5.agent.confirmActions` is on (Allow / Allow for This Session /
+    Deny), a push over a change made on the server since, and the transport
+    request. No answer within two minutes declines. Refused on a production
+    system, in Restricted Mode and while the class has unsaved changes in
+    the editor. Off until you turn on the new setting
+    `abap2ui5.agent.enablePush` (User settings only). The activation
+    messages of an agent's push appear in Problems as well.
+  - `run_workspace_unit_tests` runs the ABAP Unit tests of one class or of
+    the whole `src/` without a system - the runner the Testing view uses -
+    and answers per test method with its status, message, file and line.
+    Refused in Restricted Mode.
+
 ## 0.33.0
 
 - **The editor checks with linter 0.13.2** (was 0.11.3): every rule the

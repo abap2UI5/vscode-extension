@@ -27,6 +27,8 @@
  *   the report, and it becomes the one error result.
  */
 
+import type { RunOutcome } from "./childproc";
+
 export type UnitStatus = "passed" | "failed" | "skipped" | "errored";
 
 export interface UnitResult {
@@ -373,4 +375,37 @@ export function outcomesFor(
       message: "Not run: the runner's report does not name this method.",
     };
   });
+}
+
+// ------------------------------------------------------- a whole run ----
+
+/**
+ * What one run of the runner (`childproc.run`) came to, as results - the
+ * report when the runner closed, one error result when it could not be
+ * started or was stopped. Shared by the Testing view and the agent's
+ * `run_workspace_unit_tests`, so both say the same about a broken run.
+ * Undefined for an abandoned run: nobody waits for its answer.
+ */
+export function resultsOfRun(
+  outcome: RunOutcome,
+  runner: { cmd: string; timeoutMs: number }
+): UnitResult[] | undefined {
+  if (outcome.kind === "abandoned") {
+    return undefined;
+  }
+  if (outcome.kind === "closed") {
+    return parseUnitReport(outcome.stdout, { code: outcome.code, stderr: outcome.stderr });
+  }
+  return [
+    {
+      cls: "",
+      testClass: "",
+      method: "",
+      status: "errored",
+      message:
+        outcome.kind === "timeout"
+          ? `The unit test runner did not finish within ${runner.timeoutMs / 60000} minutes and was stopped.`
+          : `The unit test runner could not be started (${runner.cmd}): ${outcome.error.message}`,
+    },
+  ];
 }
