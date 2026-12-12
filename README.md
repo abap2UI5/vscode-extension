@@ -285,6 +285,53 @@ real system:
   stateful session's `sap-contextid`, the system's cookies.
 - `app_start` also accepts a namespaced class (`/ns/cl_app`).
 
+## Agent back channel: activation, push, unit tests
+
+An agent that writes code in the repository needs to hear what the system
+and the tests say about it, so it can fix the code itself. The **abap2UI5
+System** MCP server offers three tools for that:
+
+| Tool | What it does |
+| --- | --- |
+| `get_activation_result` | The last Push and Activate outcome per class in this window - yours (Ctrl+F3) or an agent's: system, time, `success`, the files written, the transport request, and every activation message with `severity`, `text`, the workspace-relative `file`, `line` and `column` - exactly what the Problems view shows. `class` narrows it to one class. Read-only; kept in memory for the window only. An activation in another ABAP tool is not seen. |
+| `push_and_activate` | Pushes the class file(s) named in `files` (one file per class, any of its abapGit files) to the active system and activates them, and answers per class with the same record - or why it was refused or declined. |
+| `run_workspace_unit_tests` | Runs the ABAP Unit tests of one class (`file`) or of every class under the folder's `src/`, without a system, through the runner the Testing view uses, and answers per test method with `status` (passed, failed, errored, skipped), `message` (`expected`/`actual` of a failed `assert_equals`), `file` and `line`. |
+
+- **`push_and_activate` is your Push and Activate, questions included.** It
+  runs the same steps as Ctrl+F3, and every question goes to **you** in a
+  dialog, never to the agent: the first push of a class to a system, every
+  later push while `abap2ui5.agent.confirmActions` is on (*Allow*, *Allow
+  for This Session* - that class on that system - or *Deny*), a push over a
+  change made on the server since you last pushed or ran the class (with
+  the diff on offer), and the transport request when the system wants one.
+  No answer within two minutes counts as declined, and nothing is sent.
+- **It is off until you allow it**: `abap2ui5.agent.enablePush`, User
+  settings only - allowing the app tools (`abap2ui5.agent.enableAppTools`)
+  does not allow an agent to write code. While it is off the tool stays
+  listed and answers with how to switch it on.
+- **What is refused before anything is asked or sent:** Restricted Mode, a
+  system whose profile (or any profile on the same host) says
+  `"role": "production"`, a file outside the workspace folders, and a class
+  that has unsaved changes in the editor - the tool pushes what is on disk.
+  It pushes to the active system and never switches; an untrusted
+  certificate is a refusal that names F9 and *Check System Connection*, as
+  for the other MCP tools.
+- The activation messages of an agent's push appear in Problems like your
+  own, and a running preview of the class reloads after the activation.
+- **The unit tests run on this machine**: the repository's classes are
+  transpiled and executed (mcp-server's `abap2ui5-unit`, see *Run Unit
+  Tests (No System)*), so the tool is refused in Restricted Mode. It needs
+  no further setting. The runner stops at the first failure - the methods
+  after it are reported as skipped, not passed - and reports no source
+  line, so `line` is the test method's declaration (`lineFrom` says which).
+  The first run clones and builds the framework and can take minutes.
+- The tool is not called `run_unit_tests`: the abap2UI5 MCP server in the
+  same window has a tool of that name for its sandbox.
+
+Nothing of this has been run against a real SAP system: the push is tested
+against the ADT request and answer shapes of the open-source ADT client
+abap-adt-api.
+
 ## Migrating a classic report
 
 *Migrate Classic Report to abap2UI5* (Command Palette, or the context menu
@@ -509,10 +556,11 @@ when the two drift apart.
 | `abap2ui5.viewPreview.theme` | `"sap_horizon"` | The UI5 theme *"abap2UI5: Preview View (No System)"* renders in. Any theme name the runtime ships, e.g. `sap_horizon`, `sap_horizon_dark`, `sap_fiori_3`, `sap_belize`. |
 | `abap2ui5.viewPreview.viewport` | `"1280x900"` | The viewport(s) the systemless preview renders at, `<width>x<height>` in CSS pixels - e.g. `390x844` to see the view the way a phone lays it out. **Several, comma-separated, become a device matrix**: `390x844,1280x900` renders both in one browser session and shows them side by side. The picture is taken full-page, so a view taller than the viewport is shown whole. |
 | `abap2ui5.mcp.enabled` | `true` | Offer the [abap2UI5 MCP server](https://github.com/abap2UI5/mcp-server) to MCP clients in this window (Copilot agent mode and others). The server gives AI agents the abap2UI5 dev loop without an SAP system: capability queries, static view validation, deploy, build, headless run with screenshot. |
-| `abap2ui5.mcp.system` | `true` | Also offer the **abap2UI5 System** MCP server: real-system tools hosted by the extension itself - list the configured systems, search classes on the system (ADT quick search), run an app through the auth proxy with a headless screenshot, and - only with `abap2ui5.agent.enableAppTools` - operate an app through its JSON protocol. Uses the same credentials the preview stores; the run tool needs the render gate's Chromium. |
+| `abap2ui5.mcp.system` | `true` | Also offer the **abap2UI5 System** MCP server: real-system tools hosted by the extension itself - list the configured systems, search classes on the system (ADT quick search), run an app through the auth proxy with a headless screenshot, and - only with `abap2ui5.agent.enableAppTools` - operate an app through its JSON protocol; tell an agent the outcome of the last Push and Activate per class, run the workspace's unit tests without a system, and - only with `abap2ui5.agent.enablePush` - push and activate class files. Uses the same credentials the preview stores; the run tool needs the render gate's Chromium. |
 | `abap2ui5.chatTools` | `true` | Offer the editor's chat three read-only tools for what only this window knows: the view check's findings of a document as the Problems panel shows them (`#abap2ui5Findings`), the XML view reconstructed from an app class (`#abap2ui5View`) and the live JSON model of the app shown in the preview (`#abap2ui5Model`, desktop only). None of them contacts or changes a system - the tools that do stay with the MCP servers (`abap2ui5.mcp.system`). |
 | `abap2ui5.agent.enableAppTools` | `false` | Allow the **abap2UI5 System** MCP server's app tools (`app_list`, `app_start`, `app_describe`, `app_act`) to operate abap2UI5 apps on the **real** active system: an AI agent fills fields and fires events through the abap2UI5 JSON protocol, **as the configured user** - an event runs for real and may save, post or delete data. Off by default; while it is off the tools stay listed and answer with how to allow them, sending nothing. User settings only: a workspace cannot turn it on. |
-| `abap2ui5.agent.confirmActions` | `true` | Ask before every acting step of the **abap2UI5 System** MCP server's app tools (see `abap2ui5.agent.enableAppTools`): each event an AI agent fires with `app_act`, and the first `app_start` of a class, opens a dialog naming the system, the class, the event, its arguments and the values sent with it - **Allow**, **Allow for This Session** (that class on that system, until the window closes) or **Deny**. Deny, or no answer within two minutes, tells the agent that you declined, and nothing is sent. On by default. User settings only: a workspace cannot turn it off. |
+| `abap2ui5.agent.confirmActions` | `true` | Ask before every acting step of the **abap2UI5 System** MCP server's app tools (see `abap2ui5.agent.enableAppTools`): each event an AI agent fires with `app_act`, the first `app_start` of a class, and every `push_and_activate` after the first push of a class (see `abap2ui5.agent.enablePush`), opens a dialog naming the system, the class, the event, its arguments and the values sent with it - **Allow**, **Allow for This Session** (that class on that system, until the window closes) or **Deny**. Deny, or no answer within two minutes, tells the agent that you declined, and nothing is sent. On by default. User settings only: a workspace cannot turn it off. |
+| `abap2ui5.agent.enablePush` | `false` | Allow the **abap2UI5 System** MCP server's `push_and_activate` tool: an AI agent pushes class files on disk to the **real** active system and activates them, **as the configured user** - the same Push and Activate as Ctrl+F3, with the same questions: the first push of a class to a system, every later one while `abap2ui5.agent.confirmActions` is on, a push over a change made on the server since, and the transport request are put to you in a dialog. Refused on a production system and in Restricted Mode. Off by default; while it is off the tool stays listed and answers with how to allow it, sending nothing. User settings only: a workspace cannot turn it on. |
 | `abap2ui5.mcp.command` | `""` | Command that starts the MCP server. Leave empty for the default: a local checkout under `abap2ui5.mcp.reposRoot` when present, otherwise `npx --yes -p @abap2ui5/mcp-server abap2ui5-mcp`. |
 | `abap2ui5.mcp.reposRoot` | `""` | Folder containing the checkouts the MCP server orchestrates (`abap2UI5`, `samples-controls`, `samples`, `samples-stack`, and optionally `linter`, `mcp-server`, `abap-cloud-gui`). The matching `A2UI5_HOME` / `SAMPLES_CONTROLS_HOME` / `SAMPLES_HOME` / `SAMPLES_STACK_HOME` / `AI_VIEW_CHECK_HOME` / `ABAP_CLOUD_GUI_HOME` environment variables are passed to the server, and local `mcp-server` / `linter` checkouts found here are preferred over downloading via npx. |
 | `abap2ui5.report2cloud.path` | `""` | Folder of an [abap-cloud-gui](https://github.com/abap2UI5-addons/abap-cloud-gui) checkout (with `npm ci` done) whose converter *"abap2UI5: Migrate Classic Report to abap2UI5"* runs - report2UI5 in `tools/report2ui5`, or report2cloud in `tools/report2cloud` in a checkout of the addon's 1.0.0; it is not on npm. Leave empty to use the checkout `ABAP_CLOUD_GUI_HOME` names, the variable the MCP server's `migrate_report` reads for the same purpose, or else the copy *"abap2UI5: Install Report Converter"* downloaded. |

@@ -22,6 +22,7 @@ import {
   type ConfirmAnswer,
   type ConfirmRequest,
 } from "./agentapps";
+import { createAgentLoopTools, type AgentLoopDeps } from "./agentloop";
 import { snapshot } from "./snapshot";
 import { isLoopbackHost, type SapProxy } from "./proxy";
 import { runGate, VIEW_XML_RE } from "./gate";
@@ -42,7 +43,10 @@ import { optionsFromSettings } from "./configcore";
  * app against it, screenshot included, or operate it semantically through
  * the abap2UI5 JSON protocol (the app_* tools, agentapps.ts - gated by
  * `abap2ui5.agent.enableAppTools`, and every acting step confirmed by the
- * user while `abap2ui5.agent.confirmActions` is on).
+ * user while `abap2ui5.agent.confirmActions` is on) - and hear back what
+ * happened to the code it wrote: the activation result, a push of class
+ * files with activation (`abap2ui5.agent.enablePush`), and the workspace's
+ * unit tests (agentloop.ts).
  *
  * Hosted over plain streamable HTTP on 127.0.0.1 with a random path token,
  * and registered through the same MCP definition provider as it.
@@ -74,6 +78,10 @@ export interface SystemMcpDeps {
   /** The active system with its EXTERNAL launch URL per class - when the
    *  host has one. Without it the app_* tools are not offered. */
   activeSystem?(): AgentSystem | undefined;
+  /** The agent's back channel - activation results, push and activate,
+   *  the workspace's unit tests (agentloop.ts). Without it those three
+   *  tools are not offered. */
+  agentLoop?: AgentLoopDeps;
   log: (m: string) => void;
 }
 
@@ -458,6 +466,9 @@ function buildTools(deps: SystemMcpDeps): McpTool[] {
         log: deps.log,
       })
     );
+  }
+  if (deps.agentLoop) {
+    tools.push(...createAgentLoopTools(deps.agentLoop));
   }
   return tools;
 }

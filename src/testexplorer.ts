@@ -15,7 +15,7 @@ import {
   unitTestCommandLine,
 } from "./unitrunner";
 import { discoverTests, type SourceRange, type TestClass } from "./unitdiscovery";
-import { outcomesFor, parseUnitReport, type TestOutcome, type UnitResult } from "./unitresults";
+import { outcomesFor, resultsOfRun, type TestOutcome, type UnitResult } from "./unitresults";
 
 /*
  * The app's ABAP Unit tests in the Testing view - the plumbing around
@@ -44,7 +44,7 @@ const INCLUDE_GLOB = "**/*.clas.testclasses.abap";
 const EXCLUDE = "**/node_modules/**";
 /** A first run clones or installs the framework and builds; half an hour is
  *  past any of that and short of "forever" for a runner that hangs. */
-const RUN_TIMEOUT_MS = 30 * 60 * 1000;
+export const RUN_TIMEOUT_MS = 30 * 60 * 1000;
 
 type Level = "include" | "class" | "method";
 
@@ -429,29 +429,10 @@ export function registerTestExplorer(
           abandoned: () => token.isCancellationRequested,
           onStderr: output,
         });
-        if (outcome.kind === "abandoned") {
+        const results = resultsOfRun(outcome, { cmd: runner.cmd, timeoutMs: RUN_TIMEOUT_MS });
+        if (!results) {
           all.forEach((item) => testRun.skipped(item));
           break;
-        }
-        let results: UnitResult[];
-        if (outcome.kind === "closed") {
-          results = parseUnitReport(outcome.stdout, {
-            code: outcome.code,
-            stderr: outcome.stderr,
-          });
-        } else {
-          results = [
-            {
-              cls: "",
-              testClass: "",
-              method: "",
-              status: "errored",
-              message:
-                outcome.kind === "timeout"
-                  ? `The unit test runner did not finish within ${RUN_TIMEOUT_MS / 60000} minutes and was stopped.`
-                  : `The unit test runner could not be started (${runner.cmd}): ${outcome.error.message}`,
-            },
-          ];
         }
         const broken = results.find((r) => !r.cls && r.status === "errored");
         if (broken?.message) {

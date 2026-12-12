@@ -93,9 +93,23 @@ Also fixed on the way: *Migrate Classic Report* after abap-cloud-gui's rename
 of report2cloud to report2UI5, and removing an attribute of an upper-case
 chain in Control Properties.
 
+**Follow-up done across T01, T07, T09, T10, T11: the agent's back
+channel.** What the extension did only for the user now reaches an agent
+too, as three tools of the system MCP server (`agentloop.ts`, the push as
+one flow with the command in `pushflow.ts`): `get_activation_result`
+(read-only, the window's last activation outcome per class with the
+messages T09 puts into Problems), `push_and_activate` (T07's push with
+every guard of the command, the T11 question for an agent's later pushes,
+the transport asked of the user; behind the new machine-scoped, restricted
+`abap2ui5.agent.enablePush`) and `run_workspace_unit_tests` (T01's runner,
+per test method; not `run_unit_tests`, which is mcp-server's sandbox tool
+in the same window). MCP only, not LM tools - T10's option (a). Still
+open: nothing of it ran against a real system (the push is tested against
+the T07 fixtures), and no MCP client was driven against the new tools here.
+
 Follow-up in `abap2UI5/docs` (`advanced/vscode`) for everything marked done
 and user-visible: T01, T02, T03a, T05, T06, T07, T08, T09, T10, T11, T13, T14,
-and the report2UI5 rename.
+the report2UI5 rename, and the agent back channel above.
 
 ## Order and dependencies
 

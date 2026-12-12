@@ -46,6 +46,7 @@ import { killAllRunning } from "./childproc";
 import { formatTrafficLine, isRoundtrip } from "./traffic";
 import { registerRoundtripCommands } from "./roundtripview";
 import { activateOrPush, registerPushActivate } from "./pushactivate";
+import { agentLoopDeps } from "./agentloopview";
 import { MODEL_SCHEME, registerModelView } from "./modelview";
 import { registerMockFile } from "./mockfile";
 import { registerUnitTests } from "./unittests";
@@ -749,6 +750,8 @@ export function activate(context: vscode.ExtensionContext): void {
             }
           : undefined;
       },
+      // get_activation_result, push_and_activate, run_workspace_unit_tests
+      agentLoop: agentLoopDeps(session),
       log,
     },
     String(context.extension.packageJSON.version ?? "0.0.0")
