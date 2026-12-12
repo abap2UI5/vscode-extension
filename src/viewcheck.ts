@@ -50,6 +50,7 @@ export {
   baselineRootFor,
   hasOwnView,
   isCheckable,
+  optionsFor,
   pickDocument,
 } from "./viewcheckoptions";
 export { checkerCommand, spawnEnv } from "./viewcheckrender";

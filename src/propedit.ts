@@ -1,7 +1,9 @@
 /*
  * The edits behind the property editor: set, add and remove one attribute of
  * a builder control call - as plain text spans, so the panel's form writes
- * real `a( )` calls instead of owning a parallel representation.
+ * real `a( )` calls instead of owning a parallel representation. A value is a
+ * literal (`setAttributeEdit`) or an ABAP expression the form composed - a
+ * binding or an event wire (`setExpressionEdit`, `propbind.ts` decides what).
  *
  * `vscode`-free: `controlCallAt( )`'s result and the source in, one span
  * edit out - covered by the test suite.
@@ -87,6 +89,84 @@ export function setAttributeEdit(
     return undefined;
   }
   return { start: call.appendAt, end: call.appendAt, text };
+}
+
+/** The length of the line `start` is on once `[start, end)` reads `text`. */
+function lineLengthAfter(
+  source: string,
+  start: number,
+  end: number,
+  text: string
+): number {
+  const lineStart = lineStartAt(source, start);
+  const lineEnd = source.indexOf("\n", end);
+  const rest = (lineEnd < 0 ? source.slice(end) : source.slice(end, lineEnd)).replace(/\r$/, "");
+  // a multi-line replacement: only its last line joins the rest of the line
+  const lastBreak = text.lastIndexOf("\n");
+  return lastBreak < 0
+    ? start - lineStart + text.length + rest.length
+    : text.length - lastBreak - 1 + rest.length;
+}
+
+/**
+ * The edit that gives `name` the ABAP expression `abap` as its value - a
+ * `client->_bind( … )` or a `client->_event( … )`, written as it stands:
+ * over the literal (quotes included) or the expression already there, or as
+ * an appended `)->a( n = \`name\` v = <abap>` line when the attribute is not
+ * written. Undefined where `setAttributeEdit` would refuse the same place
+ * (a chain style appending would break, a line over ABAP's limit).
+ */
+export function setExpressionEdit(
+  source: string,
+  call: ControlCall,
+  name: string,
+  abap: string
+): SpanEdit | undefined {
+  const existing = findAttr(call, name);
+  if (existing) {
+    let start: number | undefined;
+    let end: number | undefined;
+    if (existing.literal && existing.valueStart !== undefined && existing.valueEnd !== undefined) {
+      start = existing.valueStart - 1; // the opening quote
+      end = existing.valueEnd + 1; // the closing one
+    } else if (!existing.literal) {
+      start = existing.exprStart;
+      end = existing.exprEnd;
+    }
+    if (start === undefined || end === undefined || end < start) {
+      return undefined;
+    }
+    if (lineLengthAfter(source, start, end, abap) > MAX_LINE) {
+      return undefined;
+    }
+    return { start, end, text: abap };
+  }
+  if (call.appendAt < 0) {
+    return undefined;
+  }
+  const text = `\n${call.appendIndent})->a( n = \`${escapeLiteral(name, "`")}\` v = ${abap}`;
+  if (text.length - 1 > MAX_LINE) {
+    return undefined;
+  }
+  return { start: call.appendAt, end: call.appendAt, text };
+}
+
+/**
+ * The edit that turns an expression-valued attribute back into the literal
+ * `value` - "unbind": the whole expression replaced by one backtick literal.
+ * Undefined for an attribute that is not written or already a literal.
+ */
+export function literalForExpressionEdit(
+  source: string,
+  call: ControlCall,
+  name: string,
+  value: string
+): SpanEdit | undefined {
+  const existing = findAttr(call, name);
+  if (!existing || existing.literal) {
+    return undefined;
+  }
+  return setExpressionEdit(source, call, name, `\`${escapeLiteral(value, "`")}\``);
 }
 
 /**

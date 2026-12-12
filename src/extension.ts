@@ -14,6 +14,7 @@ import {
   baselineFileFor,
   baselineRootFor,
   findingsNow,
+  optionsFor,
   recheckOpenDocuments,
   registerViewCheck,
 } from "./viewcheck";
@@ -820,7 +821,8 @@ export function activate(context: vscode.ExtensionContext): void {
   registerConvert(context, log);
   registerBrowserTools(context, log);
   registerNavMap(context, log);
-  registerPropertyEditor(context, log);
+  // the offers follow the floor the view check compares this document against
+  registerPropertyEditor(context, log, (doc) => optionsFor(doc).minUi5);
   registerViewCheck(context, log, showLog);
   registerCompatCheck(context, compat, log);
   // the project's own linter against the bundled one - one notice when they

@@ -61,6 +61,27 @@
   GitHub instead; otherwise the command tells you why it cannot.
   A namespaced class opens in the layout editor only - the playground runs
   classes with a plain name.
+- **The Control Properties view binds, wires and adds children.** Next to a
+  property, the chain-link button offers the class's public attributes
+  whose type fits it - a boolean property only `abap_bool`-like ones, a
+  number property numeric ones, an aggregation tables - and writes
+  `client->_bind( … )` (never the removed `_bind_edit( )`); the same picker
+  switches a binding to another attribute or turns it back into a literal.
+  An attribute whose type cannot be resolved (a data element, `LIKE`) is
+  listed but not offered. *Add handler…* next to an event asks for the event
+  name (the control's id and the event, upper case, by default), writes
+  `client->_event( … )` and adds the `WHEN` branch to the class's
+  `CASE client->get_event( )`, as the quick fix for an unhandled event does.
+  *Add child* puts a control into one of the control's aggregations - the
+  default one first, the controls the aggregation's type takes from the
+  libraries the view declares - at the end of that aggregation, in the
+  chain's house layout. It refuses, with the reason, a chain with comments
+  in it and a statement whose variable the method goes on using.
+- **The Control Properties view follows your UI5 floor.** Properties,
+  events, aggregations and controls newer than the release the view check
+  compares against (`viewCheck.minUi5`, the active system's profile, or the
+  repository's `abap2ui5lint.jsonc`) are shown greyed out with their
+  `@since` instead of being offered.
 
 ## 0.33.0
 
