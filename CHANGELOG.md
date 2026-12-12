@@ -12,6 +12,11 @@
   an agent did not name the project, the server could pick up another
   repository's config, or none. It is now started in the first workspace
   folder, so it reads the config of the project you have open.
+- **The inline `@since` hints use the same UI5 floor as the view check.**
+  They compared against the VS Code setting (or the active system's
+  profile) and ignored the `ui5` / `minUi5` of the repository's
+  `abap2ui5lint.jsonc`, so a control the check and *Control Properties*
+  called fine could still be marked as too new, and the other way round.
 - **The release-gated rules know which abap2UI5 the system runs.** After a
   launch or a passed *Check System Connection*, the extension reads the
   system's abap2UI5 release (the `version` constant of `z2ui5_if_app`, over
