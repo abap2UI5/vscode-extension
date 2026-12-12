@@ -7,6 +7,7 @@ import { registerWebCheck, webFindingsNow } from "../webcheck";
 import { registerNewApp, registerNewProject } from "../wizard";
 import { registerAgentSetup } from "../agentsetupview";
 import { registerConvert } from "../convert";
+import { registerBrowserTools } from "../browsertoolsview";
 import { registerNavMap } from "../navview";
 import { registerPropertyEditor } from "../propview";
 import { registerFindingsView } from "../findingsview";
@@ -105,6 +106,8 @@ export async function activate(
     registerNewProject(context);
     registerAgentSetup(context);
     registerConvert(context, log);
+    // the browser tools only open a URL - nothing desktop-only in them
+    registerBrowserTools(context, log);
     // The three surfaces that needed nothing a browser host lacks: the
     // navigation map (workspace scan through workspace.fs), the Control
     // Properties view (a form over the bundled snapshot) and the findings tree

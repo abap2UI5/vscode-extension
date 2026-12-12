@@ -48,6 +48,8 @@ find a German string anywhere, it is a leftover — translate it.
 | `src/appsearch.ts` | "Run an App from the System": QuickPick over the ADT quick search |
 | `src/openlink.ts` | `vscode`-free: what a `vscode://abap2ui5.abap2ui5/open` link means - `code=` (deflate-raw, base64url) or `src=` (https on GitHub's raw hosts only), the class file name, the size cap; links are untrusted input, any web page can open one |
 | `src/openlinkview.ts` | The URI handler itself: fetches or unpacks the class, opens it as an untitled `.clas.abap`, offers F9 |
+| `src/browsertools.ts` | `vscode`-free and web-safe (no `Buffer`): the way back to the browser tools - the links "Open in Browser Playground", "Open in Layout Editor" and "Copy Share Link" write (the playground's share fragment `2` + base64url of deflate-raw `[{ name, source }]`, `#<fragment>` for the playground, `#playground=<fragment>` for the layout editor, `?src=<raw URL>` for either), the name the class travels under (none for a namespaced class in the playground), the limits (`MAX_LINK` 32 000 for any link, `OS_OPEN_LIMIT` 2 000 before a link is handed to a Windows or unknown OS unasked - never cut), which links survive `env.openExternal`'s decode-and-`encodeURI` (`survivesOpenExternal`), the raw URL of a file from a GitHub remote or a vscode.dev `vscode-vfs` URI, and the texts |
+| `src/browsertoolsview.ts` | Its plumbing, for both entries: the class document (and the playground's include files beside it), the question before the source goes into a public page's address (`abap2ui5.browserTools.confirm`), the GitHub address of a class too long for a link (the built-in Git extension's remotes at HEAD, or the `vscode-vfs` URI - fetched and compared with the editor's text, which alone proves it pushed, public and unchanged), the browser and the clipboard. Allowed in Restricted Mode |
 | `src/inspect.ts` | Inspect mode's matcher: runtime control chain -> outline node (the builder call to jump to) |
 | `src/modelview.ts` | The live-model document the preview's `{ }` button fills; "Apply the Model Document to the Running App" (registered in `extension.ts`) copies it for editing and pushes the edited JSON back through the pin's restore path |
 | `src/webview.ts` | The module every webview page is imported from: re-exports the four `webview*.ts` files below and holds no markup of its own |
@@ -202,7 +204,7 @@ not committed.
 `catalogue.ts`, `agentapps.ts` (and the vendored `src/vendor/agent/`),
 `abapscan.ts`, `appindex.ts`, `classindex.ts`, `classindexsync.ts`, `sharedscan.ts`, `sourcecache.ts`, `checkschedule.ts`, `settings.ts`, `linterrelease.ts`, `text.ts`,
 `configcore.ts` (which must stay free of `path` too - the web bundle's shim
-does not implement it), `renamewires.ts`, `extractview.ts`, `annotations.ts`, `openlink.ts`,
+does not implement it), `renamewires.ts`, `extractview.ts`, `annotations.ts`, `openlink.ts`, `browsertools.ts`,
 `abbreviation.ts`, `connectcheck.ts`, `certtrust.ts`, `handlerstub.ts`, `mockgen.ts`, `agentsetup.ts`,
 `unitrunner.ts`, `unitdiscovery.ts`, `unitresults.ts`, `localbackend.ts`, `report2cloud.ts`, `report2ui5install.ts`, `report.ts`, `logon.ts`, `browserlogon.ts`, `cdp.ts`, `clientcert.ts`, `oauth.ts`, `oauthflow.ts`, `roundtrips.ts`, `adtwrite.ts`, `adtmessages.ts`, `baselinefile.ts`, `repolayout.ts`, `systemprofile.ts`, `web/linterdata.ts`, `web/startup.ts`,
 `proxy.ts` with its parts `proxyadt.ts`, `proxyhtml.ts`, `proxybody.ts` and `proxyheaders.ts`, `authstrategy.ts`, `previewcore.ts`, `activationwatch.ts`, `languagecore.ts`,
@@ -450,10 +452,10 @@ identity (see Conventions).
   the extension spawns; machine scope keeps a cloned repository's
   `.vscode/settings.json` out of that decision. They are listed under
   `capabilities.untrustedWorkspaces.restrictedConfigurations`, together with
-  `systems`, `launchUrlTemplate`, `agent.enableAppTools`, `agent.confirmActions`, `report2cloud.path` (the
+  `systems`, `launchUrlTemplate`, `agent.enableAppTools`, `agent.confirmActions`, `browserTools.confirm`, `report2cloud.path` (the
   abap-cloud-gui checkout whose report2cloud CLI the migrate command runs),
   `viewCheck.render`, `viewCheck.rollingBundle`, `allowUnauthorizedCerts` and
-  `logon.browserExecutable` - twelve settings a cloned repository must not
+  `logon.browserExecutable` - thirteen settings a cloned repository must not
   be able to set. `agent.enableAppTools` is machine scope
   too, for the same reason in another shape: it lets an agent act on the
   system AS THE USER, so only the user's own settings may turn it on
@@ -461,6 +463,9 @@ identity (see Conventions).
   `agent.confirmActions` is its counterpart - on by default, it puts every
   acting step of that agent to the user first, so only the user's own
   settings may turn it OFF (pinned in the same test).
+  `browserTools.confirm` is the same shape: on by default, it asks before a
+  class's source goes into the address of a browser tool's public page, so
+  only the user's own settings may turn it off.
   `allowUnauthorizedCerts` is machine scope as well - it decides whether the
   proxy that injects the credentials verifies the system's certificate (off
   by default; the per-system answer is a pin, next bullet) - and
