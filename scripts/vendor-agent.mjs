@@ -26,6 +26,10 @@
  * the ES module syntax inside them either way. The hand-written `.d.ts` next
  * to each copy types the slice of the API the extension uses.
  *
+ * The README links the snapshot contract (`docs/agent-snapshot.md`) at the
+ * vendored commit; the script moves that link with the pin (`README_LINK`),
+ * so the documentation the README points at is the one the copy implements.
+ *
  * Every copy starts with a header naming the repository, the path and the
  * commit; `src/vendor/agent/source.json` records the commit and the sha256 of
  * every file written, and `src/test/agentvendor.test.ts` (npm test, offline)
@@ -62,6 +66,16 @@ export const MODULES = {
   "lib/appclient.mjs": `${VENDOR_DIR}/appclient.js`,
 };
 const UPSTREAM_FIXTURES = "test/fixtures/agent";
+
+/** The README's link to the snapshot contract at the vendored commit. */
+export const README = "README.md";
+export const README_LINK =
+  /(https:\/\/github\.com\/abap2UI5\/mcp-server\/blob\/)([0-9a-f]{40})(\/docs\/agent-snapshot\.md)/g;
+
+/** The README with every contract link at `commit`. */
+export function readmeAt(text, commit) {
+  return text.replace(README_LINK, (_, head, _old, tail) => `${head}${commit}${tail}`);
+}
 
 /** The header every vendored module starts with. */
 export function moduleHeader(from, commit) {
@@ -249,6 +263,10 @@ if (invokedDirectly(import.meta.url)) {
         problems.push(`not vendored from upstream (remove it): ${file}`);
       }
     }
+    const readme = fs.readFileSync(path.join(ROOT, README), "utf8");
+    if (!readme.match(README_LINK) || readmeAt(readme, recorded) !== readme) {
+      problems.push(`${README} does not link docs/agent-snapshot.md at the vendored commit`);
+    }
     if (problems.length) {
       console.error(
         `${TOOL}: the vendored agent code DRIFTED from ${REPO}@${recorded}:`
@@ -284,6 +302,12 @@ if (invokedDirectly(import.meta.url)) {
       fs.mkdirSync(path.dirname(path.join(ROOT, file)), { recursive: true });
       fs.writeFileSync(path.join(ROOT, file), text);
     }
+    const readmePath = path.join(ROOT, README);
+    const readme = fs.readFileSync(readmePath, "utf8");
+    if (!readme.match(README_LINK)) {
+      fail(`${README} has no link to docs/agent-snapshot.md at a commit to move`);
+    }
+    fs.writeFileSync(readmePath, readmeAt(readme, commit));
     console.log(
       `agent vendor: ${Object.keys(files).length} files from ${REPO}@${commit}` +
         (recorded && recorded !== commit ? ` (was ${recorded.slice(0, 12)})` : "")

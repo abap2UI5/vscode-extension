@@ -1,0 +1,88 @@
+# src/vendor/playground/ is abap2UI5/browser-playground's debugger
+# (src/editor/instrument.mjs, src/runtime/debug.mjs,
+# src/runtime/app-state.mjs), copied by scripts/vendor-playground.mjs at the
+# COMMIT src/vendor/playground/source.json records (see AGENTS.md, "The local
+# backend's debugger is the browser playground's, vendored at a COMMIT").
+#
+# The pin is code, so it never follows a branch - and, like the agent client
+# before bump-agent.yml existed, nothing moved it: a fix to the debugger in
+# the playground reached the local backend only when someone remembered to
+# re-vendor by hand. This workflow moves the pin: once a week it re-vendors
+# from the playground's main, runs the full gate - `npm test` holds the copies
+# to their record, type-checks the hand-written .d.ts beside them and runs
+# the local debugger's tests over the new copy - and opens a PR.
+#
+# A new playground commit that touched none of the vendored files would only
+# move the commit in every header and in source.json; the regenerate step
+# skips that case, so a PR here always carries a change of the debugger. The
+# script refuses to vendor when upstream changed the worker transport it
+# replaces (an exact match) - a red regenerate step, no PR: adapt
+# NODE_TRANSPORT in scripts/vendor-playground.mjs to the new lines by hand. A
+# red GATE opens the PR as a draft that says which command failed: adapt
+# src/localdebug-host.ts, src/localdebug.ts, the .d.ts or the tests to the
+# new copy on a branch of your own.
+#
+# The mechanics live in bump-snapshot.yml, shared with the other bumps.
+
+name: Bump playground debugger
+
+on:
+  schedule:
+    # Mondays 07:47 UTC - after the agent-client bump (07:37), off the
+    # full-hour spikes.
+    - cron: "47 7 * * 1"
+  workflow_dispatch:
+  # Fired by the upstream repository when a relevant change merges, so the
+  # bump lands the same day instead of waiting for the weekly schedule
+  # (send a repository_dispatch with this event type via the GitHub API).
+  repository_dispatch:
+    types: [bump-playground]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  bump:
+    uses: ./.github/workflows/bump-snapshot.yml
+    secrets:
+      BUMP_PR_TOKEN: ${{ secrets.BUMP_PR_TOKEN }}
+    with:
+      label: the vendored playground debugger (src/vendor/playground/)
+      timeout-minutes: 30
+      paths: |
+        src/vendor/playground
+      regenerate: |
+        set -euo pipefail
+        PG="$RUNNER_TEMP/browser-playground"
+        # full history, blobs on demand: the pinned commit has to be there
+        # for the comparison below
+        git clone --quiet --filter=blob:none https://github.com/abap2UI5/browser-playground.git "$PG"
+        OLD=$(node -p 'require("./src/vendor/playground/source.json").commit')
+        NEW=$(git -C "$PG" rev-parse HEAD)
+        if [ "$OLD" = "$NEW" ]; then
+          echo "::notice::the playground debugger is pinned to the playground's main already ($NEW)"
+          exit 0
+        fi
+        if git -C "$PG" cat-file -e "$OLD^{commit}" 2>/dev/null \
+          && git -C "$PG" diff --quiet "$OLD" "$NEW" -- \
+            src/editor/instrument.mjs src/runtime/debug.mjs src/runtime/app-state.mjs; then
+          echo "::notice::browser-playground ${OLD:0:12}..${NEW:0:12} changed none of the vendored files - pin left as it is"
+          exit 0
+        fi
+        node scripts/vendor-playground.mjs "$PG" --ref "$NEW"
+      branch: bump-playground
+      title: "chore: re-vendor the playground debugger from browser-playground's main"
+      body: |
+        Weekly re-vendor of `src/vendor/playground/` (browser-playground's
+        `src/editor/instrument.mjs`, `src/runtime/debug.mjs`,
+        `src/runtime/app-state.mjs`) from `abap2UI5/browser-playground`
+        main, through `scripts/vendor-playground.mjs` - `source.json` names
+        the new commit.
+
+        The gate's `npm test` held the copies to their record, type-checked
+        the hand-written `.d.ts` beside them and ran the local debugger's
+        tests over the new copy. Read the playground's changelog before
+        merging: this is the code that instruments and steps the workspace's
+        classes in the local backend, and a new export the extension should
+        use is not picked up by the `.d.ts` on its own.
