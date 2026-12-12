@@ -12,9 +12,9 @@ import {
 /*
  * `setSnapshotText` is the web build's one way to load the UI5 metadata -
  * the browser host has no `fs`, so the text arrives through
- * `vscode.workspace.fs` and this function has to mirror what the linter's
- * `loadSnapshot` does with the parsed file. Its contract is pinned here:
- * a good payload populates the metadata (enums and UI5 version riding along
+ * `vscode.workspace.fs` and this function hands it to the linter's
+ * `snapshotFromJson` - what `loadSnapshot` does, minus the read. Its
+ * contract is pinned here: a good payload populates the metadata (enums and UI5 version riding along
  * non-enumerably), and every broken payload leaves an EMPTY cache with the
  * reason in `snapshotError` - never a throw, because the caller is the web
  * activation itself and an exception there would take the whole extension
@@ -69,16 +69,9 @@ test("every hidden table loadSnapshot attaches, setSnapshotText attaches too", (
   setSnapshotText(GOOD);
   const mine = hiddenKeys(snapshot());
   const theirs = hiddenKeys(loadSnapshot(path.join(__dirname, "properties.json")) as object);
-  /* A superset, not equality: the linter release after 0.8.5 attaches
-   * `__typePatterns` and `__modelTypes`, and this module carries them
-   * already, so the bump that brings them in finds the browser host ready
-   * rather than a red build (or, worse, three rules quiet on vscode.dev). An
-   * older linter simply reads neither. */
-  assert.deepEqual(
-    theirs.filter((k) => !mine.includes(k)),
-    [],
-    "loadSnapshot attaches hidden tables setSnapshotText does not"
-  );
+  // equal: both are the linter's own snapshotFromJson now - a hand-written
+  // copy here once dropped a table, and this pins that none comes back
+  assert.deepEqual(mine, theirs, "loadSnapshot and setSnapshotText attach different hidden tables");
   assert.ok(theirs.includes("__enumSince"), "the linter no longer attaches __enumSince - the comparison lost its subject");
 });
 
