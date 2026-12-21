@@ -1,6 +1,6 @@
 /*
  * VENDORED - do not edit. abap2UI5/mcp-server lib/viewxml.mjs
- * at commit b24adbb59b29ea0c8b6d9b7c306c6b878949cc95,
+ * at commit 44404229f95d4d7568cc041d448b5f91d994736e,
  * copied by scripts/vendor-agent.mjs (`npm run agent-vendor`); the only
  * change is the sibling imports ending in .js. `npm run agent-vendor:check`
  * fails when this copy drifts from that commit. Change it upstream, then
@@ -215,6 +215,89 @@ const SIMPLE_PATH = /^\s*(?:([A-Za-z_][\w.-]*)>)?(\/?[\w$/.*-]*)\s*$/;
 
 /** One `{...}` body -> { path, model, relative, type } or { expression } or
  *  { computed } (parts/formatter bindings the snapshot cannot evaluate). */
+/* The text between the bracket at `open` and the one that closes it, quotes
+ * hiding brackets; null when it never closes. */
+function bracketed(s, open) {
+  const close = { '[': ']', '{': '}' }[s[open]];
+  let depth = 0;
+  let quote = null;
+  for (let i = open; i < s.length; i += 1) {
+    const c = s[i];
+    if (quote) {
+      if (c === '\\') i += 1;
+      else if (c === quote) quote = null;
+      continue;
+    }
+    if (c === '"' || c === "'") quote = c;
+    else if (c === s[open]) depth += 1;
+    else if (c === close) {
+      depth -= 1;
+      if (depth === 0) return s.slice(open + 1, i);
+    }
+  }
+  return null;
+}
+
+/* `s` cut at its top-level commas (quotes, brackets and braces keep theirs). */
+function splitTopLevel(s) {
+  const out = [];
+  let depth = 0;
+  let quote = null;
+  let from = 0;
+  for (let i = 0; i < s.length; i += 1) {
+    const c = s[i];
+    if (quote) {
+      if (c === '\\') i += 1;
+      else if (c === quote) quote = null;
+      continue;
+    }
+    if (c === '"' || c === "'") quote = c;
+    else if (c === '[' || c === '{') depth += 1;
+    else if (c === ']' || c === '}') depth -= 1;
+    else if (c === ',' && depth === 0) {
+      out.push(s.slice(from, i));
+      from = i + 1;
+    }
+  }
+  out.push(s.slice(from));
+  return out.map((x) => x.trim()).filter(Boolean);
+}
+
+/*
+ * The parts of a `parts: [...]` binding as path infos - each entry a quoted
+ * path ('PRICE') or an object with a path ({ path: 'CURRENCY' }) - or null
+ * when the binding cannot be read as its parts' values: no list, an entry of
+ * another shape, a part with a formatter, or a formatter over the whole. A
+ * type over the parts (sap.ui.model.type.Currency) only FORMATS them; the
+ * values are the model's.
+ */
+function partsOf(b) {
+  const at = /(?:^|[,{\s])parts\s*:\s*\[/.exec(` ${b}`);
+  if (!at) return null;
+  const open = at.index + at[0].length - 2; // of ` ${b}`, so one to the left in b
+  const list = bracketed(b, open);
+  if (list === null) return null;
+  const rest = b.slice(0, open) + b.slice(open + list.length + 2);
+  if (/(?:^|[,{\s])formatter\s*:/.test(` ${rest}`)) return null;
+  const parts = [];
+  for (const entry of splitTopLevel(list)) {
+    const quoted = /^(['"])(.*)\1$/.exec(entry);
+    const info = quoted ? bindingInfo(quoted[2]) : (entry.startsWith('{') && entry.endsWith('}') ? bindingInfo(entry.slice(1, -1)) : null);
+    if (!info || info.path === undefined || info.formatter) return null;
+    parts.push(info);
+  }
+  return parts.length ? parts : null;
+}
+
+/* The `type` a parts binding names beside its list, '' without one. */
+function topLevelType(b) {
+  const at = /(?:^|[,{\s])parts\s*:\s*\[/.exec(` ${b}`);
+  const open = at.index + at[0].length - 2;
+  const list = bracketed(b, open);
+  const rest = b.slice(0, open) + b.slice(open + list.length + 2);
+  return (/(?:^|[,{\s])type\s*:\s*(['"])(.*?)\1/.exec(rest) || [])[2] || '';
+}
+
 function bindingInfo(body) {
   const b = String(body).trim();
   if (b.startsWith('=') || b.startsWith(':=')) return { expression: b.replace(/^:?=/, '') };
@@ -223,7 +306,10 @@ function bindingInfo(body) {
     return { path: simple[2], model: simple[1] || '', relative: !simple[2].startsWith('/') };
   }
   // object syntax: { path: '/X', type: '...', formatter: '...' }
-  if (/^\s*parts\s*:/.test(b) || /[,{\s]parts\s*:/.test(` ${b}`)) return { computed: b };
+  if (/^\s*parts\s*:/.test(b) || /[,{\s]parts\s*:/.test(` ${b}`)) {
+    const parts = partsOf(b);
+    return parts ? { parts, type: topLevelType(b) } : { computed: b };
+  }
   const p = /(?:^|[,{\s])path\s*:\s*(['"])(.*?)\1/.exec(b);
   if (p) {
     const m = /^(?:([A-Za-z_][\w.-]*)>)?(.*)$/.exec(p[2]);
@@ -244,7 +330,14 @@ function bindingInfo(body) {
  *   { kind: 'path', path, model, relative, type }  exactly one binding, nothing around it
  *   { kind: 'expression', expression }             `{= ... }`
  *   { kind: 'composite', parts }                   text and bindings mixed, or parts/formatter
+ *                                                  (a `parts: [...]` list alone is its parts with a
+ *                                                  blank between them, `list: true`, and `type` when
+ *                                                  it names one)
  */
+/* The parts of a `parts` binding as a composite reads them: one after the
+ * other, a blank between two - "422.94 USD" for a price and its currency. */
+const joined = (infos) => infos.flatMap((info, i) => (i ? [{ text: ' ' }, info] : [info]));
+
 export function parseBinding(value) {
   if (value === undefined || value === null) return { kind: 'literal', value: undefined };
   const parts = splitBindingParts(value);
@@ -254,11 +347,16 @@ export function parseBinding(value) {
     const info = bindingInfo(bindings[0].binding);
     if (info.expression !== undefined) return { kind: 'expression', expression: info.expression };
     if (info.path !== undefined && !info.formatter) return { kind: 'path', ...info };
+    if (info.parts) return { kind: 'composite', parts: joined(info.parts), list: true, ...(info.type ? { type: info.type } : {}) };
     return { kind: 'composite', parts: [info.path !== undefined ? info : { computed: info.computed || bindings[0].binding }] };
   }
   return {
     kind: 'composite',
-    parts: parts.map((p) => (p.binding !== undefined ? bindingInfo(p.binding) : { text: p.text })),
+    parts: parts.flatMap((p) => {
+      if (p.binding === undefined) return [{ text: p.text }];
+      const info = bindingInfo(p.binding);
+      return info.parts ? joined(info.parts) : [info];
+    }),
   };
 }
 

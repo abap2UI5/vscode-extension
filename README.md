@@ -275,7 +275,7 @@ messages, some static text.
 
 They are the same tools, with the same input, snapshot and refusals, as the
 sandbox tools of the [abap2UI5 MCP server](https://github.com/abap2UI5/mcp-server)
-(see its [`docs/agent-snapshot.md`](https://github.com/abap2UI5/mcp-server/blob/b24adbb59b29ea0c8b6d9b7c306c6b878949cc95/docs/agent-snapshot.md), at the vendored commit):
+(see its [`docs/agent-snapshot.md`](https://github.com/abap2UI5/mcp-server/blob/44404229f95d4d7568cc041d448b5f91d994736e/docs/agent-snapshot.md), at the vendored commit):
 an event that is not on the screen, a field that is not editable, a choice
 outside its values is refused with what *is* allowed, and nothing is sent.
 The code behind the snapshot is that server's own, vendored into
