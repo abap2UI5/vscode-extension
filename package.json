@@ -1509,7 +1509,7 @@
     "commit": "450ff48d17be94e863b4a154298c38e6547cab33"
   },
   "localBackend": {
-    "mcpServer": "1.5.0"
+    "mcpServer": "1.6.1"
   },
   "report2ui5Release": {
     "commit": "07a09511f5ce5e877d12cd8d0d1ad0979661a1a6"
