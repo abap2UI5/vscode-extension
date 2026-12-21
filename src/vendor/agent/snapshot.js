@@ -1,6 +1,6 @@
 /*
  * VENDORED - do not edit. abap2UI5/mcp-server lib/snapshot.mjs
- * at commit b24adbb59b29ea0c8b6d9b7c306c6b878949cc95,
+ * at commit 44404229f95d4d7568cc041d448b5f91d994736e,
  * copied by scripts/vendor-agent.mjs (`npm run agent-vendor`); the only
  * change is the sibling imports ending in .js. `npm run agent-vendor:check`
  * fails when this copy drifts from that commit. Change it upstream, then
@@ -597,7 +597,8 @@ export function analyzeScreen({ state, response, app, session, maxRows = DEFAULT
       }
       return '';
     }).join('');
-    return { value: known || b.parts.every((p) => p.text !== undefined) ? text : undefined, b };
+    // a parts list is joined by blanks (viewxml.mjs): a part without a value leaves none behind
+    return { value: known || b.parts.every((p) => p.text !== undefined) ? (b.list ? text.trim() : text) : undefined, b };
   }
 
   /** A boolean property: literal, bound or an expression; `dflt` when unknown. */
@@ -714,7 +715,10 @@ export function analyzeScreen({ state, response, app, session, maxRows = DEFAULT
     let fieldRec = null;
     if (fieldSpec && !ctx.row) fieldRec = field(node, c, name, fieldSpec);
     if (!fieldSpec && !ctx.row && TEXT_PROPS[name]) {
-      const parts = TEXT_PROPS[name].map((p) => textOf(a[p], ctx)).filter(Boolean);
+      /* a number whose binding carries its unit (parts: [PRICE, CURRENCY] under a Currency type) beside a
+       * `unit` bound to the same field: said once */
+      const parts = TEXT_PROPS[name].map((p) => textOf(a[p], ctx)).filter(Boolean)
+        .filter((t, i, all) => !(i && (all[i - 1] === t || all[i - 1].endsWith(` ${t}`))));
       let t = parts.join(' ');
       if (name === 'sap.m.FormattedText') t = stripTags(t);
       if (t) addText(ctx.label && ctx.label.text ? `${ctx.label.text}: ${t}` : t);
@@ -1205,6 +1209,11 @@ export function analyzeScreen({ state, response, app, session, maxRows = DEFAULT
   function mainProp(n) {
     const spec = lookupSpec(FIELD_SPECS, controlName(n), metadata);
     if (spec) return spec.props.find((p) => n.attrs[p] !== undefined) || null;
+    /* a display control names its own first property: an ObjectIdentifier is its title (the text is the
+     * line under it), an ObjectNumber its number */
+    const cname = controlName(n);
+    const own = (Object.prototype.hasOwnProperty.call(TEXT_PROPS, cname) ? TEXT_PROPS[cname] : []).find((p) => n.attrs[p] !== undefined && !/\.(eB|eBP|eF)\s*\(/.test(n.attrs[p]));
+    if (own) return own;
     for (const p of ['text', 'title', 'number', 'value', 'displayValue', 'percentValue', 'state', 'selected', 'src', 'htmlText']) {
       if (n.attrs[p] !== undefined && !/\.(eB|eBP|eF)\s*\(/.test(n.attrs[p])) return p;
     }
