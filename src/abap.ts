@@ -349,3 +349,10 @@ export function errorTokens(message: string): string[] {
   }
   return [...out].sort((a, b) => b.length - a.length);
 }
+
+/** VS Code can reopen the bundled example through vscode-userdata because
+ * it lives in extension storage. It is the editable original, not a copy. */
+export function isStoredExample(uri: { scheme: string; path: string }): boolean {
+  return uri.scheme === "vscode-userdata" &&
+    /\/globalStorage\/abap2ui5\.abap2ui5\/example\/zcl_a2ui5_demo\.clas\.abap$/i.test(uri.path);
+}

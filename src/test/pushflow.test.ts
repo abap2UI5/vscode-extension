@@ -106,7 +106,7 @@ function harness(over: Partial<PushFlowHost> = {}, sys = system()) {
     },
     confirmActions: () => true,
     showServerDiff: async (q) => note("diff", { part: q.part, file: q.file }),
-    serverChangedAt: async () => undefined,
+    serverChangedAt: async () => "2026-12-12T09:00:00Z",
     previewChangedAt: () => undefined,
     progress: (_c, run) => run(),
     relative: (file) => path.relative(WS, file).split(path.sep).join("/"),
@@ -180,7 +180,7 @@ test("the first push of an agent asks the first-push question, and its yes is th
   const o = sent(await h.flow.push(MAIN_FILE, "agent"));
   assert.equal(o.result.outcome, "activated");
   assert.deepEqual(h.kinds(), ["connect", "firstPush"]);
-  assert.deepEqual(h.asked[1][1], { caller: "agent", className: "ZCL_DEMO_APP", where: "DEV (dev.example:44300)", fileCount: 1 });
+  assert.deepEqual(h.asked[1][1], { caller: "agent", className: "ZCL_DEMO_APP", where: "DEV (dev.example:44300, client 100)", fileCount: 1 });
   assert.ok(h.sys.calls.includes(`PUT ${META}/source/main`));
 });
 
@@ -390,4 +390,33 @@ test("the T11 texts say what is pushed where", () => {
   const q = { className: "ZCL_A", system: "DEV", where: "DEV (dev:443)", files: ["src/zcl_a.clas.abap"] };
   assert.equal(agentPushSummary(q), "push ZCL_A to system 'DEV' and activate it");
   assert.match(agentPushDetail(q), /replaced by the local files and activated, under your user\.\n- src\/zcl_a\.clas\.abap/);
+});
+
+test("a failed server timestamp read needs explicit confirmation before writing", async () => {
+  const h = harness({
+    previewChangedAt: () => "2026-12-12T09:00:00Z",
+    serverChangedAt: async () => { throw new Error("offline"); },
+    askConflict: async q => { assert.equal(q.serverChangedAt, ""); return undefined; },
+  });
+  assert.equal((await h.flow.push(MAIN_FILE, "user")).kind, "declined");
+  assert.deepEqual(h.sys.calls, []);
+});
+
+test("direct compare can inspect an unsaved file without a push prompt or a write", async () => {
+  const h = harness({
+    readClass: async (_base, _caller, compareOnly) => {
+      assert.equal(compareOnly, true);
+      return { sources: { main: LOCAL_MAIN }, dirty: ["main"] };
+    },
+  });
+  await h.flow.compare(MAIN_FILE);
+  assert.deepEqual(h.kinds(), ["connect", "diff"]);
+  assert.deepEqual(h.sys.calls, []);
+});
+
+test("an unknown timestamp after activation cannot grant silent pushes", async () => {
+  const h = harness({ serverChangedAt: async () => undefined });
+  await h.flow.push(MAIN_FILE, "user");
+  await h.flow.push(MAIN_FILE, "user");
+  assert.deepEqual(h.kinds(), ["connect", "firstPush", "connect", "firstPush"]);
 });

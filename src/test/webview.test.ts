@@ -545,3 +545,16 @@ test("an applied model document goes into the app through the restore path", () 
   // and the host hears whether it went in
   assert.ok(branch.includes("type: 'modelApplied', ok: true"));
 });
+
+test("live pictures use a nonce, escape control labels and identify the source version", () => {
+  const html = viewPreviewHtml({
+    ...SHOT, live: true, version: 42, errors: [],
+    shots: [{ uri: "view.png", label: "phone", boxes: [
+      { x: 0, y: 0, w: 1, h: 1, label: "</title><script>unexpected", start: 5, end: 15 },
+    ] }],
+  });
+  assert.match(html, /script nonce="n0nce"/);
+  assert.match(html, /data-start="5"/);
+  assert.match(html, /version: 42/);
+  assert.ok(!html.includes("<script>unexpected"));
+});

@@ -102,6 +102,7 @@ test("the debug build of a real transpiled app: hooks on every statement, a meth
     assert.deepEqual(build.problems, []);
     assert.deepEqual(build.modules, ["zcl_app_001.clas.mjs"]);
     const js = build.sources[pathToFileURL(l.module).href];
+    assert.equal(build.sources[pathToFileURL(fs.realpathSync(l.module)).href], js);
     assert.ok(js.startsWith(DBG_PRELUDE));
     assert.equal(moduleParseError(js), undefined);
     // every hook goes on a line that is already there

@@ -1,5 +1,9 @@
+import { isStoredExample } from "./abap";
 import * as vscode from "vscode";
 import { CONFIG_SECTION } from "./settings";
+import { createHash } from "node:crypto";
+import { ControlBox, controlBoxes, sourceControls } from "./inspect";
+import { abapNsMap, viewOutline } from "./context";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
@@ -50,7 +54,20 @@ const PREVIEW_TIMEOUT_MS = 60_000;
  *  that will not resolve itself (an index lock, a stalled credential helper). */
 const GIT_TIMEOUT_MS = 15_000;
 
+let live = false;
+let slot = 0;
+let viewportOverride: string | undefined;
+const viewport = () => (live && viewportOverride) || config().get<string>("viewPreview.viewport", "1280x900");
+let timer: NodeJS.Timeout | undefined;
+let paintedVersion = -1;
+let previewLog: (m: string) => void;
+
+function previewSource() {
+  return vscode.workspace.textDocuments.find(doc => doc.uri.toString() === previewed?.toString());
+}
+
 interface Shot {
+  boxes?: ControlBox[];
   uri: string;
   label: string;
 }
@@ -109,7 +126,7 @@ function titleOf(doc: vscode.TextDocument): string {
  * literal seeds, which for a table filled by a SELECT is an empty table.
  */
 export function mockFileFor(doc: vscode.TextDocument): string | undefined {
-  if (doc.uri.scheme === "file") {
+  if (doc.uri.scheme === "file" || isStoredExample(doc.uri)) {
     const candidate = doc.uri.fsPath.replace(
       /\.(clas\.abap|abap|view\.xml|fragment\.xml|xml)$/i,
       ".mock.json"
@@ -193,18 +210,36 @@ async function render(
   superseded: () => boolean
 ): Promise<{ files: string[]; errors: string[]; problem?: string }> {
   const scratchDir = path.join(dir, source.prefix);
+  if (live) fs.rmSync(scratchDir, { force: true, recursive: true });
   fs.mkdirSync(scratchDir, { recursive: true });
   const scratch = path.join(scratchDir, scratchFileName(source.fileName));
   fs.writeFileSync(scratch, source.text);
+  let model = source.mock;
+  if (live && model) {
+    const open = vscode.workspace.textDocuments.find(doc => doc.uri.fsPath === model && doc.isDirty);
+    if (open) {
+      const json = open.getText();
+      try {
+        JSON.parse(json);
+      } catch {
+        return { files: [], errors: [], problem: "Preview data is not valid JSON yet." };
+      }
+      model = path.join(scratchDir, "preview.mock.json");
+      fs.writeFileSync(model, json);
+    }
+  }
   const checker = checkerCommand();
+  const geometry = live && checker.cmd === "node" && checker.args.length === 1 &&
+    path.isAbsolute(checker.args[0]) && path.basename(checker.args[0]) === "cli.mjs";
   const args = [
+    ...(geometry ? ["--require", path.join(__dirname, "preview-geometry.cjs")] : []),
     ...checker.args,
     ...screenshotArgs({
       target: scratch,
       out: path.join(scratchDir, "view.png"),
       theme: config().get<string>("viewPreview.theme", "sap_horizon"),
-      viewport: config().get<string>("viewPreview.viewport", "1280x900"),
-      model: source.mock,
+      viewport: viewport(),
+      model,
     }),
     /* `--no-config`: the picture is rendered from a scratch copy in the temp
      * directory, and everything that steers it (theme, viewport, mock model)
@@ -233,7 +268,7 @@ async function render(
     checker.cmd === "node"
       ? {
           cwd: dir,
-          env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", ...checker.env },
+          env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", ...checker.env, A2UI5_GEOMETRY: scratchDir },
           timeoutMs: PREVIEW_TIMEOUT_MS,
           abandoned: superseded,
         }
@@ -315,8 +350,10 @@ function paint(
     cspSource: target.webview.cspSource,
     title: titleOf(doc),
     shots: state.shots,
+    live,
+    version: paintedVersion,
     theme: config().get<string>("viewPreview.theme", "sap_horizon"),
-    viewport: config().get<string>("viewPreview.viewport", "1280x900"),
+    viewport: viewport(),
     /* Which data the picture shows is not a detail: an empty table is a
      * perfectly correct rendering of a model with no rows, and without this
      * line nobody can tell that from a broken binding. */
@@ -370,7 +407,11 @@ async function refresh(
   log: (m: string) => void,
   options: { compare?: boolean } = {}
 ): Promise<void> {
-  if (!panel || !workDir) {
+  if (!vscode.workspace.isTrusted) {
+    void vscode.window.showWarningMessage("The render gate needs a trusted workspace.");
+    return;
+  }
+  if (!panel || !workDir || previewed?.toString() !== doc.uri.toString()) {
     return;
   }
   if (running) {
@@ -383,13 +424,15 @@ async function refresh(
   running = true;
   const target = panel;
   const startedFor = previewed?.toString();
+  const version = doc.version;
+  const wasLive = live;
   const dir = workDir;
-  const sizes = viewportCount(config().get<string>("viewPreview.viewport", "1280x900"));
+  const sizes = viewportCount(viewport());
   const mock = mockFileFor(doc);
   // the panel went away, or was pointed at another document - whose render
   // this is not, so the child is killed instead of finishing for nobody
   const superseded = () =>
-    target !== panel || previewed?.toString() !== startedFor;
+    target !== panel || previewed?.toString() !== startedFor || live !== wasLive || (live && doc.version !== version);
   try {
     paint(target, doc, { ...shown, busy: true }, mock);
     const runs: Array<{ prefix: string; caption: string; text: string }> = [];
@@ -415,7 +458,7 @@ async function refresh(
       runs.push({ prefix: "head", caption: "HEAD", text: before });
     }
     runs.push({
-      prefix: "now",
+      prefix: live ? "live-" + (1 - slot) : "now",
       caption: options.compare ? "working tree" : "",
       text: doc.getText(),
     });
@@ -437,9 +480,21 @@ async function refresh(
       errors.push(
         ...result.errors.map((e) => (run.caption ? `${run.caption}: ${e}` : e))
       );
+      const controls = live && doc.languageId === "abap"
+        ? sourceControls(viewOutline(run.text), abapNsMap(run.text)) : [];
       for (const file of result.files) {
+        let boxes: ControlBox[] = [];
+        if (controls.length && path.resolve(file).startsWith(dir + path.sep)) {
+          try {
+            const key = createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+            const sidecar = path.join(dir, run.prefix, key + ".json");
+            boxes = controlBoxes(JSON.parse(fs.readFileSync(sidecar, "utf8")), controls);
+            fs.unlinkSync(sidecar);
+          } catch { /* an older gate still supplies a picture */ }
+        }
         const label = shotLabel(file, sizes);
         shots.push({
+          boxes,
           uri: `${target.webview.asWebviewUri(vscode.Uri.file(file))}?v=${++generation}`,
           label: run.caption ? `${run.caption} · ${label}` : label,
         });
@@ -447,7 +502,13 @@ async function refresh(
     }
     // a failed re-render keeps the last good pictures and says what went
     // wrong above them; a first render that fails has none to keep
-    shown = shots.length ? { shots, errors } : shown;
+    if (shots.length && (!live || !errors.length || !shown.shots.length)) {
+      shown = { shots, errors };
+      paintedVersion = version;
+      if (live) slot = 1 - slot;
+    } else if (live && shown.shots.length) {
+      problem = "Showing the last successful render. " + (problem ?? errors.join(" "));
+    }
     paint(target, doc, { ...shown, problem }, mock);
     log(
       `view-preview: ${shots.length} picture(s), ${errors.length} render error(s)` +
@@ -493,6 +554,8 @@ function openPanel(doc: vscode.TextDocument): void {
     shown = { shots: [], errors: [] };
     lastMode = {};
   }
+  clearTimeout(timer);
+  queued = undefined;
   previewed = doc.uri;
   if (!workDir) {
     workDir = fs.mkdtempSync(path.join(os.tmpdir(), "abap2ui5-preview-"));
@@ -504,8 +567,7 @@ function openPanel(doc: vscode.TextDocument): void {
       { viewColumn: vscode.ViewColumn.Beside, preserveFocus: true },
       {
         retainContextWhenHidden: true,
-        // pictures only - the panel runs no script of its own, so it is
-        // given no permission to
+        enableScripts: true,
         localResourceRoots: [vscode.Uri.file(workDir)],
       }
     );
@@ -516,7 +578,27 @@ function openPanel(doc: vscode.TextDocument): void {
         dark: vscode.Uri.joinPath(extensionUri, "media", "icon-dark.svg"),
       };
     }
+    panel.webview.onDidReceiveMessage(async message => {
+      const source = previewSource();
+      if (!live || !source) return;
+      if (["390x844", "768x1024", "1280x900", "390x844,768x1024,1280x900", "configured"].includes(message?.viewport)) {
+        viewportOverride = message.viewport === "configured" ? undefined : message.viewport;
+        await refresh(source, previewLog);
+        return;
+      }
+      if (source.version !== paintedVersion || message?.version !== paintedVersion) return;
+      const hit = shown.shots.some(s => s.boxes?.some(b => b.start === message.start));
+      if (!hit) return;
+      const position = source.positionAt(message.start);
+      const column = vscode.window.visibleTextEditors.find(e => e.document === source)?.viewColumn;
+      await vscode.window.showTextDocument(source, {
+        viewColumn: column ?? vscode.ViewColumn.One, selection: new vscode.Range(position, position),
+      });
+    });
     panel.onDidDispose(() => {
+      clearTimeout(timer);
+      live = false;
+      viewportOverride = undefined;
       panel = undefined;
       previewed = undefined;
       shown = { shots: [], errors: [] };
@@ -534,13 +616,74 @@ function openPanel(doc: vscode.TextDocument): void {
   panel.reveal(vscode.ViewColumn.Beside, true);
 }
 
+export async function previewExample(name: string, xml: string): Promise<void> {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "abap2ui5-control-"));
+  const file = path.join(dir, name + ".view.xml");
+  try {
+    fs.writeFileSync(file, xml);
+    const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(file));
+    live = false;
+    openPanel(doc);
+    lastMode = {};
+    await refresh(doc, previewLog);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 export function registerViewPreview(
   context: vscode.ExtensionContext,
   log: (m: string) => void
 ): void {
   extensionUri = context.extensionUri;
+  previewLog = log;
+  const schedule = (source: vscode.TextDocument) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      if (live && panel && !source.isClosed) void refresh(source, log);
+    }, 400);
+  };
   context.subscriptions.push(
-    { dispose: disposeWorkDir },
+    { dispose: () => { clearTimeout(timer); disposeWorkDir(); } },
+    vscode.commands.registerCommand("abap2ui5.livePreview", async () => {
+      const doc = pickDocument();
+      if (!doc || !hasOwnView(doc)) {
+        void vscode.window.showInformationMessage("Open an ABAP view builder class or a .view.xml first.");
+        return;
+      }
+      if (!vscode.workspace.isTrusted) return vscode.window.showWarningMessage("Live preview needs a trusted workspace.");
+      live = true;
+      openPanel(doc);
+      lastMode = {};
+      await refresh(doc, log);
+      if (previewed?.toString() === doc.uri.toString() && paintedVersion === doc.version) {
+        return { pictures: shown.shots.length, targets: shown.shots.reduce((sum, s) => sum + (s.boxes?.length ?? 0), 0) };
+      }
+    }),
+    vscode.commands.registerCommand("abap2ui5.editMock", async () => {
+      const active = pickDocument();
+      const doc = active && hasOwnView(active) ? active : previewSource();
+      if (!doc) return vscode.window.showInformationMessage("Open an app class first.");
+      const mock = mockFileFor(doc);
+      if (mock) return vscode.window.showTextDocument(vscode.Uri.file(mock), { preview: false });
+      await vscode.commands.executeCommand("abap2ui5.generateMock", { uri: doc.uri });
+    }),
+    vscode.workspace.onDidChangeTextDocument(e => {
+      if (!live || !panel || !e.contentChanges.length) return;
+      if (previewed?.toString() === e.document.uri.toString()) schedule(e.document);
+      else if (/\.mock\.json$/i.test(e.document.fileName)) {
+        const source = previewSource();
+        if (source && mockFileFor(source) === e.document.uri.fsPath) schedule(source);
+      }
+    }),
+    vscode.window.onDidChangeTextEditorSelection(e => {
+      if (!live || !panel || e.textEditor.document.uri.toString() !== previewed?.toString()) return;
+      const doc = e.textEditor.document;
+      const offset = doc.offsetAt(e.textEditor.selection.active);
+      const matches = shown.shots.flatMap(s => s.boxes ?? []).filter(b => offset >= b.start && offset <= b.end);
+      const start = doc.version === paintedVersion ? matches.sort((a, b) => b.start - a.start)[0]?.start : undefined;
+      void panel.webview.postMessage({ start });
+    }),
 
     vscode.commands.registerCommand("abap2ui5.previewView", async () => {
       const doc = pickDocument();
@@ -551,6 +694,7 @@ export function registerViewPreview(
         );
         return;
       }
+      live = false;
       openPanel(doc);
       lastMode = {};
       await refresh(doc, log);
@@ -565,6 +709,7 @@ export function registerViewPreview(
         );
         return;
       }
+      live = false;
       openPanel(doc);
       lastMode = { compare: true };
       await refresh(doc, log, lastMode);
@@ -575,6 +720,11 @@ export function registerViewPreview(
      * In the mode the panel was opened in: a save after "Preview Diff" must
      * re-render the comparison, not quietly drop it. */
     vscode.workspace.onDidSaveTextDocument(async (doc) => {
+      if (live && panel) {
+        const source = previewSource();
+        if (source && /\.mock\.json$/i.test(doc.fileName) && mockFileFor(source) === doc.uri.fsPath) schedule(source);
+        return;
+      }
       if (panel && previewed && doc.uri.toString() === previewed.toString()) {
         await refresh(doc, log, lastMode);
       }

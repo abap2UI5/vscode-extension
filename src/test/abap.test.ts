@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  isStoredExample,
   classNameOf,
   isAppClass,
   appClassInfoOf,
@@ -446,4 +447,11 @@ test("a CLASS DEFINITION inside a string template does not name the class", () =
   assert.equal(classNameOf(source, "x.clas.abap"), "ZCL_GEN");
   assert.equal(superclassOf(source), "ZCL_GEN_BASE");
   assert.equal(classDefinitionOffset(source), source.indexOf("CLASS zcl_gen DEFINITION"));
+});
+
+test("only the guided example is an editable source under VS Code user data", () => {
+  const path = "/profile/User/globalStorage/abap2ui5.abap2ui5/example/zcl_a2ui5_demo.clas.abap";
+  assert.ok(isStoredExample({ scheme: "vscode-userdata", path }));
+  assert.ok(!isStoredExample({ scheme: "git", path }));
+  assert.ok(!isStoredExample({ scheme: "vscode-userdata", path: path.replace("demo", "other") }));
 });

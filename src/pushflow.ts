@@ -115,7 +115,7 @@ export interface PushFlowHost {
   trusted(): boolean;
   /** Reads the class's files beside `base` - for the user after saving the
    *  dirty ones. */
-  readClass(base: string, caller: PushCaller): Promise<ClassFiles>;
+  readClass(base: string, caller: PushCaller, compareOnly?: boolean): Promise<ClassFiles>;
   /** The system to push to; undefined when the user backed out. */
   system(caller: PushCaller): Promise<PushSystem | Refusal | undefined>;
   /** Whether the system, or any profile on its origin, is production. */
@@ -138,6 +138,8 @@ export interface PushFlowHost {
     className: string;
     part: ClassPart;
     file: string;
+    sources: ClassFiles["sources"];
+    base: string;
     where: string;
     sapClient?: string;
   }): Promise<void>;
@@ -235,7 +237,10 @@ export function activationRecordOf(input: {
     outcome: result.outcome,
   };
   if (result.outcome === "refused" || result.outcome === "failed") {
-    return { ...head, success: false, written: [], inactive: [], reason: result.reason, messages: [] };
+    return {
+      ...head, success: false, inactive: [], reason: result.reason, messages: [],
+      written: (result.written ?? []).map(part => input.relative(partFileName(input.base, part))),
+    };
   }
   return {
     ...head,
@@ -372,7 +377,11 @@ export class PushFlow {
     }
   }
 
-  async #run(file: string, caller: PushCaller): Promise<PushOutcome> {
+  compare(file: string): Promise<PushOutcome> {
+    return this.#run(file, "user", true);
+  }
+
+  async #run(file: string, caller: PushCaller, compareOnly = false): Promise<PushOutcome> {
     const host = this.host;
     if (!host.trusted()) {
       return { kind: "refused", reason: RESTRICTED_PUSH };
@@ -383,13 +392,13 @@ export class PushFlow {
     }
     const { base, part } = named;
     const mainFile = partFileName(base, "main");
-    const files = await host.readClass(base, caller);
+    const files = await host.readClass(base, caller, compareOnly);
     const main = files.sources.main;
     if (main === undefined) {
       return { kind: "refused", reason: `${host.relative(mainFile)} cannot be read - nothing was pushed.` };
     }
     const className = classNameOf(main, mainFile);
-    if (files.dirty.length) {
+    if (!compareOnly && files.dirty.length) {
       const dirty = files.dirty.map((p) => host.relative(partFileName(base, p))).join(", ");
       return {
         kind: "refused",
@@ -421,12 +430,12 @@ export class PushFlow {
     if (!origin) {
       return { kind: "refused", reason: `the launch URL of ${system.name} is not a valid URL.` };
     }
-    const where = `${system.name} (${new URL(origin).host})`;
+    const sapClient = sapClientOf(externalUrl);
+    const where = `${system.name} (${new URL(origin).host}${sapClient ? ", client " + sapClient : ""})`;
     if (system.role === "production" || host.isProduction(system, origin)) {
       host.log(`push: ${className} refused - ${system.name} is a production system`);
       return { kind: "refused", reason: productionRefusal(where) };
     }
-    const sapClient = sapClientOf(externalUrl);
     const key = `${origin}|${sapClient ?? ""}|${className}`;
 
     const connected = await host.connect(system, origin, caller);
@@ -446,7 +455,7 @@ export class PushFlow {
       },
     };
     const compare = async (): Promise<PushOutcome> => {
-      await host.showServerDiff({ deps, className, part, file: partFileName(base, part), where, sapClient });
+      await host.showServerDiff({ deps, sources: files.sources, base, className, part, file: partFileName(base, part), where, sapClient });
       return {
         kind: "declined",
         reason:
@@ -455,6 +464,8 @@ export class PushFlow {
         silent: true,
       };
     };
+
+    if (compareOnly) return compare();
 
     // the first push of this class to this system in this window
     let stepConfirmed = false;
@@ -471,7 +482,6 @@ export class PushFlow {
       if (pick !== "push") {
         return { kind: "declined", reason: declinedBy(className, "the push"), silent: true };
       }
-      this.#confirmed.add(key);
       stepConfirmed = true;
     }
 
@@ -505,11 +515,11 @@ export class PushFlow {
       try {
         serverChangedAt = await host.serverChangedAt(className, sapClient);
       } catch {
-        // no verdict - the push below says what the system answers
+        // No verdict requires an explicit decision.
       }
-      if (serverChangedAt && isNewer(serverChangedAt, seen)) {
+      if (!serverChangedAt || isNewer(serverChangedAt, seen)) {
         const pick = await this.#ask(caller, (signal) =>
-          host.askConflict({ caller, className, where, serverChangedAt, seen, signal })
+          host.askConflict({ caller, className, where, serverChangedAt: serverChangedAt ?? "", seen, signal })
         );
         if (pick === "timeout") {
           return { kind: "declined", reason: timedOut(className, this.#timeoutMs) };
@@ -521,8 +531,7 @@ export class PushFlow {
           return {
             kind: "declined",
             reason:
-              `${className} was changed on ${where} since it was last pushed or run here, and the ` +
-              "user did not push over that change. Nothing was sent.",
+              `The user declined to overwrite ${className} on ${where}. Nothing was sent.`,
             silent: true,
           };
         }
@@ -547,11 +556,15 @@ export class PushFlow {
       relative: (f) => host.relative(f),
     });
     this.activations.add(record);
+    // Without a trustworthy baseline the next push needs a fresh decision.
+    this.#confirmed.delete(key);
     if (result.outcome === "activated") {
+      this.#pushedAt.delete(key);
       try {
         const changedAt = await host.serverChangedAt(className, sapClient);
         if (changedAt) {
           this.#pushedAt.set(key, changedAt);
+          this.#confirmed.add(key);
         }
       } catch {
         this.#pushedAt.delete(key);

@@ -689,6 +689,10 @@ ${BASE_CSS}
     // From here on it is the host's protocol: the toolbar's own state. The
     // app frame may not write any of it.
     if (fromApp) { return; }
+    if (msg.type === 'highlightControl') {
+      postToApp({ __abap2ui5Cmd: 'highlightControl', control: msg.control });
+      return;
+    }
     if (msg.type === 'stale') {
       // Only the first save after a load says it out loud; the badge stays.
       // 'force' is the watch's give-up, worth a toast even on a stale badge.

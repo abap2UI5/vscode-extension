@@ -31,6 +31,8 @@ const STABLE_SINCE: Record<string, string> = {
   menus: "1.0.0",
   keybindings: "1.0.0",
   configuration: "1.0.0",
+  // https://github.com/microsoft/vscode/blob/1.0.0/extensions/javascript/package.json
+  languages: "1.0.0",
   snippets: "1.0.0",
   jsonValidation: "1.0.0",
   viewsContainers: "1.24.0",

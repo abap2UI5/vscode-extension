@@ -170,6 +170,23 @@ window.addEventListener('message',function(evt){
   if(evt.source!==window.parent)return;
   var cmd=evt&&evt.data&&evt.data.__abap2ui5Cmd;
   if(!cmd)return;
+  if(cmd==='highlightControl'&&!inspectOn){
+    clearHover();
+    var wanted=evt.data.control;
+    if(!wanted)return;
+    var nodes=document.querySelectorAll('[data-sap-ui]'), candidates=[];
+    for(var i=0;i<nodes.length;i++){
+      var id=nodes[i].getAttribute('data-sap-ui'),ctrl=byId(id);
+      if(!ctrl||!ctrl.getMetadata||ctrl.getMetadata().getName()!==wanted.type)continue;
+      if(wanted.id&&id!==wanted.id&&!id.endsWith('--'+wanted.id))continue;
+      candidates.push(nodes[i]);
+    }
+    var hit=wanted.id?candidates[0]:candidates.length===wanted.count?candidates[wanted.index]:null;
+    if(hit){
+      hoverEl=hit;prevOutline=hit.style.outline;hit.style.outline='2px solid #0a84ff';
+    }
+    return;
+  }
   if(cmd==='inspect'){setInspect(!!evt.data.on);}
   if(cmd==='model'){sendModel('model');}
   if(cmd==='model-restore'){sendModel('model-restore');}

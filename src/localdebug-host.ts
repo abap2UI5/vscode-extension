@@ -271,7 +271,10 @@ export function debugBuild(modules: DevModule[], statements: Map<string, Stateme
       out.problems.push(`${name}: the instrumented module does not parse (${broken}) - it runs without breakpoints`);
       continue;
     }
+    // Node resolves imports through symlinks by default. Keep the lexical
+    // URL too for --preserve-symlinks and for callers using the build path.
     out.sources[pathToFileURL(mod.file).href] = js;
+    out.sources[pathToFileURL(fs.realpathSync(mod.file)).href] = js;
     out.modules.push(name);
     for (const m of result.methods) {
       (out.stops[m.file] ??= []).push({

@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- Open the **abap2UI5** activity bar for app actions, favorites, workspace
+  apps, quality checks and roundtrip history. Try the local starter without SAP.
+- **Live Preview (No System)** follows edits and offers device sizes,
+  mock data and navigation between rendered controls and ABAP. The running
+  app also highlights controls as the cursor moves. **Explore UI5 Controls**
+  offers version hints, previews, links and builder calls.
+- Compare all class parts before pushing. Failed saves stop the push,
+  unavailable conflict checks require a decision when a baseline exists,
+  and a second read under lock catches intervening edits. Failed transfers
+  list confirmed writes.
+- On macOS, resolve linked build paths for debugger breakpoints and missing
+  nested baseline directories. Local activation rebuilds the running backend.
+
 - **The agent app tools follow abap2UI5's removal of windowed tables.**
   abap2UI5 removed `window_bind_tab( )` after 1.152.0, and the agent client
   the extension takes from the abap2UI5 MCP server dropped it with it - now

@@ -1,3 +1,4 @@
+import { isStoredExample } from "./abap";
 import * as vscode from "vscode";
 import * as fs from "fs";
 import { classNameOf } from "./abap";
@@ -24,7 +25,7 @@ const MOCK_SUFFIX = ".mock.json";
 /** The mock file's path for a document on disk, by the linter's convention -
  *  undefined for a virtual document or a name the convention does not fit. */
 export function mockPathFor(doc: vscode.TextDocument): string | undefined {
-  if (doc.uri.scheme !== "file") {
+  if (doc.uri.scheme !== "file" && !isStoredExample(doc.uri)) {
     return undefined;
   }
   const candidate = doc.uri.fsPath.replace(/\.(clas\.abap|abap)$/i, MOCK_SUFFIX);

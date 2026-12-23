@@ -142,6 +142,7 @@ export function registerAppView(context: vscode.ExtensionContext): void {
         }
       },
     },
+    vscode.window.createTreeView("abap2ui5.workspaceApps", { treeDataProvider: provider }),
     vscode.window.createTreeView("abap2ui5.apps", { treeDataProvider: provider }),
     // every change of the index: a rebuild in the background (a subclass of
     // a base class it did not know before is an app now), a saved class

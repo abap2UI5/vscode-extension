@@ -63,6 +63,7 @@ export interface PreviewSurface {
  * in `context.subscriptions`.
  */
 export class Session implements vscode.Disposable {
+  readonly developmentChanged = new vscode.EventEmitter<void>();
   readonly proxy = new SapProxy();
 
   /** App currently shown (tab or panel) — the target of reload-on-save. */
@@ -275,6 +276,7 @@ export class Session implements vscode.Disposable {
   }
 
   updateStatusItem(): void {
+    this.developmentChanged.fire();
     if (!this.currentTarget) {
       this.statusItem.hide();
       return;
@@ -283,7 +285,7 @@ export class Session implements vscode.Disposable {
     // looked up by name: the target only records which system it came from
     const shownOn = this.currentTarget.system;
     const role = allSystems().find((system) => system.name === shownOn)?.role;
-    this.statusItem.text = statusText(this.currentTarget.className, role);
+    this.statusItem.text = statusText(this.currentTarget.className, role) + " · " + shownOn;
     this.statusItem.backgroundColor =
       role === "production"
         ? new vscode.ThemeColor("statusBarItem.warningBackground")
@@ -300,6 +302,7 @@ export class Session implements vscode.Disposable {
     this.watch.dispose();
     this.proxy.dispose();
     this.appPanel?.dispose();
+    this.developmentChanged.dispose();
     this.statusItem.dispose();
     this.output.dispose();
     this.trafficOutput.dispose();

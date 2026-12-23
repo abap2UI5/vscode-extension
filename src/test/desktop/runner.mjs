@@ -76,6 +76,7 @@ function makeWorkspace() {
     path.join(dir, ".vscode", "settings.json"),
     `${JSON.stringify(
       {
+        "chat.disableAIFeatures": true,
         "abap2ui5.viewCheck.render": false,
         "abap2ui5.viewCheck.live": false,
         "abap2ui5.viewCheck.onSave": false,
@@ -116,13 +117,15 @@ async function main() {
 
   let vscodeExecutablePath;
   try {
-    vscodeExecutablePath = await downloadAndUnzipVSCode("stable");
+    vscodeExecutablePath = process.env.ABAP2UI5_VSCODE_PATH || await downloadAndUnzipVSCode("stable");
   } catch (err) {
     unavailable(`VS Code could not be downloaded - ${err?.message ?? err}`);
     return;
   }
 
   const workspace = makeWorkspace();
+  // Long checkout paths can exceed macOS's Unix socket path limit.
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), "a2ui5-"));
   try {
     // From here on every failure is a real one: the host started, so
     // whatever went wrong is about this extension.
@@ -130,8 +133,14 @@ async function main() {
       vscodeExecutablePath,
       extensionDevelopmentPath: ROOT,
       extensionTestsPath: SUITE,
+      // Electron can drop explicitly empty Git environment entries.
+      extensionTestsEnv: {
+        ABAP2UI5_EMPTY_GIT_VALUES: Object.keys(process.env)
+          .filter(key => /^GIT_CONFIG_VALUE_\d+$/.test(key) && process.env[key] === "").join(","),
+      },
       launchArgs: [
         workspace,
+        `--user-data-dir=${profile}`,
         // Nothing else in the host may publish diagnostics or grab the
         // commands - the extension under development stays enabled.
         "--disable-extensions",
@@ -144,6 +153,7 @@ async function main() {
     }
     console.log("test:desktop: the extension activated and the gate found its snapshot");
   } finally {
+    fs.rmSync(profile, { recursive: true, force: true, maxRetries: 3 });
     fs.rmSync(workspace, { recursive: true, force: true });
   }
 }

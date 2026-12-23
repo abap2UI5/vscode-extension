@@ -9,6 +9,44 @@ you type, so a broken view is a squiggle rather than a blank screen.
 Works with any system running abap2UI5 (on-premise or cloud). The only thing
 tying the extension to a system is the launch URL you configure once.
 
+## Start in the abap2UI5 activity bar (desktop)
+
+- **Try a Local Example** selects Local (transpiled) and opens the bundled
+  starter class in extension storage. The first build needs a trusted
+  workspace, Node, npm, Git and network access. Edits survive a restart.
+  **Select System** switches back to SAP.
+- **Live Preview (No System)** starts rendering after a 400 ms pause in
+  typing. Rendering itself takes longer. Pick a device or compare all three.
+  The panel keeps the last successful image when a render fails. **Edit
+  Preview Data** opens the mock JSON or generates a skeleton. Live Preview
+  follows valid JSON edits before you save. Use F9 to execute event handlers.
+- **Install Render Gate** supplies the local renderer for clickable ABAP
+  previews. Select a control to reveal its builder call, or move the cursor
+  in the source to highlight it. Explicit IDs give the most reliable matches.
+  Repeated controls without IDs use type and order when counts match. A
+  custom checker without geometry support still produces ordinary pictures.
+- **Explore UI5 Controls** searches the bundled API, flags controls newer
+  than the active UI5 target and offers API docs, preview and ABAP insertion.
+  Place the cursor just before the closing parenthesis in a builder chain.
+  Some controls need a specific parent, binding or library to render.
+- **Compare Class with Server** lists all parts before a push, including
+  server-only files that will be kept. Choose a row to open its diff and Esc
+  to leave the picker. Push separately when ready. The confirmation names
+  the client when present in the launch URL. A failed save stops the push.
+  After acquiring the lock the extension checks the source again. A partial
+  write is reported with the confirmed parts. Review the system before retrying.
+- **Roundtrips** lists the embedded app's recent events. Select one to
+  inspect the request, response, model diff or view instructions versus the
+  previous response in the same draft chain. The view comparison shows the
+  protocol payload, which can be a delta. Replay keeps its confirmation.
+  Bodies can contain business data. The history is held in memory only.
+
+For contributors, `npm run benchmark` measures outline parsing, control
+matching and model comparison for 100, 1,000 and 3,000 elements. The desktop
+suite accepts `ABAP2UI5_VSCODE_PATH` for an installed VS Code executable and
+`ABAP2UI5_TEST_RENDER_CLI` for a local linter CLI with its render runtime to
+exercise the sample app and clickable preview in an isolated profile.
+
 ## Documentation
 
 **→ [The extension, in full](https://abap2ui5.github.io/docs/advanced/vscode.html)**
@@ -588,6 +626,14 @@ reference is generated from `package.json` with `npm run commands`, and
 | Update Render Gate | `abap2ui5.updateRenderGate` |  |
 | Show MCP Status | `abap2ui5.showMcpStatus` |  |
 | Add All Findings of This Rule to the Baseline | `abap2ui5.baselineRule` |  |
+| Compare Class with Server | `abap2ui5.compareServer` |  |
+| Toggle Favorite App | `abap2ui5.toggleFavorite` |  |
+| Try a Local Example | `abap2ui5.tryExample` |  |
+| Explore UI5 Controls | `abap2ui5.controlExplorer` |  |
+| Inspect Roundtrip | `abap2ui5.inspectRoundtrip` |  |
+| Show Running Model | `abap2ui5.showModel` |  |
+| Live Preview (No System) | `abap2ui5.livePreview` |  |
+| Edit Preview Data | `abap2ui5.editMock` |  |
 <!-- END GENERATED COMMANDS -->
 
 ## Settings
