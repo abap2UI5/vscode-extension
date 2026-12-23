@@ -1,3 +1,4 @@
+import { isStoredExample } from "./abap";
 import * as vscode from "vscode";
 import * as path from "path";
 import { CONFIG_SECTION } from "./settings";
@@ -67,7 +68,7 @@ export function isCheckable(doc: vscode.TextDocument): boolean {
   // the revision side of a git diff is the same class again: checked, every
   // finding showed twice, and "fix all" put read-only edits into its one
   // WorkspaceEdit
-  if (isShadowScheme(doc.uri.scheme)) {
+  if (isShadowScheme(doc.uri.scheme) && !isStoredExample(doc.uri)) {
     return false;
   }
   const key = doc.uri.toString();
@@ -124,7 +125,7 @@ function decideCheckable(doc: vscode.TextDocument): boolean {
  *  and the mock generator need (an app class whose view comes from another
  *  class is checkable, but has nothing to render or to mock). */
 export function hasOwnView(doc: vscode.TextDocument): boolean {
-  return !isShadowScheme(doc.uri.scheme) && isViewSource(doc.fileName, doc.languageId, doc.getText());
+  return (!isShadowScheme(doc.uri.scheme) || isStoredExample(doc.uri)) && isViewSource(doc.fileName, doc.languageId, doc.getText());
 }
 
 /** The document to check on demand: the active editor when it is checkable,

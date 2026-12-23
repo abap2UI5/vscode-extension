@@ -186,7 +186,7 @@ export function activeSystem(
   return all.find((s) => s.name === chosen) ?? all[0];
 }
 
-async function setActive(
+export async function setActive(
   context: vscode.ExtensionContext,
   system: SystemProfile
 ): Promise<void> {

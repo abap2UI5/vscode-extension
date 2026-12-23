@@ -158,12 +158,14 @@ test("success: fetch token, compare, lock, write what differs, unlock, end the s
     `GET ${META}/source/main`,
     `GET ${META}/includes/implementations`,
     `POST ${META}?LOCK`,
+    `GET ${META}/source/main`,
+    `GET ${META}/includes/implementations`,
     `PUT ${META}/source/main`,
     `POST ${META}?UNLOCK`,
     "GET /sap/bc/adt/compatibility/graph",
     "POST /sap/bc/adt/activation",
   ]);
-  const [meta, , , lock, put, unlock, drop, act] = sys.sent;
+  const [meta, , , lock, , , put, unlock, drop, act] = sys.sent;
   // the token fetch and the stateful session (abap-adt-api src/AdtHTTP.ts)
   assert.equal(meta.headers["x-csrf-token"], "fetch");
   assert.equal(meta.headers["x-sap-adt-sessiontype"], "stateless");
@@ -386,4 +388,26 @@ test("the abapGit file of each part, and the part of each file", () => {
   assert.deepEqual(partOfFileName("/r/src/zcl_a.clas.testclasses.abap"), { base: "/r/src/zcl_a", part: "testclasses" });
   assert.equal(partOfFileName("/r/src/zcl_a.clas.macros.abap"), undefined);
   assert.equal(partOfFileName("/r/src/z.prog.abap"), undefined);
+});
+
+test("a concurrent edit to an unchanged include aborts before the first write", async () => {
+  let reads = 0;
+  const sys = system({
+    [`GET ${META}/includes/implementations`]: () => answer(200, ++reads === 1 ? "before" : "after"),
+  });
+  const result = await pushClass(push({ main: LOCAL_MAIN_NEW, implementations: "before" }), sys.deps());
+  assert.equal(result.outcome, "refused");
+  assert.ok(sys.calls().includes(`POST ${META}?UNLOCK`));
+  assert.ok(!sys.calls().some(call => call.startsWith("PUT") || call.includes("/activation")));
+});
+
+test("a connection loss on the second part reports the first write and releases the lock", async () => {
+  const sys = system({
+    [`PUT ${META}/includes/implementations`]: () => { throw new Error("offline"); },
+  });
+  const result = await pushClass(push({ main: LOCAL_MAIN_NEW, implementations: "changed" }), sys.deps());
+  assert.equal(result.outcome, "failed");
+  assert.deepEqual(result.written, ["main"]);
+  assert.match(result.reason, /offline.*Confirmed writes: main.*implementations/);
+  assert.ok(sys.calls().includes(`POST ${META}?UNLOCK`));
 });

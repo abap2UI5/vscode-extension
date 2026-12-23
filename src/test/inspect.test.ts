@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { abapNsMap, viewOutline } from "../context";
-import { matchOutline } from "../inspect";
+import { matchOutline, sourceControls, controlBoxes } from "../inspect";
 
 /*
  * The fixtures run the real pipeline: outline from the class, ns map from
@@ -117,4 +117,15 @@ test("nothing matching returns undefined, not a guess", () => {
     undefined
   );
   assert.equal(matchOutline(outline(), ns(), []), undefined);
+});
+
+test("live preview pairs repeated types by order, preferring explicit IDs and rejecting ambiguous clones", () => {
+  const calls = sourceControls(outline(), ns());
+  const button = { x: 0, y: 0, w: 0.3, h: 0.2, id: "__button1", type: "sap.m.Button" };
+  const named = { ...button, id: "view--rowButton" };
+  const both = controlBoxes([button, named], calls);
+  assert.equal(both.length, 2);
+  assert.ok(both[0].start < both[1].start);
+  assert.deepEqual(controlBoxes([button, named, button, { ...button, x: NaN }], calls), [both[1]]);
+  assert.deepEqual(controlBoxes({}, calls), []);
 });

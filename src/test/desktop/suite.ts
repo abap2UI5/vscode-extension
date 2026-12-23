@@ -46,6 +46,14 @@ const EXPECTED_COMMANDS = [
   "abap2ui5.screenshot",
   "abap2ui5.showTraffic",
   "abap2ui5.runUnitTests",
+  "abap2ui5.tryExample",
+  "abap2ui5.inspectRoundtrip",
+  "abap2ui5.controlExplorer",
+  "abap2ui5.livePreview",
+  "abap2ui5.compareServer",
+  "abap2ui5.editMock",
+  "abap2ui5.toggleFavorite",
+  "abap2ui5.showModel",
   // Shared with the web host, but the desktop registration is a different
   // code path and has broken on its own before.
   "abap2ui5.checkViews",
@@ -98,6 +106,10 @@ export async function run(): Promise<void> {
     );
   }
 
+  await vscode.commands.executeCommand("abap2ui5.development.focus");
+  await vscode.commands.executeCommand("abap2ui5.history.focus");
+  await vscode.commands.executeCommand("abap2ui5.workspaceApps.focus");
+
   // 3. The property gate end to end, over a real file in a real workspace
   // folder - the desktop path, where the check resolves its repo config from
   // the document's own directory (an untitled buffer would skip exactly that).
@@ -125,4 +137,36 @@ export async function run(): Promise<void> {
         `dist/properties.json next to the bundle looks exactly like this.`
     );
   }
+
+  // Opt in with an absolute path to a local linter CLI with its render runtime.
+  const cli = process.env.ABAP2UI5_TEST_RENDER_CLI;
+  if (cli) {
+    for (const key of (process.env.ABAP2UI5_EMPTY_GIT_VALUES ?? "").split(",")) {
+      if (/^GIT_CONFIG_VALUE_\d+$/.test(key)) process.env[key] ??= "";
+    }
+    await vscode.workspace.getConfiguration("abap2ui5").update(
+      "viewCheck.command", 'node "' + cli + '"', vscode.ConfigurationTarget.Global);
+    let watchdog: NodeJS.Timeout | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+      watchdog = setTimeout(() => reject(new Error("Demo timed out")), 90_000);
+    });
+    try {
+      await Promise.race([validateDemo(), timeout]);
+    } finally {
+      clearTimeout(watchdog);
+    }
+  }
+}
+
+async function validateDemo() {
+  await vscode.commands.executeCommand("abap2ui5.tryExample");
+  const example = vscode.workspace.textDocuments.find(d => d.fileName.endsWith("zcl_a2ui5_demo.clas.abap"));
+  if (!example || example.languageId !== "abap") throw new Error("Missing ABAP demo class");
+  await waitFor("the embedded app tab", () =>
+    vscode.window.tabGroups.all.some(group => group.tabs.some(tab => tab.input instanceof vscode.TabInputWebview)) || undefined, 8000);
+  await vscode.window.showTextDocument(example, vscode.ViewColumn.One);
+  const live = await vscode.commands.executeCommand<{ pictures: number; targets: number }>("abap2ui5.livePreview");
+  if (!live?.pictures || !live.targets) throw new Error("Demo render failed: " + JSON.stringify(live));
+  console.log("Validated live preview", live);
+  await vscode.commands.executeCommand("workbench.action.closeAllEditors");
 }

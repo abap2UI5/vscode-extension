@@ -409,6 +409,46 @@
         "command": "abap2ui5.baselineRule",
         "category": "abap2UI5",
         "title": "Add All Findings of This Rule to the Baseline"
+      },
+      {
+        "command": "abap2ui5.compareServer",
+        "title": "Compare Class with Server",
+        "category": "abap2UI5"
+      },
+      {
+        "command": "abap2ui5.toggleFavorite",
+        "title": "Toggle Favorite App",
+        "category": "abap2UI5"
+      },
+      {
+        "command": "abap2ui5.tryExample",
+        "title": "Try a Local Example",
+        "category": "abap2UI5"
+      },
+      {
+        "command": "abap2ui5.controlExplorer",
+        "title": "Explore UI5 Controls",
+        "category": "abap2UI5"
+      },
+      {
+        "command": "abap2ui5.inspectRoundtrip",
+        "title": "Inspect Roundtrip",
+        "category": "abap2UI5"
+      },
+      {
+        "command": "abap2ui5.showModel",
+        "title": "Show Running Model",
+        "category": "abap2UI5"
+      },
+      {
+        "command": "abap2ui5.livePreview",
+        "title": "Live Preview (No System)",
+        "category": "abap2UI5"
+      },
+      {
+        "command": "abap2ui5.editMock",
+        "title": "Edit Preview Data",
+        "category": "abap2UI5"
       }
     ],
     "mcpServerDefinitionProviders": [
@@ -668,6 +708,38 @@
         {
           "command": "abap2ui5.copyShareLink",
           "when": "editorLangId == abap"
+        },
+        {
+          "command": "abap2ui5.compareServer",
+          "when": "!isWeb"
+        },
+        {
+          "command": "abap2ui5.toggleFavorite",
+          "when": "!isWeb"
+        },
+        {
+          "command": "abap2ui5.tryExample",
+          "when": "!isWeb"
+        },
+        {
+          "command": "abap2ui5.controlExplorer",
+          "when": "!isWeb"
+        },
+        {
+          "command": "abap2ui5.inspectRoundtrip",
+          "when": "!isWeb"
+        },
+        {
+          "command": "abap2ui5.showModel",
+          "when": "!isWeb"
+        },
+        {
+          "command": "abap2ui5.livePreview",
+          "when": "!isWeb"
+        },
+        {
+          "command": "abap2ui5.editMock",
+          "when": "!isWeb"
         }
       ],
       "editor/title": [
@@ -890,6 +962,13 @@
           "title": "abap2UI5 Preview",
           "icon": "media/icon.svg"
         }
+      ],
+      "activitybar": [
+        {
+          "id": "abap2ui5Development",
+          "title": "abap2UI5",
+          "icon": "media/icon.svg"
+        }
       ]
     },
     "views": {
@@ -919,6 +998,24 @@
           "id": "abap2ui5.properties",
           "name": "Control Properties",
           "type": "webview"
+        }
+      ],
+      "abap2ui5Development": [
+        {
+          "id": "abap2ui5.development",
+          "name": "Development",
+          "when": "!isWeb"
+        },
+        {
+          "id": "abap2ui5.workspaceApps",
+          "name": "Workspace Apps",
+          "when": "!isWeb",
+          "visibility": "collapsed"
+        },
+        {
+          "id": "abap2ui5.history",
+          "name": "Roundtrips",
+          "when": "!isWeb"
         }
       ]
     },
@@ -1297,6 +1394,13 @@
         }
       }
     },
+    "languages": [
+      {
+        "id": "abap",
+        "aliases": ["ABAP"],
+        "filenames": ["zcl_a2ui5_demo.clas.abap"]
+      }
+    ],
     "snippets": [
       {
         "language": "abap",
@@ -1362,6 +1466,20 @@
         "description": "Launch an app with F9, keep the preview fresh on activation, and let the view check catch problems while you type.",
         "steps": [
           {
+            "id": "startHere",
+            "title": "Choose how to start",
+            "description": "Run the sample without SAP, create your own class or connect an existing system.\n[Try a Local Example](command:abap2ui5.tryExample)\n[Create New App](command:abap2ui5.newApp)\n[Connect SAP System](command:abap2ui5.setLaunchUrl)",
+            "when": "!isWeb",
+            "media": {
+              "markdown": "media/walkthrough/start.md"
+            },
+            "completionEvents": [
+              "onCommand:abap2ui5.tryExample",
+              "onCommand:abap2ui5.newApp",
+              "onCommand:abap2ui5.setLaunchUrl"
+            ]
+          },
+          {
             "id": "connect",
             "title": "Point the extension at your system",
             "description": "Set the launch URL of your abap2UI5 endpoint - `{class}` is the placeholder for the app class.\n[Set Launch URL](command:abap2ui5.setLaunchUrl)",
@@ -1387,7 +1505,7 @@
           {
             "id": "activate",
             "title": "Activate and reload with Ctrl+F3",
-            "description": "Only activation changes what the server runs - Ctrl+F3 activates through your ABAP tooling and reloads the preview.",
+            "description": "For a local app class, Ctrl+F3 pushes the class and its includes to SAP. For ADT files it activates through the ABAP tooling. Local (transpiled) rebuilds the preview.",
             "media": {
               "markdown": "media/walkthrough/activate.md"
             },
@@ -1457,6 +1575,10 @@
       {
         "view": "abap2ui5.findings",
         "contents": "Nothing found in what has been checked.\n\nThe view check runs while you type and on save, so this fills itself as you work. To cover everything at once rather than only what is open:\n\n[Check All Views](command:abap2ui5.checkWorkspace)"
+      },
+      {
+        "view": "abap2ui5.history",
+        "contents": "Run an embedded app and trigger an event to inspect its request, response and changes."
       }
     ]
   },
@@ -1488,7 +1610,8 @@
     "settings": "node scripts/generate-settings.mjs",
     "settings:check": "node scripts/generate-settings.mjs --check",
     "commands": "node scripts/generate-commands.mjs",
-    "commands:check": "node scripts/generate-commands.mjs --check"
+    "commands:check": "node scripts/generate-commands.mjs --check",
+    "benchmark": "node scripts/benchmark.mjs"
   },
   "devDependencies": {
     "@abap2ui5/linter": "0.13.2",

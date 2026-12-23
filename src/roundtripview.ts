@@ -4,6 +4,7 @@ import { activeSystem, allSystems } from "./systems";
 import { nodeRequest } from "./agentapps";
 import {
   bodyDocument,
+  viewInstructions,
   jsoncDocument,
   replayRoundtrip,
   Roundtrip,
@@ -41,7 +42,10 @@ export function registerRoundtripCommands(
   const ring = session.proxy.roundtrips;
 
   session.proxy.roundtripScope = () => activeSystem(context)?.name ?? "";
+  const changed = new vscode.EventEmitter<void>();
+  ring.onAdded = () => changed.fire();
   ring.onClear = () => {
+    changed.fire();
     const open = [...contents.keys()];
     contents.clear();
     for (const key of open) {
@@ -106,14 +110,59 @@ export function registerRoundtripCommands(
   };
 
   context.subscriptions.push(
-    emitter,
+    emitter, changed,
+    { dispose: () => { ring.onAdded = undefined; ring.onClear = undefined; contents.clear(); } },
+    vscode.window.createTreeView<number>("abap2ui5.history", {
+      treeDataProvider: {
+        onDidChangeTreeData: changed.event,
+        getChildren: () => ring.list().map(entry => entry.seq),
+        getTreeItem(seq) {
+          const entry = ring.get(seq);
+          if (!entry) return new vscode.TreeItem("Expired");
+          const summary = entry.summary();
+          const item = new vscode.TreeItem(roundtripLabel(summary));
+          item.description = roundtripDescription(summary);
+          item.tooltip = "HTTP " + entry.status + " · " + entry.requestBytes + " B sent · " + entry.responseBytes + " B received";
+          item.iconPath = new vscode.ThemeIcon(entry.status >= 400 ? "error" : "arrow-swap");
+          item.command = { command: "abap2ui5.inspectRoundtrip", title: "Inspect", arguments: [seq] };
+          return item;
+        },
+      },
+    }),
+    vscode.commands.registerCommand("abap2ui5.inspectRoundtrip", async (seq?: number) => {
+      const entry = seq === undefined ? await pick("Inspect Roundtrip", false) : ring.get(seq);
+      if (!entry || ring.get(entry.seq) !== entry) return;
+      const actions = ["Model changes", "Request", "Response", "View instructions vs previous response"];
+      if (entry.summary().replayable) actions.push("Replay…");
+      const action = await vscode.window.showQuickPick(actions, {
+        title: roundtripLabel(entry.summary()) + " · " + roundtripDescription(entry.summary()) +
+          " · HTTP " + entry.status + " · " + entry.requestBytes + " B sent",
+      });
+      if (!action || ring.get(entry.seq) !== entry) return;
+      if (action === "Model changes" || action === "Replay…") {
+        return vscode.commands.executeCommand(action === "Model changes" ? "abap2ui5.showRoundtrip" : "abap2ui5.replayRoundtrip", entry.seq);
+      }
+      const prefix = "roundtrip-" + entry.seq;
+      if (action.startsWith("View")) {
+        const previous = ring.previousOf(entry);
+        const view = (e?: Roundtrip) => jsoncDocument([], viewInstructions(e),
+          e ? "No view instructions captured in this response." : "Previous response unavailable.");
+        return showDiff(publish(prefix + "-previous-view", view(previous)), publish(prefix + "-view", view(entry)),
+          "View instructions · #" + entry.seq);
+      }
+      const text = action === "Request" ? entry.requestText() : entry.responseText();
+      const uri = publish(prefix + "-" + action, bodyDocument([], text, "Body was not retained."));
+      const doc = await vscode.workspace.openTextDocument(uri);
+      await vscode.languages.setTextDocumentLanguage(doc, "jsonc");
+      await vscode.window.showTextDocument(doc, { preview: true });
+    }),
     vscode.workspace.registerTextDocumentContentProvider(SCHEME, {
       onDidChange: emitter.event,
       provideTextDocumentContent: (uri) => contents.get(uri.toString()) ?? GONE,
     }),
-    vscode.commands.registerCommand("abap2ui5.showRoundtrip", async () => {
-      const entry = await pick("abap2UI5: Show Roundtrip", false);
-      if (!entry) {
+    vscode.commands.registerCommand("abap2ui5.showRoundtrip", async (seq?: number) => {
+      const entry = seq === undefined ? await pick("abap2UI5: Show Roundtrip", false) : ring.get(seq);
+      if (!entry || ring.get(entry.seq) !== entry) {
         return;
       }
       const models = ring.models(entry);
@@ -133,7 +182,7 @@ export function registerRoundtripCommands(
       );
       session.log(`roundtrip: showed #${entry.seq}`);
     }),
-    vscode.commands.registerCommand("abap2ui5.replayRoundtrip", async () => {
+    vscode.commands.registerCommand("abap2ui5.replayRoundtrip", async (seq?: number) => {
       // Refused before the picker too: in Restricted Mode not even the
       // question is put (replayRoundtrip refuses again, for every caller).
       if (!vscode.workspace.isTrusted) {
@@ -143,8 +192,8 @@ export function registerRoundtripCommands(
         );
         return;
       }
-      const entry = await pick("abap2UI5: Replay Roundtrip", true);
-      if (!entry) {
+      const entry = seq === undefined ? await pick("abap2UI5: Replay Roundtrip", true) : ring.get(seq);
+      if (!entry || ring.get(entry.seq) !== entry) {
         return;
       }
       const host = session.proxy.systemOrigin

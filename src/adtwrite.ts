@@ -95,8 +95,8 @@ export type PushResult =
       activation: ActivationOutcome;
       corrNr?: string;
     }
-  | { outcome: "refused"; reason: string }
-  | { outcome: "failed"; reason: string };
+  | { outcome: "refused"; reason: string; written?: ClassPart[] }
+  | { outcome: "failed"; reason: string; written?: ClassPart[] };
 
 const CLASSES = "/sap/bc/adt/oo/classes/";
 /** `src/api/objectcontents.ts` `lock`. */
@@ -293,6 +293,30 @@ export async function readServerSource(
  * connection, a refused write) still releases it before the error leaves.
  */
 export async function pushClass(req: PushRequest, deps: AdtWriteDeps): Promise<PushResult> {
+  const written: ClassPart[] = [];
+  const created: ClassPart[] = [];
+  let result: PushResult;
+  try {
+    result = await performPush(req, deps, written, created);
+  } catch (error) {
+    if (!written.length && !created.length) throw error;
+    result = { outcome: "failed", reason: String(error) };
+  }
+  if ((result.outcome === "failed" || result.outcome === "refused") && (written.length || created.length)) {
+    const pending = CLASS_PARTS.filter(part => req.sources[part] !== undefined && !written.includes(part));
+    const details = [
+      result.reason,
+      created.length ? "Created: " + created.join(", ") : "",
+      written.length ? "Confirmed writes: " + written.join(", ") : "",
+      pending.length ? "No confirmed write (includes unchanged files): " + pending.join(", ") : "",
+      "Activation was not confirmed. Compare with the server before retrying.",
+    ];
+    return { ...result, written, reason: details.filter(Boolean).join(" ") };
+  }
+  return result;
+}
+
+async function performPush(req: PushRequest, deps: AdtWriteDeps, written: ClassPart[], created: ClassPart[]): Promise<PushResult> {
   const { className } = req;
   const log = deps.log ?? (() => undefined);
   const session = new AdtSession(deps, req.sapClient);
@@ -311,6 +335,7 @@ export async function pushClass(req: PushRequest, deps: AdtWriteDeps): Promise<P
   const includes = listedIncludes(meta.body);
 
   // 2. what differs from the server
+  const original = new Map<ClassPart, string>();
   const toWrite: ClassPart[] = [];
   const missingOnServer = new Set<ClassPart>();
   for (const part of CLASS_PARTS) {
@@ -326,8 +351,9 @@ export async function pushClass(req: PushRequest, deps: AdtWriteDeps): Promise<P
       toWrite.push(part);
     } else if (!ok(res)) {
       return { outcome: "failed", reason: `reading ${className} (${part}) failed - ${adtErrorText(res)}` };
-    } else if (!sameSource(res.body, local)) {
-      toWrite.push(part);
+    } else {
+      original.set(part, res.body);
+      if (!sameSource(res.body, local)) toWrite.push(part);
     }
   }
   if (part404WithoutCreate(missingOnServer)) {
@@ -356,6 +382,18 @@ export async function pushClass(req: PushRequest, deps: AdtWriteDeps): Promise<P
     }
     log(`push: ${className} locked`);
     try {
+      // A class may have changed between the optimistic read and the lock.
+      // Check even the parts we planned to skip before making any change.
+      for (const part of CLASS_PARTS) {
+        if (req.sources[part] === undefined) continue;
+        const check = await session.send("GET", partPath(className, part), {}, {
+          headers: { accept: "text/plain" }, stateful: true,
+        });
+        const before = original.get(part);
+        if (before === undefined ? check.status !== 404 : !ok(check) || !sameSource(before, check.body)) {
+          return { outcome: "refused", reason: `Cannot verify unchanged server source for ${className} (${part}) under lock. Compare again. Nothing was written.` };
+        }
+      }
       corrNr = lock.corrNr || undefined;
       if (!corrNr && !lock.isLocal) {
         corrNr = await deps.askTransport({
@@ -387,6 +425,7 @@ export async function pushClass(req: PushRequest, deps: AdtWriteDeps): Promise<P
         if (!ok(res)) {
           return { outcome: "failed", reason: `creating the test include of ${className} failed - ${adtErrorText(res)}` };
         }
+        created.push("testclasses");
       }
       // 5. write
       for (const part of toWrite) {
@@ -407,6 +446,7 @@ export async function pushClass(req: PushRequest, deps: AdtWriteDeps): Promise<P
         if (!ok(res)) {
           return { outcome: "failed", reason: `writing ${className} (${part}) failed - ${adtErrorText(res)}` };
         }
+        written.push(part);
         log(`push: ${className} ${part} written`);
       }
     } finally {

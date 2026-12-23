@@ -248,6 +248,19 @@ export function parseRequest(text: string): ParsedRequest | undefined {
   return out;
 }
 
+/** The view instructions for a single response, including protocol 2. */
+export function viewInstructions(entry?: Roundtrip): Json | undefined {
+  const body = entry?.responseText();
+  if (!body) return undefined;
+  try {
+    const data: Json = JSON.parse(body);
+    if (!isObject(data) || !isObject(data.S_FRONT)) return undefined;
+    return data.S_FRONT.VIEWS ?? data.S_FRONT.S_ACTION;
+  } catch {
+    return undefined;
+  }
+}
+
 /** What an answer says. */
 export interface ParsedResponse {
   /** The draft id the next request continues. */
@@ -570,6 +583,7 @@ export class RoundtripBuffer {
 
   /** Called after the ring was emptied - whoever shows a body drops it too. */
   onClear?: () => void;
+  onAdded?: () => void;
 
   constructor(
     private readonly cap = ROUNDTRIP_CAP,
@@ -621,6 +635,7 @@ export class RoundtripBuffer {
     while (this.entries.length > this.cap) {
       this.entries.shift();
     }
+    this.onAdded?.();
     return entry;
   }
 
@@ -649,7 +664,7 @@ export class RoundtripBuffer {
 
   /** The stored roundtrip whose answer handed out the draft id `entry`
    *  continues - the state its event ran on. */
-  private previousOf(entry: Roundtrip): Roundtrip | undefined {
+  previousOf(entry: Roundtrip): Roundtrip | undefined {
     const id = entry.request()?.draftId;
     if (!id) {
       return undefined;

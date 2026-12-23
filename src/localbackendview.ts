@@ -1,3 +1,4 @@
+import { isStoredExample } from "./abap";
 import * as vscode from "vscode";
 import * as fs from "fs";
 import * as path from "path";
@@ -135,11 +136,11 @@ export function isInBuiltFolder(file: string): boolean {
 
 /** The class's file on disk: the active editor when it holds the class,
  *  else the workspace's `<class>.clas.abap`. */
-async function classFileFor(className: string): Promise<string | undefined> {
-  const doc = vscode.window.activeTextEditor?.document;
+async function classFileFor(className: string, editor?: vscode.TextEditor): Promise<string | undefined> {
+  const doc = (editor ?? vscode.window.activeTextEditor)?.document;
   if (
     doc &&
-    doc.uri.scheme === "file" &&
+    (doc.uri.scheme === "file" || isStoredExample(doc.uri)) &&
     /\.clas\.abap$/i.test(doc.fileName) &&
     classNameOf(doc.getText(), doc.fileName).toUpperCase() === className.toUpperCase()
   ) {
@@ -150,7 +151,14 @@ async function classFileFor(className: string): Promise<string | undefined> {
     "**/node_modules/**",
     1
   );
-  return hits[0]?.fsPath;
+  if (hits.length) return hits[0].fsPath;
+  // The guided example lives outside the workspace and can be reopened
+  // from Recent or rebuilt while focus is in the preview.
+  if (context && className === "ZCL_A2UI5_DEMO") {
+    const demo = vscode.Uri.joinPath(context.globalStorageUri, "example", "zcl_a2ui5_demo.clas.abap");
+    if (fs.existsSync(demo.fsPath)) return demo.fsPath;
+  }
+  return undefined;
 }
 
 function readText(file: string): string | undefined {
@@ -179,7 +187,8 @@ async function ensureHost(
   session: Session,
   className: string,
   force: boolean,
-  debugAsked = false
+  debugAsked = false,
+  editor?: vscode.TextEditor
 ): Promise<Running | undefined> {
   // while a debug session runs, every start is a debug start - a rebuild
   // keeps the debugger, and so does a plain F9 in between
@@ -191,8 +200,9 @@ async function ensureHost(
     );
     return undefined;
   }
-  const classFile = await classFileFor(className);
+  const classFile = await classFileFor(className, editor);
   if (!classFile) {
+    session.log("local backend: no class file for " + className);
     void vscode.window.showErrorMessage(
       `abap2UI5: the local backend builds the classes of this workspace's folders - no ${className.toLowerCase()}.clas.abap was found in them.`
     );
@@ -209,8 +219,11 @@ async function ensureHost(
 
   // the build reads the disk: what is typed and not saved would be missed
   for (const doc of vscode.workspace.textDocuments) {
-    if (doc.isDirty && doc.uri.scheme === "file" && doc.uri.fsPath.startsWith(source.folder)) {
-      await doc.save();
+    if (doc.isDirty && (doc.uri.scheme === "file" || isStoredExample(doc.uri)) && doc.uri.fsPath.startsWith(source.folder)) {
+      if (!(await doc.save()) || doc.isDirty) {
+        void vscode.window.showErrorMessage("Local build cancelled. Could not save " + doc.fileName);
+        return undefined;
+      }
     }
   }
 
@@ -355,7 +368,7 @@ export function runLocal(
 ): Promise<void> {
   return serialize(async () => {
     session.log(`run: ${className} on ${system.name}`);
-    const host = await ensureHost(session, className, false);
+    const host = await ensureHost(session, className, false, false, editor);
     if (!host) {
       return;
     }

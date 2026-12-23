@@ -5,6 +5,7 @@ import * as http from "http";
 import { AddressInfo } from "net";
 import { inspect } from "util";
 import {
+  viewInstructions,
   applyDelta,
   BODY_CAP_BYTES,
   BodyTap,
@@ -641,4 +642,20 @@ test("a body larger than the cap passes through but is not kept", async () => {
     await proxy.stop();
     system.close();
   }
+});
+
+test("history follows the draft chain across interleaved apps and shows protocol 2 and 3 views", () => {
+  const ring = new RoundtripBuffer();
+  let changes = 0;
+  ring.onAdded = () => changes++;
+  const first = ring.add(capture(start("A"), answer("a")));
+  ring.add(capture(start("B"), answer("b")));
+  const next = ring.add(capture(event("a", "GO"), JSON.stringify({ S_FRONT: { ID: "c", VIEWS: ["Page"] } })));
+  assert.ok(next);
+  assert.equal(changes, 3);
+  assert.equal(ring.previousOf(next), first);
+  assert.deepEqual(viewInstructions(first), {});
+  assert.deepEqual(viewInstructions(next), ["Page"]);
+  ring.clear();
+  assert.equal(ring.previousOf(next), undefined);
 });

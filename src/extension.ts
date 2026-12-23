@@ -1,3 +1,4 @@
+import { isStoredExample } from "./abap";
 import * as vscode from "vscode";
 import * as os from "os";
 import { mcpStatus, registerMcp } from "./mcp";
@@ -30,6 +31,7 @@ import { registerExamples } from "./exampleview";
 import { registerFindingsView } from "./findingsview";
 import { registerChatTools } from "./chattoolsview";
 import { registerInlineAnnotations } from "./inlineview";
+import { registerDevelopment } from "./development";
 import { registerAppView } from "./appview";
 import { registerDiagnosticsReport } from "./diagnosticsreport";
 import { classNameOf } from "./abap";
@@ -381,7 +383,7 @@ export function activate(context: vscode.ExtensionContext): void {
       // The local backend has no activation: a save of any object it was
       // built from is the new version - rebuild, restart, reload.
       if (isLocalTarget(session.currentTarget)) {
-        if (doc.uri.scheme === "file" && isInBuiltFolder(doc.uri.fsPath)) {
+        if ((doc.uri.scheme === "file" || isStoredExample(doc.uri)) && isInBuiltFolder(doc.uri.fsPath)) {
           void rebuildAndReload(session, "Rebuilt after save");
         }
         return;
@@ -876,6 +878,7 @@ export function activate(context: vscode.ExtensionContext): void {
   });
   registerInlineAnnotations(context, log);
   registerAppView(context);
+  registerDevelopment(context, session, provider);
   registerDiagnosticsReport(context, session);
   registerRenderGate(context, log, showLog);
   registerMcp(context, log, systemMcp);

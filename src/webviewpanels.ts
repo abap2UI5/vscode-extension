@@ -408,7 +408,9 @@ export interface ViewPreviewOptions {
   /** The class or file the pictures are of. */
   title: string;
   /** One entry per view the file builds, already converted to webview URIs. */
-  shots: ReadonlyArray<{ uri: string; label: string }>;
+  shots: ReadonlyArray<{ uri: string; label: string; boxes?: import("./inspect").ControlBox[] }>;
+  live?: boolean;
+  version?: number;
   /** Theme and viewport the pictures were taken in, for the caption. */
   theme: string;
   viewport: string;
@@ -462,6 +464,17 @@ ${BASE_CSS}
     border-radius: 4px;
     display: block;
   }
+  .devices { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 12px; }
+  .devices button { border: 0; border-radius: 3px; padding: 5px 9px; cursor: pointer;
+    color: var(--vscode-button-secondaryForeground); background: var(--vscode-button-secondaryBackground); }
+  .devices button:hover { background: var(--vscode-button-secondaryHoverBackground); }
+  .surface { position: relative; width: fit-content; max-width: 100%; }
+  .surface svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .surface rect { fill: transparent; cursor: pointer; }
+  .surface rect:hover, .surface rect:focus, .surface rect.active {
+    fill: var(--vscode-editor-selectionBackground); fill-opacity: .38;
+    stroke: var(--vscode-focusBorder); stroke-width: 2px; vector-effect: non-scaling-stroke;
+  }
   .shot figcaption { opacity: 0.65; font-size: 0.9em; margin-top: 4px; }
   .problem, .errors {
     border-left: 3px solid var(--vscode-editorWarning-foreground, #cca700);
@@ -477,7 +490,12 @@ ${BASE_CSS}
 </head>
 <body>
   <h2>${escapeHtml(title)}</h2>
-  <p class="meta">${caption}${busy ? " · rendering…" : ""}</p>
+  ${options.live ? `<div class="devices">
+    <button data-viewport="1280x900">Desktop</button><button data-viewport="768x1024">Tablet</button>
+    <button data-viewport="390x844">Phone</button><button data-viewport="390x844,768x1024,1280x900">All</button>
+    <button data-viewport="configured">Configured</button>
+  </div>` : ""}
+  <p class="meta">${options.live ? "Live · " : ""}${caption}${busy ? " · rendering…" : ""}</p>
   ${problem ? `<p class="problem">${escapeHtml(problem)}</p>` : ""}
   ${
     errors.length
@@ -497,12 +515,35 @@ ${BASE_CSS}
   ${shots
     .map(
       (shot) => `<figure class="shot">
-    <img src="${shot.uri}" alt="${escapeHtml(shot.label)}">
+    <div class="surface"><img src="${escapeHtml(shot.uri)}" alt="${escapeHtml(shot.label)}">
+    ${options.live && shot.boxes?.length ? `<svg viewBox="0 0 1 1" preserveAspectRatio="none">
+      ${shot.boxes.map(b => `<rect tabindex="0" role="button" aria-label="${escapeHtml(b.label)}" data-start="${b.start}"
+        x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}"><title>${escapeHtml(b.label)}</title></rect>`).join("")}
+    </svg>` : ""}</div>
     <figcaption>${escapeHtml(shot.label)}</figcaption>
   </figure>`
     )
     .join("\n  ")}
   </div>
+${options.live ? `<script nonce="${nonce}">
+  const api = acquireVsCodeApi();
+  for (const button of document.querySelectorAll("button[data-viewport]")) {
+    button.addEventListener("click", () => api.postMessage({ viewport: button.dataset.viewport }));
+  }
+  function jump(event) {
+    const start = event.target.dataset?.start;
+    if (start !== undefined) api.postMessage({start: Number(start), version: ${options.version ?? -1}});
+  }
+  document.addEventListener("click", jump);
+  document.addEventListener("keydown", event => {
+    if (event.key === "Enter" || event.key === " ") jump(event);
+  });
+  window.addEventListener("message", event => {
+    for (const rect of document.querySelectorAll("rect[data-start]")) {
+      rect.classList.toggle("active", Number(rect.dataset.start) === event.data?.start);
+    }
+  });
+</script>` : ""}
 </body>
 </html>`;
 }

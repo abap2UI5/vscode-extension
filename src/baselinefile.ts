@@ -50,18 +50,20 @@ export function readBaseline(baselineFile: string): Baseline {
   }
 }
 
-/** A path with its symbolic links resolved - the file itself when it exists,
- *  else its directory (a baseline not written yet), else as given. */
+/** Resolve the nearest existing ancestor too. On macOS a new nested
+ * directory under /var otherwise compares against its /private/var root. */
 function realPath(file: string): string {
-  try {
-    return fs.realpathSync(file);
-  } catch {
-    // not there (yet)
-  }
-  try {
-    return path.join(fs.realpathSync(path.dirname(file)), path.basename(file));
-  } catch {
-    return path.resolve(file);
+  let ancestor = path.resolve(file);
+  const suffix: string[] = [];
+  for (;;) {
+    try {
+      return path.join(fs.realpathSync(ancestor), ...suffix);
+    } catch (error) {
+      const parent = path.dirname(ancestor);
+      if (parent === ancestor || (error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      suffix.unshift(path.basename(ancestor));
+      ancestor = parent;
+    }
   }
 }
 

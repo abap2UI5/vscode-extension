@@ -1,6 +1,6 @@
 import * as vscode from "vscode";
 import { isAppSource } from "./appclasses";
-import { readServerSource } from "./adtwrite";
+import { readServerSource, sameSource } from "./adtwrite";
 import {
   ActivationMessage,
   CLASS_PARTS,
@@ -58,6 +58,7 @@ const SERVER_SCHEME = "abap2ui5-server";
 const REQUEST_TIMEOUT_MS = 120_000;
 
 /** The texts the diff editor's server side is served from. */
+let diffId = 0;
 const serverTexts = new Map<string, string>();
 
 let diagnostics: vscode.DiagnosticCollection | undefined;
@@ -99,7 +100,7 @@ async function isAppClassFile(doc: vscode.TextDocument): Promise<boolean> {
  */
 export async function activateOrPush(session: Session): Promise<void> {
   const doc = vscode.window.activeTextEditor?.document;
-  if (doc && (await isAppClassFile(doc))) {
+  if (doc && !activeSystem(session.ctx)?.local && (await isAppClassFile(doc))) {
     await pushAndActivate(session, doc.uri);
     return;
   }
@@ -218,15 +219,15 @@ function hostFor(session: Session): PushFlowHost {
 
   return {
     trusted: () => vscode.workspace.isTrusted,
-    readClass: async (base: string, caller: PushCaller): Promise<ClassFiles> => {
+    readClass: async (base: string, caller: PushCaller, compareOnly = false): Promise<ClassFiles> => {
       const sources: Partial<Record<ClassPart, string>> = {};
       const dirty: ClassPart[] = [];
       for (const part of CLASS_PARTS) {
         const partUri = vscode.Uri.file(partFileName(base, part));
         const open = vscode.workspace.textDocuments.find((d) => d.uri.toString() === partUri.toString());
-        if (open?.isDirty) {
+        if (open?.isDirty && !compareOnly) {
           if (caller === "user") {
-            await open.save();
+            if (!(await open.save()) || open.isDirty) dirty.push(part);
           } else {
             dirty.push(part);
           }
@@ -311,7 +312,7 @@ function hostFor(session: Session): PushFlowHost {
           detail:
             `The source of ${className} on ${where} is replaced by the local files ` +
             `(${fileCount} of them) and activated, under your user. ` +
-            `You are asked once per class and system in this window.`,
+            `After a successful activation with a known timestamp, this window remembers your choice for this class and system.`,
         },
         PUSH,
         COMPARE
@@ -325,10 +326,10 @@ function hostFor(session: Session): PushFlowHost {
       const SHOW = "Show Differences";
       const PUSH = "Push Anyway";
       const pick = await vscode.window.showWarningMessage(
-        `abap2UI5: ${caller === "agent" ? BY_AGENT : ""}${className} was changed on ${where} since you last pushed or ran it.`,
+        `abap2UI5: ${caller === "agent" ? BY_AGENT : ""}${serverChangedAt ? className + " changed on " + where : "Could not verify the current version of " + className + " on " + where}.`,
         {
           modal: true,
-          detail: `Server: ${serverChangedAt}, last seen here: ${seen}. Pushing replaces that change with the local files.`,
+          detail: !serverChangedAt ? "Changes by others may be overwritten. Compare first or explicitly accept this risk." : `Server: ${serverChangedAt}, last seen here: ${seen}. Pushing replaces that change with the local files.`,
         },
         SHOW,
         PUSH
@@ -364,17 +365,32 @@ function hostFor(session: Session): PushFlowHost {
     // read per call; anything but an explicit `false` asks (as agentapps.ts)
     confirmActions: () =>
       vscode.workspace.getConfiguration(CONFIG_SECTION).get<boolean>(CONFIRM_ACTIONS_KEY, true) !== false,
-    showServerDiff: async ({ deps, className, part, file, where, sapClient }) => {
-      const text = (await readServerSource(deps, className, part, sapClient)) ?? "";
-      const key = `${className.toLowerCase()}-${part}-${Date.now()}`;
-      serverTexts.set(key, text);
-      const left = vscode.Uri.from({ scheme: SERVER_SCHEME, path: `/${key}.abap` });
-      await vscode.commands.executeCommand(
-        "vscode.diff",
-        left,
-        vscode.Uri.file(file),
-        `${className} (${part}): ${where} ↔ local`
-      );
+    showServerDiff: async ({ deps, className, base, sources, where, sapClient }) => {
+      const rows = [];
+      for (const part of CLASS_PARTS) {
+        const local = sources[part];
+        const remote = await readServerSource(deps, className, part, sapClient);
+        if (local === undefined && remote === undefined) continue;
+        const status = local === undefined ? "Server only · kept" : remote === undefined ? "Local only"
+          : sameSource(remote, local) ? "Unchanged" : "Modified";
+        const file = partFileName(base, part);
+        rows.push({ label: vscode.workspace.asRelativePath(file), description: status, remote, file, local, part });
+      }
+      const publish = (text: string) => {
+        const key = String(++diffId);
+        serverTexts.set(key, text);
+        return vscode.Uri.from({ scheme: SERVER_SCHEME, path: `/${key}.abap` });
+      };
+      while (true) {
+        const row = await vscode.window.showQuickPick(rows, {
+          title: `${className} · ${where} · server ↔ local`, placeHolder: "Open a file to compare, Esc to finish",
+        });
+        if (!row) return;
+        await vscode.commands.executeCommand("vscode.diff", publish(row.remote ?? ""),
+          row.local === undefined ? publish("") : vscode.Uri.file(row.file),
+          `${className} (${row.part}): ${where} ↔ local`, { preview: false });
+        if (rows.length === 1) return;
+      }
     },
     serverChangedAt: async (className, sapClient) =>
       (await session.proxy.fetchClassState(className, sapClient)).changedAt,
@@ -396,6 +412,7 @@ function hostFor(session: Session): PushFlowHost {
 /** Problems, the preview and the log after an outcome that reached the
  *  system - for both callers; the notifications for the user's own push. */
 function showOutcome(session: Session, outcome: PushOutcome, caller: PushCaller): void {
+  session.developmentChanged.fire();
   const tell = caller === "user";
   if (outcome.kind !== "sent") {
     session.log(`push: ${outcome.kind} - ${outcome.reason}`);
@@ -488,6 +505,14 @@ export function registerPushActivate(context: vscode.ExtensionContext, session: 
   diagnostics = vscode.languages.createDiagnosticCollection("abap2ui5-activation");
   context.subscriptions.push(
     diagnostics,
+    vscode.workspace.onDidCloseTextDocument(doc => {
+      if (doc.uri.scheme === SERVER_SCHEME) serverTexts.delete(doc.uri.path.slice(1, -5));
+    }),
+    vscode.commands.registerCommand("abap2ui5.compareServer", async () => {
+      const uri = vscode.window.activeTextEditor?.document.uri;
+      if (uri?.scheme !== "file") return vscode.window.showWarningMessage("Open an ABAP class on disk to compare.");
+      showOutcome(session, await pushFlow(session).compare(uri.fsPath), "user");
+    }),
     vscode.workspace.registerTextDocumentContentProvider(SERVER_SCHEME, {
       provideTextDocumentContent: (uri) =>
         serverTexts.get(uri.path.replace(/^\//, "").replace(/\.abap$/, "")) ?? "",

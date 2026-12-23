@@ -107,7 +107,7 @@ find a German string anywhere, it is a leftover — translate it.
 | `src/renderloc.ts` | Places a render-gate error message on the source line quoting its token |
 | `scripts/generate-client-api.mjs` | Regenerates `src/data/client-api.json` from `z2ui5_if_client.intf.abap` (local checkout or GitHub raw) |
 | `src/bindingpaths.ts` | Binding-path offers from the model shape the linter derives (`prepareAbap( ).modelShape`) |
-| `src/viewpreview.ts` | "Preview View (No System)": runs the linter's `--screenshot` over the buffer and shows the PNGs in a panel that re-renders on save |
+| `src/viewpreview.ts` | "Preview View (No System)": runs the linter's `--screenshot` over the buffer and shows the PNGs in a panel that re-renders on save or, in Live Preview, on edits |
 | `src/mockgen.ts` | `vscode`-free: a `<class>.mock.json` skeleton out of `prepareAbap( ).modelShape` - sample strings, 0, false, two rows per table, structures recursively, undeclared (DDIC) roots left `{}` and named |
 | `src/mockfile.ts` | "Generate Mock Data for This App": writes the skeleton beside the class (asking before it replaces one), or opens it untitled for an ADT document |
 | `src/xmlpreview.ts` | "Show Reconstructed XML View": virtual document + live refresh |
@@ -120,6 +120,10 @@ find a German string anywhere, it is a leftover — translate it.
 | `src/annotations.ts` | `vscode`-free: what a line deserves to be told about it - `@since` and deprecation per control/member (of a builder chain, and of a raw XML view through the linter's `parseXml`, each element in its own namespace scope - `xmlNamespaceScopes`), roundtrip cost per PUBLIC attribute |
 | `src/inlineview.ts` | The one decoration pass that renders all three inline annotations (findings, `@since`/deprecation, cost) - for builder classes and raw XML views; `@since` compares against `optionsFor( ).minUi5`, the floor the view check uses; per editor and style it remembers what it last set (`decorationSignature`, `annotations.ts`) and skips `setDecorations` for an identical list - the pass runs twice per typing pause, and the second one repeated the first |
 | `src/abbreviation.ts` | `vscode`-free: Emmet-style abbreviations -> element tree -> chain (emitted by `xmltoabap.ts`) |
+| `src/development.ts` | Desktop development tree, local example, favorites, editor to app highlighting |
+| `src/controlexplorer.ts` | Metadata picker, version hints, control examples and ABAP insertion |
+| `src/preview-geometry.cjs` | Optional Node preload for the live render child. Records UI5 rectangles for each screenshot in the temporary render directory |
+| `scripts/benchmark.mjs` | Synthetic scaling benchmark of outline, matching and model diff |
 | `src/appview.ts` | The "abap2UI5 Apps" tree: every z2ui5_if_app class with run/preview/check - listed from the app-class index (`appClassEntries`), never from a sweep of its own, so a save moves one node - and the index announces a save or an open only when the entry changed (`sameAppClassEntry`), so most do not re-render the tree |
 | `src/findingsview.ts` | The "abap2UI5 Findings" tree in the Explorer: the published diagnostics grouped by rule |
 | `src/findingsbar.ts` | The view check's status-bar line: counts of the active file's findings, from the published diagnostics |

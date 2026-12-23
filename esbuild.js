@@ -75,6 +75,7 @@ const OWN_DATA_FILES = ["app-template.json", "client-api.json"];
 const LOCAL_BACKEND_LAUNCHER = "localbackend-host.mjs";
 function copyOwnData(outDir) {
   fs.mkdirSync(outDir, { recursive: true });
+  fs.copyFileSync("src/preview-geometry.cjs", path.join(outDir, "preview-geometry.cjs"));
   for (const file of OWN_DATA_FILES) {
     fs.copyFileSync(path.join("src", "data", file), path.join(outDir, file));
   }

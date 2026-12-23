@@ -607,7 +607,10 @@ test("real report2cloud: zr2c_10_refused is refused statement by statement, --pa
   }
   // the positions the converter's own migration report snapshot lists
   const snapshot = fs.readFileSync(path.join(SNAPSHOTS, "zr2c_10_refused", "z2ui5_cl_cgui_r2c_10.migration.md"), "utf8");
-  const expected = [...snapshot.matchAll(/`zr2c_10_refused\.prog\.abap:(\d+):(\d+)`/g)].map((m) => [Number(m[1]), Number(m[2])]);
+  // The TODO section also cites source positions for successfully mapped statements.
+  const refused = snapshot.split(/^## Refused\s*$/m)[1]?.split(/^## /m)[0];
+  assert.ok(refused, "the converter snapshot has a Refused section");
+  const expected = [...refused.matchAll(/`zr2c_10_refused\.prog\.abap:(\d+):(\d+)`/g)].map((m) => [Number(m[1]), Number(m[2])]);
   assert.ok(expected.length > 0);
   assert.deepEqual(result.refusals.map((r) => [r.row, r.col]), expected);
   assert.ok(result.refusals.every((r) => r.file === file));
