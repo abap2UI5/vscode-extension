@@ -1397,8 +1397,12 @@
     "languages": [
       {
         "id": "abap",
-        "aliases": ["ABAP"],
-        "filenames": ["zcl_a2ui5_demo.clas.abap"]
+        "aliases": [
+          "ABAP"
+        ],
+        "filenames": [
+          "zcl_a2ui5_demo.clas.abap"
+        ]
       }
     ],
     "snippets": [
