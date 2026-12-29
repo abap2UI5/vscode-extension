@@ -580,7 +580,10 @@ Facts an agent cannot see from the code but will trip over:
   `npm view @abap2ui5/linter@<version> gitHead`, then commit both files.
   `bump-linter.yml` does exactly that once a week against the latest
   published version (it also checks that the per-commit bundle exists before
-  it opens a PR). Until 0.30.2 the dependency was a `github:` spec pinned to
+  it opens a PR, and stops before the install when the dependency, the lock
+  and `linterRelease` already name that release - `npm install` rewrites
+  `package.json` in npm's layout, and a formatting-only diff used to open a
+  "bump" PR that moved nothing). Until 0.30.2 the dependency was a `github:` spec pinned to
   a commit on the linter's main, the one consumer in the ecosystem that
   followed main; it now takes releases like everyone else, so a rule reaches
   the editor when the linter cuts a version. The sandbox note stays: the tree
