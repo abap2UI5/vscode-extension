@@ -569,6 +569,39 @@ test("generator: commit, checksum, the CLI's import closure and the lock's closu
   }
 });
 
+test("generator: only the record moves in package.json - the layout around it stays as it was written", () => {
+  const dir = storage();
+  try {
+    fs.writeFileSync(path.join(dir, "src.tgz"), generatorFixture(GOOD_CLI));
+    // a line laid out by hand: JSON.stringify would print this array over three lines
+    const layout = (commit: string): string =>
+      `{\n  "name": "x",\n  "files": ["a", "b"],\n  "report2ui5Release": {\n    "commit": "${commit}"\n  },\n  "after": 1\n}\n`;
+    const pkgFile = path.join(dir, "package.json");
+
+    // the record already names the commit: not a byte is written, and --check agrees
+    fs.writeFileSync(pkgFile, layout(COMMIT));
+    assert.equal(generate(dir, []).status, 0);
+    assert.equal(fs.readFileSync(pkgFile, "utf8"), layout(COMMIT));
+    const ok = generate(dir, ["--check"]);
+    assert.equal(ok.status, 0, ok.stderr);
+
+    // another commit: stale for --check, and the regeneration changes the commit alone
+    fs.writeFileSync(pkgFile, layout("0".repeat(40)));
+    const stale = generate(dir, ["--check"]);
+    assert.equal(stale.status, 1);
+    assert.match(stale.stderr, /report2ui5Release is STALE/);
+    assert.equal(generate(dir, []).status, 0);
+    assert.equal(fs.readFileSync(pkgFile, "utf8"), layout(COMMIT));
+
+    // a record of another shape is not patched by text - it is written anew
+    fs.writeFileSync(pkgFile, `{\n  "report2ui5Release": {\n    "commit": "${COMMIT}",\n    "extra": true\n  }\n}\n`);
+    assert.equal(generate(dir, []).status, 0);
+    assert.deepEqual(JSON.parse(fs.readFileSync(pkgFile, "utf8")).report2ui5Release, { commit: COMMIT });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("generator: a CLI that imports another package is refused", () => {
   const dir = storage();
   try {

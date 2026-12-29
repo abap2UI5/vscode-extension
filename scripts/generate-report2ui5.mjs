@@ -297,9 +297,23 @@ export function snapshotJson(snapshot) {
 }
 
 /** package.json with its `report2ui5Release` block set - the record of
- *  which artefact this build installs. */
+ *  which artefact this build installs. Only the record moves: the text
+ *  around it is returned as it was read, and a record that already names
+ *  the commit returns the file untouched. Printing the whole file anew
+ *  made every line somebody had laid out by hand (an inline array) part
+ *  of the diff - a stale package.json for `--check` and, in the weekly
+ *  bump, a pull request about formatting. A file without the block, or
+ *  with one of another shape, is the one case that is printed anew. */
 export function withRelease(pkgText, { commit }) {
   const pkg = JSON.parse(pkgText);
+  const names = (rec) => rec && Object.keys(rec).length === 1 && rec.commit === commit;
+  if (names(pkg.report2ui5Release)) {
+    return pkgText;
+  }
+  const moved = pkgText.replace(/("report2ui5Release"\s*:\s*\{\s*"commit"\s*:\s*")[^"]*(")/, `$1${commit}$2`);
+  if (names(JSON.parse(moved).report2ui5Release)) {
+    return moved;
+  }
   pkg.report2ui5Release = { commit };
   return `${JSON.stringify(pkg, null, 2)}\n`;
 }
