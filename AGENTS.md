@@ -962,8 +962,11 @@ Facts an agent cannot see from the code but will trip over:
   the commit as the
   record of which artefact a release installs (`report2ui5.test.ts` holds
   the two together and runs the install's shape check over the snapshot).
-  `scripts/generate-report2ui5.mjs` writes both, `npm run report2ui5:check`
-  compares them with main (network), `bump-report2ui5.yml` moves the pin
+  `scripts/generate-report2ui5.mjs` writes both (in `package.json` the
+  record alone: the text around it stays as it was written, and a record
+  that already names the commit leaves the file untouched - a whole-file
+  reprint used to turn a hand-formatted line into a "bump" PR),
+  `npm run report2ui5:check` compares them with main (network), `bump-report2ui5.yml` moves the pin
   weekly through a PR - the converter a user runs changes only with a
   release of this extension. The generator needs `npm ci` (it reads the
   archive with `tar` and the import graph with esbuild, executing nothing of
