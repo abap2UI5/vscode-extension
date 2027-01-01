@@ -703,3 +703,29 @@ test("only chattoolsview.ts registers a language model tool", () => {
   walk(path.join(ROOT, "src"));
   assert.deepEqual(files, ["chattoolsview.ts"]);
 });
+
+/*
+ * Every feature an ABAP source gets hangs on the language id `abap`: the F9
+ * and Ctrl+F3 keybindings (`editorLangId == abap`), the editor-title and
+ * context menus (`resourceLangId == abap`), the CodeLens, the Run button and
+ * every language provider behind VIEW_SELECTOR's `{ language: "abap" }`, the
+ * `onLanguage:abap` activation. No extension is required beside this one, so
+ * on an install without an ABAP language extension a `zcl_app.clas.abap` was
+ * Plain Text and the extension stayed silent on it - the manifest declared the
+ * language for the one file name of the local example alone. It declares the
+ * file extension now. Another extension's contribution to the same id (a
+ * grammar, a language configuration) is merged with this one by VS Code.
+ */
+test("a .abap file is ABAP without another extension installed", () => {
+  const languages = (manifest.contributes as unknown as {
+    languages: Array<{ id: string; extensions?: string[] }>;
+  }).languages;
+  const abap = languages.find((l) => l.id === "abap");
+  assert.ok(abap, "no `abap` entry under contributes.languages");
+  assert.ok(abap.extensions?.includes(".abap"), "the `abap` language does not claim *.abap");
+  // and nothing in the manifest names another id for the same sources
+  const text = JSON.stringify(manifest);
+  for (const id of text.match(/(?:editorLangId|resourceLangId) == (\w+)/g) ?? []) {
+    assert.match(id, / == abap$/, id);
+  }
+});

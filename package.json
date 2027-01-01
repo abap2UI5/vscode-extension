@@ -48,7 +48,7 @@
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": "limited",
-      "description": "The view check, the MCP server, the report converter and the browser logon can be told which program to start, one setting allows AI agents to operate apps on the system as you and one decides whether each of their steps is put to you first, one whether you are asked before a class's source goes into the address of a browser tool, one lets the auth proxy accept every unverified TLS certificate and one decides which build of the render gate is downloaded. Those settings are read from your user settings only, so a repository cannot point them at something else. The launch settings, which decide the host F9 and the credential prompt talk to, and the switch that turns the render gate on are ignored from the workspace in Restricted Mode; a trusted workspace can set them, so a team can share its systems in the repository - and the render gate does not run in Restricted Mode at all. The MCP server, the unit-test runner and the report converter do start processes (the runner does not start at all in Restricted Mode: the tests are the repository's code), which is why this is limited rather than unconditional.",
+      "description": "Limited in Restricted Mode. The render gate, the local backend, the unit-test runner and Push and Activate do not run there: they would execute the repository's code or write it to a system. Settings that name a program to start, let an AI agent act on a system, switch a confirmation off or weaken the certificate check are read from your user settings only, in any mode. The systems and the launch URL are ignored from an untrusted workspace. The MCP server and the report converter still start, as your user settings configure them.",
       "restrictedConfigurations": [
         "abap2ui5.viewCheck.command",
         "abap2ui5.mcp.command",
@@ -972,21 +972,6 @@
       ]
     },
     "views": {
-      "explorer": [
-        {
-          "id": "abap2ui5.apps",
-          "name": "abap2UI5 Apps",
-          "icon": "$(window)",
-          "visibility": "collapsed",
-          "when": "!isWeb"
-        },
-        {
-          "id": "abap2ui5.findings",
-          "name": "abap2UI5 Findings",
-          "icon": "$(checklist)",
-          "visibility": "collapsed"
-        }
-      ],
       "abap2ui5Panel": [
         {
           "id": "abap2ui5.preview",
@@ -1007,9 +992,16 @@
           "when": "!isWeb"
         },
         {
-          "id": "abap2ui5.workspaceApps",
-          "name": "Workspace Apps",
-          "when": "!isWeb",
+          "id": "abap2ui5.apps",
+          "name": "Apps",
+          "icon": "$(window)",
+          "visibility": "collapsed",
+          "when": "!isWeb"
+        },
+        {
+          "id": "abap2ui5.findings",
+          "name": "Findings",
+          "icon": "$(checklist)",
           "visibility": "collapsed"
         },
         {
@@ -1085,19 +1077,19 @@
             },
             "additionalProperties": false
           },
-          "markdownDescription": "The systems F9 can launch against. The active one is picked with the command **\"abap2UI5: Select System\"** and is remembered per window, so two windows can work against two systems at once. Credentials are stored per host, so switching does not ask again. An entry may also name the UI5 version and distribution its system serves (`minUi5`, `distribution` - used by the view check while that system is active) and its `role` (`\"production\"`: the agent app tools refuse to act there).\n\n```json\n[\n  { \"name\": \"DEV\", \"url\": \"https://dev:44300/sap/bc/z2ui5?app_start={class}&sap-client=100\", \"minUi5\": \"1.120\", \"distribution\": \"sapui5\" },\n  { \"name\": \"Sandbox\", \"url\": \"https://box:44300/sap/bc/z2ui5?app_start={class}\" },\n  { \"name\": \"PRD\", \"url\": \"https://prd:44300/sap/bc/z2ui5?app_start={class}\", \"role\": \"production\" }\n]\n```\n\nOptional per system: `minUi5` and `distribution` - what that system serves; while it is the active system they replace `#abap2ui5.viewCheck.minUi5#` and `#abap2ui5.viewCheck.distribution#` (a repository's `abap2ui5lint.jsonc` wins over both). `role`: `\"development\"` or `\"production\"` - on a production system the agent app tools refuse to start or operate apps, and the status bar shows the role; a system you marked as production in your user settings stays production when a workspace lists the same host without the mark. `auth`: `\"basic\"` (user and password, the default) or `\"certificate\"` (an X.509 client certificate you choose per host with **\"abap2UI5: Choose Client Certificate\"**) - a mechanism other than basic that your user settings name for a host stays in effect when a workspace lists the same host without it. A field with a value the extension does not understand is ignored and named in the *abap2UI5* output."
+          "markdownDescription": "The systems F9 can launch against. Pick the active one with **\"abap2UI5: Select System\"** - it is remembered per window, and credentials are stored per host.\n\n```json\n[\n  { \"name\": \"DEV\", \"url\": \"https://dev:44300/sap/bc/z2ui5?app_start={class}&sap-client=100\" },\n  { \"name\": \"PRD\", \"url\": \"https://prd:44300/sap/bc/z2ui5?app_start={class}\", \"role\": \"production\" }\n]\n```\n\nOptional per system: `minUi5` and `distribution` (what the view check compares against while that system is active), `role` (`\"production\"`: agents, Push and Activate and Replay are refused) and `auth` (`basic`, `certificate`, `oauth`, `browser`). [All fields](https://github.com/abap2UI5/vscode-extension/blob/main/docs/settings.md#abap2ui5systems)."
         },
         "abap2ui5.allowUnauthorizedCerts": {
           "type": "boolean",
           "default": false,
           "scope": "machine",
-          "markdownDescription": "Accept **every** TLS certificate that cannot be verified - self-signed certificates, private CAs not in the OS trust store, hostname mismatches - on **every** system, without asking. Off by default.\n\nYou normally do not need this: when a system's certificate cannot be verified, F9 and **\"abap2UI5: Check System Connection\"** show the certificate (subject, issuer, validity, SHA-256 fingerprint) and ask once whether to trust it. A trusted certificate is accepted for that system only, and the connection is refused if the system ever presents a different one. **\"abap2UI5: Forget Trusted Certificates\"** drops those answers. A system with a certificate from a public CA is never asked about.\n\n**Security tradeoff:** while this is enabled, the connection to the system is encrypted but not authenticated - a machine-in-the-middle could present its own certificate and read the traffic, including the SAP credentials the local auth proxy injects.\n\nThis setting is read from your user settings only - a cloned repository cannot switch certificate verification off for you."
+          "markdownDescription": "Accept **every** TLS certificate that cannot be verified, on **every** system, without asking. Off by default and normally not needed: F9 and **\"abap2UI5: Check System Connection\"** show an unverifiable certificate once and then trust it for that system only.\n\n**Security tradeoff:** while this is on, the connection is encrypted but not authenticated - a machine-in-the-middle could read the traffic, including the SAP credentials the local auth proxy injects. Read from your user settings only. [Details](https://github.com/abap2UI5/vscode-extension/blob/main/docs/settings.md#abap2ui5allowunauthorizedcerts)."
         },
         "abap2ui5.logon.browserExecutable": {
           "type": "string",
           "default": "",
           "scope": "machine",
-          "markdownDescription": "The browser a system with `\"auth\": \"browser\"` logs on in - the full path of a Chrome, Edge or Chromium executable. Empty (the default): the Chromium **\"abap2UI5: Install Render Gate\"** downloads. The browser is started with a fresh, temporary profile that is deleted after the logon, controlled over a pipe (no network port); the session cookies it hands over are kept in memory for this VS Code window only.\n\nThis setting is read from your user settings only - a cloned repository cannot choose which program is started."
+          "markdownDescription": "The browser a system with `\"auth\": \"browser\"` logs on in - the full path of a Chrome, Edge or Chromium executable. Empty (the default): the Chromium **\"abap2UI5: Install Render Gate\"** downloads. It runs with a temporary profile that is deleted after the logon.\n\nRead from your user settings only - a cloned repository cannot choose which program is started. [Details](https://github.com/abap2UI5/vscode-extension/blob/main/docs/settings.md#abap2ui5logonbrowserexecutable)."
         },
         "abap2ui5.codeLens": {
           "type": "boolean",
@@ -1117,7 +1109,7 @@
             "Open in the default browser (reuses your existing SAP session/SSO)."
           ],
           "default": "tab",
-          "markdownDescription": "How F9 opens the app.\n\n- `tab`: embedded in an editor tab. Runs through a **local auth proxy** that injects your SAP credentials (asked for once) - no 401.\n- `panel`: the same, but in the bottom panel area - the **abap2UI5 Preview** tab next to Terminal and Output.\n- `external`: in the normal browser (reuses your existing login, no proxy needed).\n\nThe commands **\"abap2UI5: Show the Preview in the Panel\"** and **\"abap2UI5: Show the Preview in an Editor Tab\"** switch this setting and take a running app along, so the choice does not have to be made up front.\n\nTo reset the credentials, run the command **\"abap2UI5: Clear Stored SAP Credentials\"**."
+          "markdownDescription": "How F9 opens the app: in an editor tab, in the bottom panel, or in your normal browser. The two embedded modes run through a **local auth proxy** that injects your SAP credentials (asked for once).\n\n**\"abap2UI5: Show the Preview in the Panel\"** and **\"abap2UI5: Show the Preview in an Editor Tab\"** switch this setting and take a running app along. [Details](https://github.com/abap2UI5/vscode-extension/blob/main/docs/settings.md#abap2ui5openmode)."
         },
         "abap2ui5.reloadOn": {
           "type": "string",
@@ -1132,7 +1124,7 @@
             "Never reload on its own - use the reload button, the status bar or F9."
           ],
           "default": "activation",
-          "markdownDescription": "When the preview of the shown app class reloads by itself.\n\n- `activation`: on **Ctrl+F3** (*abap2UI5: Activate and Reload Preview*), which activates the class through your ABAP tooling and then reloads. An activation done any other way - the ABAP extension's own button, or Eclipse - is picked up too: while the preview is marked *not activated*, the class is watched on the server (through its ADT services) and the preview reloads as soon as it is active again. The **abap2UI5** output channel shows what the watch sees. Saving alone leaves the server on the active version, so it only marks the preview as *not activated*.\n- `save`: on every save of the shown class.\n- `never`: only on F9, the reload button or the status bar."
+          "markdownDescription": "When the preview of the shown app class reloads by itself. A saved class is still inactive on the server, so the default waits for the activation - by **Ctrl+F3** or by any other tool: while the preview is marked *not activated*, the class is watched on the server. [Details](https://github.com/abap2UI5/vscode-extension/blob/main/docs/settings.md#abap2ui5reloadon)."
         },
         "abap2ui5.reloadOnSave": {
           "type": "boolean",
@@ -1152,13 +1144,13 @@
         "abap2ui5.viewCheck.showUnread": {
           "type": "boolean",
           "default": true,
-          "markdownDescription": "Mark the values and calls the view checker could not read - a method result, a variable filled at runtime, an expression it does not model. They are dropped from the view the rules judge, so a clean file is clean only as far as it was read. Each one is an Information entry (`abap2UI5(unread)`) in the Problems panel, counted apart in the status bar; nothing can be fixed or waived about it. Needs a linter release that places them (the bundled one does not yet: then nothing is shown)."
+          "markdownDescription": "Mark the values and calls the view checker could not read - a method result, a value filled at runtime - as Information entries (`abap2UI5(unread)`), counted apart in the status bar. The rules do not judge them, so a clean file is clean only as far as it was read. Needs a linter release that places them; the bundled one does not yet."
         },
         "abap2ui5.viewCheck.command": {
           "type": "string",
           "default": "",
           "scope": "machine",
-          "markdownDescription": "Command that runs the [abap2UI5-linter](https://github.com/abap2UI5/linter) CLI **for the render gate** - the property gate is bundled with the extension and needs no command. Leave empty for the default: a local checkout under `#abap2ui5.mcp.reposRoot#` when present (runs with VS Code's own Node.js), otherwise `npx --yes github:abap2UI5/linter` at the release commit of the linter this extension bundles.\n\nExample for a local clone: `node /home/me/linter/cli.mjs`\n\nThis setting names a program the extension starts, so it is read from your user settings only - a cloned repository cannot point it somewhere else."
+          "markdownDescription": "Command that runs the [abap2UI5-linter](https://github.com/abap2UI5/linter) CLI **for the render gate** (the property gate is bundled and needs none), e.g. `node /home/me/linter/cli.mjs`. Empty: a checkout under `#abap2ui5.mcp.reposRoot#`, otherwise `npx` at the release commit of the bundled linter.\n\nIt names a program the extension starts, so it is read from your user settings only. [Details](https://github.com/abap2UI5/vscode-extension/blob/main/docs/settings.md#abap2ui5viewcheckcommand)."
         },
         "abap2ui5.viewCheck.distribution": {
           "type": "string",
@@ -1173,25 +1165,25 @@
             "OpenUI5 - the open-source distribution. Controls from SAPUI5-only libraries are reported as errors: they do not exist there."
           ],
           "default": "",
-          "markdownDescription": "Which UI5 distribution the target system serves. SAPUI5 ships libraries OpenUI5 does not (`sap.ui.comp`, `sap.suite.*`, `sap.ushell`, `sap.fe`, `sap.viz`, ...), so a SmartTable is fine on SAPUI5 and a guaranteed runtime error on OpenUI5. With `openui5` such controls are reported as errors, with `sapui5` not at all; left unset, they are hints - the same answer a configless `abap2ui5lint` run gives.\n\nA workspace's `abap2ui5lint.jsonc` wins over this setting - that is the file CI checks against."
+          "markdownDescription": "Which UI5 distribution the target system serves. SAPUI5 ships libraries OpenUI5 does not (`sap.ui.comp`, `sap.suite.*`, `sap.ushell`, `sap.fe`, ...): with `openui5` their controls are errors, with `sapui5` they are fine, and left unset they are hints.\n\nA workspace's `abap2ui5lint.jsonc` wins over this setting - that is the file CI checks against."
         },
         "abap2ui5.viewCheck.minUi5": {
           "type": "string",
           "default": "1.71",
           "pattern": "^\\d+\\.\\d+(\\.\\d+)?$",
           "patternErrorMessage": "Must be a UI5 version like 1.71 or 1.120.3. A value that is not a version is silently ignored by the check, which then runs against the default floor.",
-          "markdownDescription": "The UI5 version to check against - **the version your system runs**. A control or property introduced after it is reported (it would not exist on your system), and a deprecation is only reported once it is in effect at that version. The metadata itself comes from the bundled snapshot; see the abap2UI5 output channel for the version it was generated from.\n\nA workspace's `abap2ui5lint.jsonc` wins over this setting - that is the file CI checks against."
+          "markdownDescription": "The UI5 version to check against - **the version your system runs**. A control or property introduced after it is reported, and a deprecation only once it is in effect at that version.\n\nA workspace's `abap2ui5lint.jsonc` wins over this setting - that is the file CI checks against."
         },
         "abap2ui5.viewCheck.render": {
           "type": "boolean",
           "default": false,
-          "markdownDescription": "Also run the render gate: the reconstructed view is loaded with a real `XMLView.create` in headless Chromium. Unlike the bundled property gate this needs the external checker - install it once with *\"abap2UI5: Install Render Gate\"* (downloads the checker bundle and Chromium, runs with VS Code's own runtime), or provide your own via `#abap2ui5.viewCheck.command#` / `#abap2ui5.mcp.reposRoot#`.\n\nThe render gate starts an external process over the repository's code, so this setting is read from your user settings only in Restricted Mode, and the gate does not run there at all until the workspace is trusted."
+          "markdownDescription": "Also run the render gate: the reconstructed view is loaded with a real `XMLView.create` in headless Chromium. It needs the external checker - install it once with *\"abap2UI5: Install Render Gate\"*.\n\nThe render gate starts a process over the repository's code, so it does not run in Restricted Mode. [Details](https://github.com/abap2UI5/vscode-extension/blob/main/docs/settings.md#abap2ui5viewcheckrender)."
         },
         "abap2ui5.viewCheck.rollingBundle": {
           "type": "boolean",
           "default": false,
           "scope": "machine",
-          "markdownDescription": "Download the render gate from the linter's **rolling** bundle instead of the immutable one published for the release commit of the linter version this extension build bundles.\n\nOff by default, and worth leaving off: the rolling bundle is rebuilt on every merge to the linter's main branch, so the checker running on your machine can then change without this extension being updated. Turn it on only to try an unreleased linter.\n\nIt decides which program *\"Install Render Gate\"* downloads and runs, so it is read from your user settings only - a repository's `.vscode/settings.json` cannot switch it on."
+          "markdownDescription": "Download the render gate from the linter's **rolling** bundle instead of the immutable one of the bundled linter release. Off by default, and worth leaving off: the rolling bundle changes with every merge to the linter's main branch. Turn it on only to try an unreleased linter.\n\nIt decides which program *\"Install Render Gate\"* downloads and runs, so it is read from your user settings only."
         },
         "abap2ui5.viewCheck.allow": {
           "type": "array",
@@ -1343,7 +1335,7 @@
         "abap2ui5.mcp.system": {
           "type": "boolean",
           "default": true,
-          "markdownDescription": "Also offer the **abap2UI5 System** MCP server: real-system tools hosted by the extension itself - list the configured systems, search classes on the system (ADT quick search), run an app through the auth proxy with a headless screenshot, and - only with `#abap2ui5.agent.enableAppTools#` - operate an app through its JSON protocol; tell an agent the outcome of the last Push and Activate per class, run the workspace's unit tests without a system, and - only with `#abap2ui5.agent.enablePush#` - push and activate class files. Uses the same credentials the preview stores; the run tool needs the render gate's Chromium."
+          "markdownDescription": "Also offer the **abap2UI5 System** MCP server, hosted by the extension itself: list the configured systems, search classes on the system, run an app through the auth proxy with a screenshot, report the last Push and Activate, run the workspace's unit tests. Acting on a system needs `#abap2ui5.agent.enableAppTools#` (operate an app) or `#abap2ui5.agent.enablePush#` (push class files). [Details](https://github.com/abap2UI5/vscode-extension/blob/main/docs/settings.md#abap2ui5mcpsystem)."
         },
         "abap2ui5.chatTools": {
           "type": "boolean",
@@ -1360,13 +1352,13 @@
           "type": "boolean",
           "default": true,
           "scope": "machine",
-          "markdownDescription": "Ask before every acting step of the **abap2UI5 System** MCP server's app tools (see `#abap2ui5.agent.enableAppTools#`): each event an AI agent fires with `app_act`, the first `app_start` of a class, and every `push_and_activate` after the first push of a class (see `#abap2ui5.agent.enablePush#`), opens a dialog naming the system, the class, the event, its arguments and the values sent with it - **Allow**, **Allow for This Session** (that class on that system, until the window closes) or **Deny**. Deny, or no answer within two minutes, tells the agent that you declined, and nothing is sent. On by default. User settings only: a workspace cannot turn it off."
+          "markdownDescription": "Ask before every acting step of an AI agent on a system: each event fired with `app_act`, the first `app_start` of a class and every `push_and_activate` after a class's first push open a dialog naming the system, the class, the event and the values sent - **Allow**, **Allow for This Session** or **Deny**. No answer within two minutes declines, and nothing is sent. On by default. User settings only: a workspace cannot turn it off. [Details](https://github.com/abap2UI5/vscode-extension/blob/main/docs/settings.md#abap2ui5agentconfirmactions)."
         },
         "abap2ui5.agent.enablePush": {
           "type": "boolean",
           "default": false,
           "scope": "machine",
-          "markdownDescription": "Allow the **abap2UI5 System** MCP server's `push_and_activate` tool: an AI agent pushes class files on disk to the **real** active system and activates them, **as the configured user** - the same Push and Activate as Ctrl+F3, with the same questions: the first push of a class to a system, every later one while `#abap2ui5.agent.confirmActions#` is on, a push over a change made on the server since, and the transport request are put to you in a dialog. Refused on a production system and in Restricted Mode. Off by default; while it is off the tool stays listed and answers with how to allow it, sending nothing. User settings only: a workspace cannot turn it on."
+          "markdownDescription": "Allow the **abap2UI5 System** MCP server's `push_and_activate` tool: an AI agent pushes class files on disk to the **real** active system and activates them, **as the configured user**. You are asked as for your own Ctrl+F3, and before every later push while `#abap2ui5.agent.confirmActions#` is on. Refused on a production system and in Restricted Mode. Off by default. User settings only: a workspace cannot turn it on. [Details](https://github.com/abap2UI5/vscode-extension/blob/main/docs/settings.md#abap2ui5agentenablepush)."
         },
         "abap2ui5.browserTools.confirm": {
           "type": "boolean",
@@ -1384,13 +1376,13 @@
           "type": "string",
           "default": "",
           "scope": "machine",
-          "markdownDescription": "Folder containing the checkouts the MCP server orchestrates (`abap2UI5`, `samples-controls`, `samples`, `samples-stack`, and optionally `linter`, `mcp-server`, `abap-cloud-gui`). The matching `A2UI5_HOME` / `SAMPLES_CONTROLS_HOME` / `SAMPLES_HOME` / `SAMPLES_STACK_HOME` / `AI_VIEW_CHECK_HOME` / `ABAP_CLOUD_GUI_HOME` environment variables are passed to the server, and local `mcp-server` / `linter` checkouts found here are preferred over downloading via npx.\n\nWhat is found here decides which programs are started, so it is read from your user settings only."
+          "markdownDescription": "Folder containing sibling checkouts (`abap2UI5`, `samples-controls`, `samples`, `samples-stack`, and optionally `linter`, `mcp-server`, `abap-cloud-gui`). They are handed to the MCP server as `*_HOME` variables, and local `mcp-server` / `linter` checkouts found here are preferred over downloading via npx.\n\nWhat is found here decides which programs are started, so it is read from your user settings only. [Details](https://github.com/abap2UI5/vscode-extension/blob/main/docs/settings.md#abap2ui5mcpreposroot)."
         },
         "abap2ui5.report2cloud.path": {
           "type": "string",
           "default": "",
           "scope": "machine",
-          "markdownDescription": "Folder of an [abap-cloud-gui](https://github.com/abap2UI5-addons/abap-cloud-gui) checkout (with `npm ci` done) whose converter *\"abap2UI5: Migrate Classic Report to abap2UI5\"* runs - report2UI5 in `tools/report2ui5`, or report2cloud in `tools/report2cloud` in a checkout of the addon's 1.0.0; it is not on npm. Leave empty to use the checkout `ABAP_CLOUD_GUI_HOME` names, the variable the MCP server's `migrate_report` reads for the same purpose, or else the copy *\"abap2UI5: Install Report Converter\"* downloaded.\n\nIt decides which program is started, so it is read from your user settings only."
+          "markdownDescription": "Folder of an [abap-cloud-gui](https://github.com/abap2UI5-addons/abap-cloud-gui) checkout (with `npm ci` done) whose converter *\"abap2UI5: Migrate Classic Report to abap2UI5\"* runs. Empty: the checkout `ABAP_CLOUD_GUI_HOME` names, otherwise the copy *\"abap2UI5: Install Report Converter\"* downloaded.\n\nIt decides which program is started, so it is read from your user settings only. [Details](https://github.com/abap2UI5/vscode-extension/blob/main/docs/settings.md#abap2ui5report2cloudpath)."
         }
       }
     },
@@ -1400,8 +1392,8 @@
         "aliases": [
           "ABAP"
         ],
-        "filenames": [
-          "zcl_a2ui5_demo.clas.abap"
+        "extensions": [
+          ".abap"
         ]
       }
     ],

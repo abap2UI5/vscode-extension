@@ -108,7 +108,7 @@ export async function run(): Promise<void> {
 
   await vscode.commands.executeCommand("abap2ui5.development.focus");
   await vscode.commands.executeCommand("abap2ui5.history.focus");
-  await vscode.commands.executeCommand("abap2ui5.workspaceApps.focus");
+  await vscode.commands.executeCommand("abap2ui5.apps.focus");
 
   // 3. The property gate end to end, over a real file in a real workspace
   // folder - the desktop path, where the check resolves its repo config from
