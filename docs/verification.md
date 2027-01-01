@@ -11,8 +11,9 @@ knows what to try. The release checklist in
 | Layer | Proven by |
 | --- | --- |
 | Every `vscode`-free module (the gates, the parsers, the proxy, the logon flows, the push protocol) | `npm test`: unit tests in plain Node, against local TLS servers, a fake UAA, a fake identity provider and ADT answers written from the protocol's description |
-| Activation, the registrations, the property gate finding its snapshot, a sleeping window waking up | `npm run test:desktop`: a real VS Code, five hosts |
+| Activation, the registrations, the property gate finding its snapshot, a sleeping window waking up | `npm run test:desktop`: a real VS Code, five hosts - on the current release and on the oldest one `engines.vscode` allows |
 | The web entry | `npm run test:web`: a real browser host |
+| What *Install Render Gate* runs | the bundle is held to a SHA-256 recorded in the build (`linterRelease.bundleSha256`); the recorded value is the one a download of the release asset hashed to |
 | The local backend | one real roundtrip of the starter app, and a breakpoint stopping it (`localbackend.test.ts`, opt-in) |
 | F9, reload on activation, the preview and its tools against SAP systems | daily use; not recorded in this repository |
 
