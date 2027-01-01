@@ -14,6 +14,18 @@
   list confirmed writes.
 - On macOS, resolve linked build paths for debugger breakpoints and missing
   nested baseline directories. Local activation rebuilds the running backend.
+- `*.abap` files are ABAP without another extension installed: the gates,
+  F9 and the snippets work on a fresh install. Syntax colours still come
+  from an ABAP language extension.
+- One **Apps** view and the **Findings** view live in the abap2UI5 activity
+  bar; the Explorer no longer carries a second copy of the apps.
+- Setting descriptions are a few lines each; the full text moved to
+  [docs/settings.md](docs/settings.md), linked from every setting.
+- A window that only opened some XML file (a `pom.xml`, a project file) no
+  longer loads the extension's main bundle. It loads when an ABAP source or
+  a view opens, the workspace contains one, or a command, view, link, debug
+  session or chat tool of the extension is used. The abap2UI5 MCP server is
+  offered either way.
 
 - **The agent app tools follow abap2UI5's removal of windowed tables.**
   abap2UI5 removed `window_bind_tab( )` after 1.152.0, and the agent client

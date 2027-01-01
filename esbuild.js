@@ -407,6 +407,23 @@ async function main() {
     ...ESM_IN_CJS,
     logLevel: "info",
   });
+  // The desktop entry (`main` in package.json): decides whether the window
+  // needs the extension and loads dist/extension.js when it does - a few KB,
+  // so a window that activated for some XML file parses those and not the
+  // bundle above (src/activate.ts, src/relevance.ts). It reaches the main
+  // bundle through createRequire, so nothing of it is inlined here.
+  const entryCtx = await esbuild.context({
+    entryPoints: ["src/activate.ts"],
+    bundle: true,
+    format: "cjs",
+    minify: production,
+    sourcemap: !production,
+    sourcesContent: false,
+    platform: "node",
+    outfile: "dist/activate.js",
+    external: ["vscode"],
+    logLevel: "info",
+  });
   const webCtx = await esbuild.context(webConfig());
   // `tar`, for the render-gate installer alone, as its own file next to the
   // bundle - rendergate.ts loads it on first use (see src/rendergate-tar.ts)
@@ -430,6 +447,7 @@ async function main() {
 
   if (watch) {
     await ctx.watch();
+    await entryCtx.watch();
     await webCtx.watch();
     await tarCtx.watch();
     await agentCtx.watch();
@@ -437,11 +455,13 @@ async function main() {
     console.log("[watch] esbuild is watching for changes...");
   } else {
     await ctx.rebuild();
+    await entryCtx.rebuild();
     await webCtx.rebuild();
     await tarCtx.rebuild();
     await agentCtx.rebuild();
     await debugHostCtx.rebuild();
     await ctx.dispose();
+    await entryCtx.dispose();
     await webCtx.dispose();
     await tarCtx.dispose();
     await agentCtx.dispose();

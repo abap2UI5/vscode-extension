@@ -38,7 +38,8 @@ import { CONFIG_SECTION } from "./settings";
  * undo works, the linter re-checks.
  */
 
-const VIEW_ID = "abap2ui5.properties";
+export const PROPERTIES_VIEW_ID = "abap2ui5.properties";
+const VIEW_ID = PROPERTIES_VIEW_ID;
 
 /** The UI5 floor the view check compares a document against - handed in by
  *  each entry, since the desktop and the web build read it differently. */

@@ -163,46 +163,10 @@ export interface CheckerCommand {
   installed: boolean;
 }
 
-/**
- * A configured command line into program and arguments, honouring quotes.
- * Splitting on whitespace alone made every path with a space in it
- * unusable - `"C:\Program Files\nodejs\node.exe" cli.mjs` is the normal
- * shape of this setting on Windows, and it arrived as four broken pieces.
- */
-export function splitCommandLine(line: string): string[] {
-  const parts: string[] = [];
-  let current = "";
-  let quote: '"' | "'" | undefined;
-  let started = false;
-  for (const ch of line.trim()) {
-    if (quote) {
-      if (ch === quote) {
-        quote = undefined;
-      } else {
-        current += ch;
-      }
-      continue;
-    }
-    if (ch === '"' || ch === "'") {
-      quote = ch;
-      started = true; // `""` is an argument, empty as it is
-      continue;
-    }
-    if (/\s/.test(ch)) {
-      if (current || started) {
-        parts.push(current);
-        current = "";
-        started = false;
-      }
-      continue;
-    }
-    current += ch;
-  }
-  if (current || started) {
-    parts.push(current);
-  }
-  return parts;
-}
+// `splitCommandLine` lives in `commandline.ts` - a leaf the entry bundle can
+// take without the linter this module imports.
+export { splitCommandLine } from "./commandline";
+import { splitCommandLine } from "./commandline";
 
 /**
  * One argument as the platform's shell swallows it. On Windows the checker is

@@ -86,13 +86,132 @@ function codesOf(diagnostics: readonly vscode.Diagnostic[]): string[] {
   );
 }
 
+/** What `activate.ts` exports: whether the main bundle is loaded, and why. */
+interface Entry {
+  readonly awake: boolean;
+  readonly reason: string;
+  readonly handedOver: readonly string[];
+}
+
+/**
+ * A window that only activated because a plain XML file was opened: the
+ * entry must sleep (no main bundle), still answer for everything the manifest
+ * contributes, and load the main bundle the moment one of those is used -
+ * with the main bundle working afterwards as if it had been there all along.
+ *
+ * One host per way of waking, because a window cannot go back to sleep.
+ * The workspace the runner writes for these holds a `pom.xml` and nothing of
+ * abap2UI5's.
+ */
+async function sleepScenario(
+  extension: vscode.Extension<Entry>,
+  scenario: string
+): Promise<void> {
+  const folder = vscode.workspace.workspaceFolders?.[0];
+  if (!folder) {
+    throw new Error("the desktop host opened no workspace folder");
+  }
+  const pom = await vscode.workspace.openTextDocument(vscode.Uri.joinPath(folder.uri, "pom.xml"));
+  await vscode.window.showTextDocument(pom);
+  if (pom.languageId !== "xml") {
+    throw new Error(`pom.xml is ${pom.languageId} in this host, not xml - the scenario proves nothing`);
+  }
+  const entry = await extension.activate();
+  if (entry.awake) {
+    throw new Error(`the extension loaded its main bundle for a pom.xml: ${entry.reason}`);
+  }
+  // ...and stays asleep once the workspace search has answered
+  await new Promise((done) => setTimeout(done, 3000));
+  if (entry.awake) {
+    throw new Error(`the extension woke up with nothing of abap2UI5's in the window: ${entry.reason}`);
+  }
+
+  // asleep, every contributed command still exists
+  const asleep = await vscode.commands.getCommands(true);
+  const absent = EXPECTED_COMMANDS.filter((id) => !asleep.includes(id));
+  if (absent.length) {
+    throw new Error(`the sleeping extension has no stand-in for: ${absent.join(", ")}`);
+  }
+
+  switch (scenario) {
+    case "sleep-command":
+      // a stand-in loads the main bundle and runs the real command
+      await vscode.commands.executeCommand("abap2ui5.refreshApps");
+      if (!entry.awake) {
+        throw new Error("a command did not wake the extension");
+      }
+      break;
+    case "sleep-tree":
+      await vscode.commands.executeCommand("abap2ui5.development.focus");
+      await waitFor("the development view to wake the extension", () => entry.awake || undefined);
+      break;
+    case "sleep-webview":
+      // the view is in flight when the main bundle arrives: the entry hands
+      // it to the real provider
+      await vscode.commands.executeCommand("abap2ui5.properties.focus");
+      await waitFor("the Control Properties view to wake the extension", () => entry.awake || undefined);
+      await waitFor(
+        "the real provider to resolve the view the stand-in held",
+        () => entry.handedOver.includes("abap2ui5.properties") || undefined
+      );
+      break;
+    case "sleep-open": {
+      // a view opened later: the main bundle loads and checks it, which also
+      // proves the snapshot is found by a bundle that was loaded late
+      const uri = vscode.Uri.joinPath(folder.uri, "late.view.xml");
+      await vscode.workspace.fs.writeFile(uri, new TextEncoder().encode(LATE_VIEW));
+      await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(uri));
+      if (!entry.awake) {
+        throw new Error("opening a view did not wake the extension");
+      }
+      const found = await waitFor("a diagnostic on the view opened after the sleep", () => {
+        const all = vscode.languages.getDiagnostics(uri);
+        return all.length ? all : undefined;
+      });
+      if (!codesOf(found).includes("unknown-property")) {
+        throw new Error(`the late view got ${codesOf(found).join(", ")} - no unknown-property`);
+      }
+      break;
+    }
+    default:
+      throw new Error(`unknown desktop scenario ${scenario}`);
+  }
+
+  // awake: the real registrations replaced the stand-ins, and the views
+  // take their real providers
+  const awake = await vscode.commands.getCommands(true);
+  const missing = EXPECTED_COMMANDS.filter((id) => !awake.includes(id));
+  if (missing.length) {
+    throw new Error(`after waking, the extension did not register: ${missing.join(", ")}`);
+  }
+  await vscode.commands.executeCommand("abap2ui5.development.focus");
+  await vscode.commands.executeCommand("abap2ui5.apps.focus");
+  await vscode.commands.executeCommand("abap2ui5.properties.focus");
+  await vscode.commands.executeCommand("abap2ui5.refreshApps");
+}
+
+/** The view of the `sleep-open` scenario - `BAD_VIEW` of the runner. */
+const LATE_VIEW =
+  '<mvc:View xmlns:mvc="sap.ui.core.mvc" xmlns="sap.m">\n' +
+  '  <Button text="Go" nosuchprop="x"/>\n' +
+  "</mvc:View>\n";
+
 export async function run(): Promise<void> {
   // 1. Activation.
-  const extension = vscode.extensions.getExtension("abap2ui5.abap2ui5");
+  const extension = vscode.extensions.getExtension<Entry>("abap2ui5.abap2ui5");
   if (!extension) {
     throw new Error("abap2ui5.abap2ui5 is not present in the desktop host");
   }
-  await extension.activate();
+  const scenario = process.env.ABAP2UI5_DESKTOP_SCENARIO ?? "";
+  if (scenario) {
+    await sleepScenario(extension, scenario);
+    return;
+  }
+  const entry = await extension.activate();
+  // a window with a view in its workspace never sleeps
+  if (!entry.awake) {
+    throw new Error(`the extension sleeps in a workspace with a view: ${entry.reason}`);
+  }
   if (!extension.isActive) {
     throw new Error("abap2ui5.abap2ui5 did not become active");
   }

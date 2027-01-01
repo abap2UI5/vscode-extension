@@ -44,7 +44,9 @@ import { registerAgentSetup } from "./agentsetupview";
 import { registerConvert } from "./convert";
 import { registerBrowserTools } from "./browsertoolsview";
 import { registerNavMap } from "./navview";
-import { registerPropertyEditor } from "./propview";
+import { PROPERTIES_VIEW_ID, registerPropertyEditor } from "./propview";
+import type { MainApi, MainHost } from "./mainapi";
+import { RETAINED_WEBVIEW_VIEWS } from "./relevance";
 import { takeScreenshot } from "./screenshot";
 import { killAllRunning } from "./childproc";
 import { formatTrafficLine, isRoundtrip } from "./traffic";
@@ -117,7 +119,7 @@ const SHOT_DIR_STATE = "abap2ui5.screenshotSaveDir";
  * `session.ts` / `preview.ts` / `launch.ts` are the VS Code plumbing.
  */
 
-export function activate(context: vscode.ExtensionContext): void {
+export function activate(context: vscode.ExtensionContext, host?: MainHost): MainApi {
   // The checkers' children (render gate, view preview: npx, node, Chromium)
   // run detached in their own process group and would outlive a window
   // reload - first, so it is in place even if a registration below throws.
@@ -153,7 +155,10 @@ export function activate(context: vscode.ExtensionContext): void {
 
   // First line of every session: which build is actually running.
   log(
-    `extension ${String(context.extension.packageJSON.version ?? "?")} activated`
+    `extension ${String(context.extension.packageJSON.version ?? "?")} activated` +
+      // a window that activated for a plain XML file and loaded this bundle
+      // only now (`activate.ts`)
+      (host?.wokenBy ? ` - loaded late, by ${host.wokenBy}` : "")
   );
   // Second line: which framework line the bundled linter understands - the
   // answer to "why does the check flag a call my release does not have".
@@ -215,7 +220,9 @@ export function activate(context: vscode.ExtensionContext): void {
       // navigated to - would otherwise be torn down and reloaded from scratch
       // on every Ctrl+J, and messages posted while the panel was hidden went
       // nowhere. The tab surface has kept its context for the same reason.
-      { webviewOptions: { retainContextWhenHidden: true } }
+      // (`RETAINED_WEBVIEW_VIEWS`: the entry's stand-in registers with the
+      // same option.)
+      { webviewOptions: { retainContextWhenHidden: RETAINED_WEBVIEW_VIEWS.has(PreviewViewProvider.viewId) } }
     ),
     // The optional class name serves the welcome screen's one-click relaunch;
     // the palette, F9 and the CodeLens pass nothing and keep the editor path.
@@ -695,7 +702,7 @@ export function activate(context: vscode.ExtensionContext): void {
 
   // vscode://abap2ui5.abap2ui5/open?code=…|src=…: a class handed over by
   // another tool (the layout editor's "Open in VS Code") opens unsaved here.
-  registerOpenLink(context, {
+  const handleUri = registerOpenLink(context, {
     log,
     run: (className) => runApp(session, provider, className),
   });
@@ -825,7 +832,7 @@ export function activate(context: vscode.ExtensionContext): void {
   registerBrowserTools(context, log);
   registerNavMap(context, log);
   // the offers follow the floor the view check compares this document against
-  registerPropertyEditor(context, log, (doc) => optionsFor(doc).minUi5);
+  const properties = registerPropertyEditor(context, log, (doc) => optionsFor(doc).minUi5);
   registerViewCheck(context, log, showLog);
   registerCompatCheck(context, compat, log);
   // the project's own linter against the bundled one - one notice when they
@@ -881,7 +888,24 @@ export function activate(context: vscode.ExtensionContext): void {
   registerDevelopment(context, session, provider);
   registerDiagnosticsReport(context, session);
   registerRenderGate(context, log, showLog);
-  registerMcp(context, log, systemMcp);
+  if (host?.mcp) {
+    // registered by the entry while the extension slept: one provider, not two
+    host.mcp.adopt(log, systemMcp);
+  } else {
+    registerMcp(context, log, systemMcp);
+  }
+
+  // For the entry (`activate.ts`): what a stand-in of a sleeping extension
+  // may hold already when this bundle is loaded - see `mainapi.ts`.
+  const webviewViews: Record<string, vscode.WebviewViewProvider> = {
+    [PreviewViewProvider.viewId]: provider,
+    [PROPERTIES_VIEW_ID]: properties,
+  };
+  return {
+    resolveWebviewView: (viewId, view, resolveContext, token) =>
+      webviewViews[viewId]?.resolveWebviewView(view, resolveContext, token),
+    handleUri,
+  };
 }
 
 export function deactivate(): void {

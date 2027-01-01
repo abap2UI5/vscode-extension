@@ -3,7 +3,7 @@ import { CONFIG_SECTION } from "./settings";
 import * as fs from "fs";
 import * as path from "path";
 import { SERVER_DIRS, checkoutHomes, serverCwd } from "./repolayout";
-import { splitCommandLine } from "./checkcore";
+import { splitCommandLine } from "./commandline";
 
 /*
  * MCP server registration: exposes the abap2UI5 MCP server
@@ -116,17 +116,40 @@ function serverEnv(): Record<string, string> {
   );
 }
 
+/** The in-extension system server (mcpsystem.ts), when the host has one. */
+export interface SystemServer {
+  url(): Promise<string>;
+  stop?(): void;
+}
+
+/**
+ * A registration that can be given its system server later.
+ *
+ * The entry (`activate.ts`) registers the provider in a window where the
+ * extension sleeps: the stdio server needs nothing of the main bundle, and a
+ * window that offers the abap2UI5 MCP server has to be able to start it -
+ * VS Code asks for the definitions the moment the provider is registered,
+ * so "load the main bundle when somebody asks" would load it in every
+ * window. The system server does need the main bundle (the systems, the
+ * credentials, the proxy); when that is loaded it adopts this registration
+ * instead of making a second one, and the clients are told the list grew.
+ */
+export interface McpRegistration {
+  adopt(log: (m: string) => void, system: SystemServer | undefined): void;
+}
+
 export function registerMcp(
   context: vscode.ExtensionContext,
-  log: (m: string) => void,
-  /** The in-extension system server (mcpsystem.ts), when the host has one. */
-  system?: { url(): Promise<string>; stop?(): void }
-): void {
+  initialLog: (m: string) => void,
+  initialSystem?: SystemServer
+): McpRegistration | undefined {
+  let log = initialLog;
+  let system = initialSystem;
   // The MCP API arrived in VS Code 1.101 - keep working (minus MCP) on older
   // builds instead of failing activation.
   if (typeof vscode.lm?.registerMcpServerDefinitionProvider !== "function") {
     log("mcp: this VS Code has no MCP server definition API - skipping");
-    return;
+    return undefined;
   }
 
   const changed = new vscode.EventEmitter<void>();
@@ -202,4 +225,12 @@ export function registerMcp(
     })
   );
   log("mcp: server definition provider registered");
+  return {
+    adopt: (nextLog, nextSystem) => {
+      log = nextLog;
+      system = nextSystem;
+      log("mcp: the provider registered while the extension slept now has the system server");
+      changed.fire();
+    },
+  };
 }

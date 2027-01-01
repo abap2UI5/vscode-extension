@@ -35,7 +35,7 @@
     "url": "https://github.com/abap2UI5/vscode-extension/issues"
   },
   "homepage": "https://github.com/abap2UI5/vscode-extension#readme",
-  "main": "./dist/extension.js",
+  "main": "./dist/activate.js",
   "browser": "./dist/web/extension.js",
   "activationEvents": [
     "onLanguage:abap",

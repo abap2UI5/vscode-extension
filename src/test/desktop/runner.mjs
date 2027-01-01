@@ -68,9 +68,17 @@ const BAD_VIEW =
 /** The workspace the host opens: one bad view, and settings that pin the
  *  optional render gate off. It is false by default today, and this test must
  *  not start downloading a Chromium bundle if that default ever changes. */
-function makeWorkspace() {
+function makeWorkspace(scenario) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "abap2ui5-desktop-test-"));
-  fs.writeFileSync(path.join(dir, "smoke.view.xml"), BAD_VIEW);
+  if (scenario) {
+    // a project that is none of abap2UI5's business: the entry must sleep
+    fs.writeFileSync(
+      path.join(dir, "pom.xml"),
+      '<project xmlns="http://maven.apache.org/POM/4.0.0">\n  <modelVersion>4.0.0</modelVersion>\n</project>\n'
+    );
+  } else {
+    fs.writeFileSync(path.join(dir, "smoke.view.xml"), BAD_VIEW);
+  }
   fs.mkdirSync(path.join(dir, ".vscode"), { recursive: true });
   fs.writeFileSync(
     path.join(dir, ".vscode", "settings.json"),
@@ -123,38 +131,47 @@ async function main() {
     return;
   }
 
-  const workspace = makeWorkspace();
-  // Long checkout paths can exceed macOS's Unix socket path limit.
-  const profile = fs.mkdtempSync(path.join(os.tmpdir(), "a2ui5-"));
-  try {
-    // From here on every failure is a real one: the host started, so
-    // whatever went wrong is about this extension.
-    const code = await runTests({
-      vscodeExecutablePath,
-      extensionDevelopmentPath: ROOT,
-      extensionTestsPath: SUITE,
-      // Electron can drop explicitly empty Git environment entries.
-      extensionTestsEnv: {
-        ABAP2UI5_EMPTY_GIT_VALUES: Object.keys(process.env)
-          .filter(key => /^GIT_CONFIG_VALUE_\d+$/.test(key) && process.env[key] === "").join(","),
-      },
-      launchArgs: [
-        workspace,
-        `--user-data-dir=${profile}`,
-        // Nothing else in the host may publish diagnostics or grab the
-        // commands - the extension under development stays enabled.
-        "--disable-extensions",
-        "--disable-gpu",
-        "--disable-workspace-trust",
-      ],
-    });
-    if (code !== 0) {
-      process.exit(code);
+  // The plain run, then one host per way a sleeping extension wakes up
+  // (`sleepScenario` in suite.ts) - a window cannot go back to sleep.
+  for (const scenario of ["", "sleep-command", "sleep-tree", "sleep-webview", "sleep-open"]) {
+    const workspace = makeWorkspace(scenario);
+    // Long checkout paths can exceed macOS's Unix socket path limit.
+    const profile = fs.mkdtempSync(path.join(os.tmpdir(), "a2ui5-"));
+    try {
+      // From here on every failure is a real one: the host started, so
+      // whatever went wrong is about this extension.
+      const code = await runTests({
+        vscodeExecutablePath,
+        extensionDevelopmentPath: ROOT,
+        extensionTestsPath: SUITE,
+        // Electron can drop explicitly empty Git environment entries.
+        extensionTestsEnv: {
+          ABAP2UI5_DESKTOP_SCENARIO: scenario,
+          ABAP2UI5_EMPTY_GIT_VALUES: Object.keys(process.env)
+            .filter(key => /^GIT_CONFIG_VALUE_\d+$/.test(key) && process.env[key] === "").join(","),
+        },
+        launchArgs: [
+          workspace,
+          `--user-data-dir=${profile}`,
+          // Nothing else in the host may publish diagnostics or grab the
+          // commands - the extension under development stays enabled.
+          "--disable-extensions",
+          "--disable-gpu",
+          "--disable-workspace-trust",
+        ],
+      });
+      if (code !== 0) {
+        process.exit(code);
+      }
+      console.log(
+        scenario
+          ? `test:desktop: ${scenario} - the extension slept, woke up and worked`
+          : "test:desktop: the extension activated and the gate found its snapshot"
+      );
+    } finally {
+      fs.rmSync(profile, { recursive: true, force: true, maxRetries: 3 });
+      fs.rmSync(workspace, { recursive: true, force: true });
     }
-    console.log("test:desktop: the extension activated and the gate found its snapshot");
-  } finally {
-    fs.rmSync(profile, { recursive: true, force: true, maxRetries: 3 });
-    fs.rmSync(workspace, { recursive: true, force: true });
   }
 }
 

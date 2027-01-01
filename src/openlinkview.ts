@@ -14,12 +14,12 @@ const FETCH_TIMEOUT_MS = 20_000;
 export function registerOpenLink(
   context: vscode.ExtensionContext,
   deps: { log: (line: string) => void; run: (className: string) => Promise<void> }
-): void {
-  context.subscriptions.push(
-    vscode.window.registerUriHandler({
-      handleUri: (uri) => openFromLink(uri.toString(), deps),
-    })
-  );
+): (uri: vscode.Uri) => Promise<void> {
+  const handleUri = (uri: vscode.Uri) => openFromLink(uri.toString(), deps);
+  context.subscriptions.push(vscode.window.registerUriHandler({ handleUri }));
+  // handed back for the entry: a link that arrived while the extension
+  // slept is passed on to this handler (`mainapi.ts`)
+  return handleUri;
 }
 
 async function openFromLink(
