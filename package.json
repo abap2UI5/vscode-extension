@@ -60,7 +60,7 @@
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": "limited",
-      "description": "Limited in Restricted Mode. The render gate, the local backend, the unit-test runner and Push and Activate do not run there: they would execute the repository's code or write it to a system. Settings that name a program to start, let an AI agent act on a system, switch a confirmation off or weaken the certificate check are read from your user settings only, in any mode. The systems and the launch URL are ignored from an untrusted workspace. The MCP server and the report converter still start, as your user settings configure them.",
+      "description": "Limited in Restricted Mode. The render gate, the local backend, the unit-test runner and Push and Activate do not run there: they would execute the repository's code or write it to a system. Settings that name a program to start, let an AI agent act on a system, switch a confirmation off or weaken the certificate check are read from your user settings only, in any mode. The systems and the launch URL are ignored from an untrusted workspace. The MCP server and the report converter still start, as your user settings configure them - the MCP server outside the workspace folder.",
       "restrictedConfigurations": [
         "abap2ui5.viewCheck.command",
         "abap2ui5.mcp.command",
@@ -1057,7 +1057,7 @@
                     "development",
                     "production"
                   ],
-                  "description": "What the system is used for. On a production system the agent app tools refuse app_start and app_act, and the status bar shows the role. Optional."
+                  "description": "What the system is used for. On a production system the agent tools refuse to start or operate an app (run_app_on_system, app_start, app_act), and the status bar shows the role. Optional."
                 },
                 "minUi5": {
                   "type": "string",

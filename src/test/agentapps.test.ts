@@ -24,6 +24,7 @@ import {
   type ConfirmRequest,
   type SystemRequest,
   type SystemResponse,
+  runAppTarget,
 } from "../agentapps";
 import { handleMcpMessage, type McpTool, type McpToolResult } from "../mcprpc";
 import type { AgentSnapshot } from "../vendor/agent/snapshot";
@@ -1178,4 +1179,77 @@ test("end to end: the real auth proxy and node http carry a recorded session to 
     await proxy.stop();
     backend.close();
   }
+});
+
+// ---------------------------------------------------------------------------
+// run_app_on_system - the decision before anything is loaded
+// ---------------------------------------------------------------------------
+
+const runAppSystem = (role?: string) => ({
+  name: role === "production" ? "PRD" : "DEV",
+  launchUrlFor: (cls: string) => `https://host:44300/sap/bc/z2ui5?app_start=${cls}`,
+  role,
+});
+
+test("run_app_on_system: a development system connects and gets the upper-cased class", async () => {
+  let connects = 0;
+  const target = await runAppTarget(" zcl_my_app ", {
+    activeSystem: () => runAppSystem(),
+    connect: async () => (connects++, {}),
+    log: () => undefined,
+  });
+  assert.deepEqual(target, { className: "ZCL_MY_APP" });
+  assert.equal(connects, 1);
+});
+
+test("run_app_on_system: refused on a production system, before the connect flow", async () => {
+  let connects = 0;
+  const logged: string[] = [];
+  const target = await runAppTarget("zcl_my_app", {
+    activeSystem: () => runAppSystem("production"),
+    connect: async () => (connects++, {}),
+    log: (m) => logged.push(m),
+  });
+  assert.ok("refusal" in target);
+  assert.match(target.refusal, /'PRD' is marked as production/);
+  assert.match(target.refusal, /run_app_on_system is refused/);
+  assert.equal(connects, 0, "nothing may reach a production system - not even the logon");
+  assert.equal(logged.length, 1);
+});
+
+test("run_app_on_system: the connect flow's picker can land on production - asked again after it", async () => {
+  let active = runAppSystem();
+  const target = await runAppTarget("zcl_my_app", {
+    activeSystem: () => active,
+    connect: async () => {
+      active = runAppSystem("production");
+      return {};
+    },
+    log: () => undefined,
+  });
+  assert.ok("refusal" in target);
+  assert.match(target.refusal, /'PRD' is marked as production/);
+});
+
+test("run_app_on_system: a cancelled picker and a name outside the customer namespace are refusals", async () => {
+  const cancelled = await runAppTarget("zcl_my_app", {
+    activeSystem: () => runAppSystem(),
+    connect: async () => undefined,
+    log: () => undefined,
+  });
+  assert.deepEqual(cancelled, { refusal: "the user cancelled the system/credential picker" });
+  for (const name of ["", "cl_gui_frontend_services", "zcl_app&sap-client=000", "zcl_app/../x"]) {
+    let connects = 0;
+    const target = await runAppTarget(name, {
+      activeSystem: () => runAppSystem(),
+      connect: async () => (connects++, {}),
+      log: () => undefined,
+    });
+    assert.ok("refusal" in target, name);
+    assert.match(target.refusal, /invalid class name/);
+    assert.equal(connects, 0);
+  }
+  // a host without profiles (no activeSystem) still runs
+  const plain = await runAppTarget("/ns/cl_app", { connect: async () => ({}), log: () => undefined });
+  assert.deepEqual(plain, { className: "/NS/CL_APP" });
 });

@@ -490,6 +490,51 @@ export function productionRefusal(systemName: string, tool: string): string {
   );
 }
 
+/**
+ * What `run_app_on_system` decides before it loads anything: the class is a
+ * customer-namespace name, and the system is not production - asked before
+ * the connect flow AND after it, because the flow's picker can change the
+ * active system (the same two places app_start asks).
+ *
+ * The tool is always on and takes no confirmation - it renders one
+ * screenshot - but loading an app runs its start code on the system as the
+ * stored user. "Nothing may act on a production system on the user's
+ * behalf" (systemprofile.ts) holds for it as for app_start; it used to
+ * start any class on a production system without a word.
+ */
+export async function runAppTarget(
+  rawClass: unknown,
+  deps: {
+    activeSystem?(): AgentSystem | undefined;
+    connect(): Promise<{ sapClient?: string } | undefined>;
+    log(message: string): void;
+  }
+): Promise<{ className: string } | { refusal: string }> {
+  const TOOL = "run_app_on_system";
+  let className: string;
+  try {
+    className = classNameOf(rawClass).toUpperCase();
+  } catch (err) {
+    return { refusal: err instanceof Error ? err.message : String(err) };
+  }
+  const refused = (system: AgentSystem | undefined): string | undefined => {
+    if (system?.role !== "production") {
+      return undefined;
+    }
+    deps.log(`agent: ${TOOL} refused - '${system.name}' is a production system`);
+    return productionRefusal(system.name, TOOL);
+  };
+  const before = refused(deps.activeSystem?.());
+  if (before) {
+    return { refusal: before };
+  }
+  if (!(await deps.connect())) {
+    return { refusal: "the user cancelled the system/credential picker" };
+  }
+  const after = refused(deps.activeSystem?.());
+  return after ? { refusal: after } : { className };
+}
+
 export interface AgentAppsDeps {
   /** `abap2ui5.agent.enableAppTools`, read at call time. */
   enabled(): boolean;

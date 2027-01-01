@@ -171,6 +171,8 @@ export function registerMcp(
     // folder added or removed may change which project it reads its
     // abap2ui5lint.jsonc from
     vscode.workspace.onDidChangeWorkspaceFolders(() => changed.fire()),
+    // ...and so does trust: an untrusted workspace is not started in at all
+    vscode.workspace.onDidGrantWorkspaceTrust(() => changed.fire()),
     vscode.lm.registerMcpServerDefinitionProvider(PROVIDER_ID, {
       onDidChangeMcpServerDefinitions: changed.event,
       provideMcpServerDefinitions: async () => {
@@ -186,8 +188,9 @@ export function registerMcp(
           );
           // started in the open project, so a validate_view / fix_view
           // without project_dir reads THIS repository's abap2ui5lint.jsonc
-          // (see serverCwd)
-          const cwd = serverCwd(vscode.workspace.workspaceFolders);
+          // (see serverCwd) - in a trusted workspace only: npx resolves the
+          // package out of the folder it starts in
+          const cwd = serverCwd(vscode.workspace.workspaceFolders, vscode.workspace.isTrusted);
           if (cwd) {
             stdio.cwd = cwd;
           }
@@ -197,7 +200,11 @@ export function registerMcp(
           log(
             `mcp: providing server definition (${resolved.source}) - ` +
               `${command} ${args.join(" ")}` +
-              (cwd ? ` in ${cwd.fsPath}` : "")
+              (cwd
+                ? ` in ${cwd.fsPath}`
+                : vscode.workspace.isTrusted
+                  ? ""
+                  : " (not in the workspace folder: the workspace is not trusted)")
           );
         }
         // The system server: real-system tools, hosted by the extension

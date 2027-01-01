@@ -116,9 +116,19 @@ export function checkoutHomes(
  * repository opened in the browser) is no directory a process can start
  * in, so only a `file:` folder counts. Generic over the URI type, so the
  * test needs no `vscode`.
+ *
+ * Only in a TRUSTED workspace. The default command is `npx`, and npx
+ * answers from the directory it starts in before it asks the registry: a
+ * `node_modules/@abap2ui5/mcp-server` in the folder is what runs, and the
+ * folder's `.npmrc` names the registry the package comes from. Started in
+ * a cloned repository, the program an MCP client launches would be the
+ * repository's choice - the very thing `mcp.command` is machine-scoped to
+ * prevent. Untrusted, the server starts where VS Code sits and an agent
+ * names `project_dir` itself.
  */
 export function serverCwd<U extends { scheme: string }>(
-  folders: ReadonlyArray<{ uri: U }> | undefined
+  folders: ReadonlyArray<{ uri: U }> | undefined,
+  trusted: boolean
 ): U | undefined {
-  return folders?.find((f) => f.uri.scheme === "file")?.uri;
+  return trusted ? folders?.find((f) => f.uri.scheme === "file")?.uri : undefined;
 }

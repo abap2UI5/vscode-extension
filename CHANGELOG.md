@@ -35,6 +35,13 @@
   app-template's current files.
 - The README is short; the reference - features, systems and logon, agents,
   commands, settings - is in [docs/](docs/README.md).
+- Security: the agent tool `run_app_on_system` is refused on a system
+  marked as production, like `app_start` - it used to load any class there
+  without asking - and takes customer-namespace class names only.
+- Security: in Restricted Mode the MCP server no longer starts inside the
+  workspace folder. `npx` takes a package from the folder's `node_modules`
+  and the registry from its `.npmrc`, so a cloned repository could choose
+  the program an MCP client launched.
 - Without an ABAP language extension, the first ABAP file of a window gets
   one notice that syntax colors need one, with the extension to install and
   *Don't Show Again*.

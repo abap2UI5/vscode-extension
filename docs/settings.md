@@ -77,7 +77,7 @@ The fields of an entry beyond `name` and `url`, all optional:
 | --- | --- | --- |
 | `minUi5` | e.g. `"1.120"` | The UI5 version this system serves. While the system is active it replaces `abap2ui5.viewCheck.minUi5`; a repository's `abap2ui5lint.jsonc` wins over both. |
 | `distribution` | `"sapui5"`, `"openui5"` | The UI5 distribution this system serves. While the system is active it replaces `abap2ui5.viewCheck.distribution`; a repository's `abap2ui5lint.jsonc` wins over both. |
-| `role` | `"development"`, `"production"` | On a production system the agent app tools refuse to start or operate apps, Push and Activate and Replay Roundtrip are refused, and the status bar shows the role. |
+| `role` | `"development"`, `"production"` | On a production system the agent tools refuse to start or operate apps (`run_app_on_system` included), Push and Activate and Replay Roundtrip are refused, and the status bar shows the role. |
 | `auth` | `"basic"`, `"certificate"`, `"oauth"`, `"browser"` | How the auth proxy logs on to this system - see below. |
 
 `auth`:
@@ -202,4 +202,7 @@ settings above are the reason:
   the unit-test runner (the tests are the repository's code), Push and
   Activate, Replay Roundtrip, and the install of the report converter.
 - **Still started**: the MCP server and a report converter your user settings
-  point at - both are programs you configured, not the repository.
+  point at - both are programs you configured, not the repository. The MCP
+  server starts outside the workspace folder there: `npx` would otherwise
+  take the package from the folder's own `node_modules` or the registry its
+  `.npmrc` names.
