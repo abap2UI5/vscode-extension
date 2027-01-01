@@ -140,7 +140,7 @@ jobs:
           # job pushes nothing; keep it out.
           persist-credentials: false
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           # The bundled linter declares engines >= 22, same as ci.yml.
           node-version: 22
@@ -301,7 +301,7 @@ jobs:
             echo "ci=**CI does not run on this PR.** It was opened with the default \`GITHUB_TOKEN\`, and GitHub does not fire \`pull_request\` workflows for those - configure the \`BUMP_PR_TOKEN\` secret (see \`.github/workflows/bump-snapshot.yml\`) to change that. The gate above is therefore the only verification this change has had." >> "$GITHUB_OUTPUT"
           fi
 
-      - uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8.1.3
+      - uses: peter-evans/create-pull-request@e5b5aa8e18f676760a46ca8f5678522165749f77 # v8.1.5
         with:
           # Falls back to the default token when the secret is absent, so the
           # weekly automation degrades to "a PR nothing runs on" rather than
