@@ -15,7 +15,7 @@
 - On macOS, resolve linked build paths for debugger breakpoints and missing
   nested baseline directories. Local activation rebuilds the running backend.
 - `*.abap` files are ABAP without another extension installed: the gates,
-  F9 and the snippets work on a fresh install. Syntax colours still come
+  F9 and the snippets work on a fresh install. Syntax colors still come
   from an ABAP language extension.
 - One **Apps** view and the **Findings** view live in the abap2UI5 activity
   bar; the Explorer no longer carries a second copy of the apps.
@@ -32,7 +32,10 @@
 - **New Project from Template** and **Add Agent Setup** hand out
   app-template's current files.
 - The README is short; the reference - features, systems and logon, agents,
-  commands, settings - is in [docs/](docs/features.md).
+  commands, settings - is in [docs/](docs/README.md).
+- Without an ABAP language extension, the first ABAP file of a window gets
+  one notice that syntax colors need one, with the extension to install and
+  *Don't Show Again*.
 
 - **The agent app tools follow abap2UI5's removal of windowed tables.**
   abap2UI5 removed `window_bind_tab( )` after 1.152.0, and the agent client

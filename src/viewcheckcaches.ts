@@ -1,6 +1,5 @@
-import { checkTargetGeneration } from "./checktarget";
-import { GateResult } from "./gate";
-import { PlacedFindings } from "./diagnostics";
+import type { GateResult } from "./gate";
+import type { PlacedFindings } from "./diagnostics";
 import { GateMemo, SweepEntry } from "./checkschedule";
 import { configGeneration } from "./lintconfig";
 
@@ -13,6 +12,10 @@ import { configGeneration } from "./lintconfig";
  * `dropCachesIfConfigChanged` drops them together, and the generations they
  * were filled under are assigned here and nowhere else - the other modules
  * import `cachedUnderConfig` as a read-only live binding.
+ *
+ * `vscode`-free: the active system's generation is handed in by the caller
+ * (`checkTargetGeneration` lives with the settings reader in checktarget.ts,
+ * which is plumbing), so the rule that empties the caches is a unit test.
  */
 
 /**
@@ -39,17 +42,20 @@ export const memos = new GateMemo<{ gate: GateResult; baselined: number }>();
 export let cachedUnderConfig = configGeneration();
 
 /** The same for the active system: what its profile contributes to the
- *  options (`checkTargetGeneration`). */
-let cachedUnderTarget = checkTargetGeneration();
+ *  options (`checkTargetGeneration` in checktarget.ts). Unset until the
+ *  first call - which then drops two empty caches. */
+let cachedUnderTarget: number | undefined;
 
-/** Drops both result caches when a config changed under them - called right
- *  after options were resolved, which is when a changed chain is noticed. */
-export function dropCachesIfConfigChanged(): void {
+/**
+ * Drops both result caches when a config or the check target changed under
+ * them - called right after options were resolved, which is when a changed
+ * chain is noticed. `targetGeneration` is `checkTargetGeneration()`.
+ */
+export function dropCachesIfConfigChanged(targetGeneration: number): void {
   const now = configGeneration();
-  const target = checkTargetGeneration();
-  if (now !== cachedUnderConfig || target !== cachedUnderTarget) {
+  if (now !== cachedUnderConfig || targetGeneration !== cachedUnderTarget) {
     cachedUnderConfig = now;
-    cachedUnderTarget = target;
+    cachedUnderTarget = targetGeneration;
     memos.clear();
     sweepCache.clear();
   }

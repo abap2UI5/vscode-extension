@@ -9,6 +9,7 @@ import { registerAgentSetup } from "../agentsetupview";
 import { registerConvert } from "../convert";
 import { registerBrowserTools } from "../browsertoolsview";
 import { registerNavMap } from "../navview";
+import { registerGrammarHint } from "../grammarhintview";
 import { registerPropertyEditor } from "../propview";
 import { registerFindingsView } from "../findingsview";
 import { registerChatTools } from "../chattoolsview";
@@ -119,6 +120,8 @@ export async function activate(
     // The chat's language model tools that need no preview: the published
     // findings and the reconstructed view (where the host has the API).
     registerChatTools(context, "web", log);
+    // vscode.dev colours ABAP as little as a fresh desktop install does
+    registerGrammarHint(context, log);
 
     context.subscriptions.push(
       vscode.commands.registerCommand("abap2ui5.openHomepage", () =>

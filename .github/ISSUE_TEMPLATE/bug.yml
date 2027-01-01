@@ -1,0 +1,60 @@
+name: Something does not work
+description: A command fails, the preview stays empty, a check reports something wrong.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for taking the time. Two things make a report quick to act on:
+        what you did, and the diagnostics the extension collects for exactly this.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: The steps, as short as they are. A screenshot helps when something looks wrong.
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics
+      description: >
+        Run "abap2UI5: Copy Diagnostics for a Bug Report" from the Command Palette and paste the result.
+        Host names, credentials and the proxy token are removed before it reaches the clipboard -
+        read it once all the same.
+      render: text
+    validations:
+      required: false
+  - type: textarea
+    id: log
+    attributes:
+      label: Output log
+      description: >
+        The lines of the "abap2UI5" output channel around the problem (View > Output, then pick abap2UI5).
+        For a preview that stays white, "abap2UI5: Check System Connection" names the step that fails.
+      render: text
+    validations:
+      required: false
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where does it run?
+      options:
+        - VS Code on the desktop
+        - VS Code in a Remote window (SSH, WSL, Dev Container, Codespaces)
+        - vscode.dev / github.dev
+        - SAP Business Application Studio
+        - VSCodium, Theia or another editor
+    validations:
+      required: true
+  - type: dropdown
+    id: target
+    attributes:
+      label: Against what?
+      options:
+        - An on-premise system
+        - SAP BTP ABAP Environment / S/4HANA Cloud
+        - Local (transpiled), no system
+        - No app running - the editor features only
+    validations:
+      required: true

@@ -39,9 +39,6 @@ a system yet.
 
 ## Smaller
 
-- [ ] `viewcheckcaches.ts` holds no `vscode` import but loads two modules
-      that do (`VSCODE_THROUGH_OTHERS` in `src/test/boundary.test.ts`). Split
-      the cache from what keys it, and empty that list.
 - [ ] A fixed redirect port for `auth: "oauth"`, if a UAA turns out to
       refuse a random one (see `docs/verification.md`).
 - [ ] The web entry has no cheap-activation stage (`src/activate.ts` is

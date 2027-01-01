@@ -49,6 +49,7 @@ const MAY_IMPORT_VSCODE: readonly string[] = [
   "extension.ts",
   "findingsbar.ts",
   "findingsview.ts",
+  "grammarhintview.ts",
   "inlineview.ts",
   "language.ts",
   "launch.ts",
@@ -95,11 +96,7 @@ const MAY_IMPORT_VSCODE: readonly string[] = [
  * Listed apart because it is the smell this test exists to show - the aim is
  * an empty list, and a new entry needs a reason next to it.
  */
-const VSCODE_THROUGH_OTHERS: readonly string[] = [
-  // the view check's caches, keyed by what `checktarget.ts` and
-  // `diagnostics.ts` (both plumbing) resolve; it is their state, split off
-  "viewcheckcaches.ts",
-];
+const VSCODE_THROUGH_OTHERS: readonly string[] = [];
 
 /** The module sources this test reads: `src/` and `src/web/`, without the
  *  tests, the vendored copies and the declaration files. */

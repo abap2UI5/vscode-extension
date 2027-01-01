@@ -46,6 +46,7 @@ import { registerBrowserTools } from "./browsertoolsview";
 import { registerNavMap } from "./navview";
 import { PROPERTIES_VIEW_ID, registerPropertyEditor } from "./propview";
 import type { MainApi, MainHost } from "./mainapi";
+import { registerGrammarHint } from "./grammarhintview";
 import { RETAINED_WEBVIEW_VIEWS } from "./relevance";
 import { takeScreenshot } from "./screenshot";
 import { killAllRunning } from "./childproc";
@@ -884,6 +885,7 @@ export function activate(context: vscode.ExtensionContext, host?: MainHost): Mai
       : { className, text: reply.text ?? "" };
   });
   registerInlineAnnotations(context, log);
+  registerGrammarHint(context, log);
   registerAppView(context);
   registerDevelopment(context, session, provider);
   registerDiagnosticsReport(context, session);

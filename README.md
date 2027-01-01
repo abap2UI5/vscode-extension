@@ -24,7 +24,7 @@ Also on [Open VSX](https://open-vsx.org/extension/abap2ui5/abap2ui5)
 carries the `.vsix` for an installation without Marketplace access.
 
 `*.abap` files are recognised without anything else installed. For syntax
-colours, add an ABAP language extension such as
+colors, add an ABAP language extension such as
 [ABAP](https://marketplace.visualstudio.com/items?itemName=larshp.vscode-abap).
 
 ## First steps
@@ -96,7 +96,7 @@ and smoke tests inside a real VS Code. What has **not** been confirmed on a
 real system yet is listed in
 [docs/verification.md](docs/verification.md) - above all the write path
 (*Push and Activate*) and the logons beyond user and password. If you use
-one of them, a short [report](https://github.com/abap2UI5/vscode-extension/issues)
+one of them, a short [report](https://github.com/abap2UI5/vscode-extension/issues/new?template=system-report.yml)
 of what worked helps more than anything else.
 
 ## Contributing

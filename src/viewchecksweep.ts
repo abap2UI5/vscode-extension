@@ -1,6 +1,6 @@
 import * as vscode from "vscode";
 import * as path from "path";
-import { checkSettings } from "./checktarget";
+import { checkSettings, checkTargetGeneration } from "./checktarget";
 import { CONFIG_SECTION } from "./settings";
 import type { UnreadSpot } from "./unread";
 import { PropertyFinding } from "@abap2ui5/linter/properties";
@@ -262,7 +262,7 @@ async function sweepWorkspace(
     // a document with no path on disk has no directory to discover a config
     // from - the workspace's own config governs it, as it does on the live path
     const opts = resolveOptions(discoveryDirOf(uri), sweepSettings);
-    dropCachesIfConfigChanged();
+    dropCachesIfConfigChanged(checkTargetGeneration());
     /* Only what the CLI's walk would reach, judged from the directory it
      * walks: the governing config's, or the workspace folder when the
      * settings govern. A file under a dot-directory or one a config

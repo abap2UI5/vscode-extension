@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: The manual
+    url: https://abap2ui5.github.io/docs/advanced/vscode.html
+    about: How the extension works, feature by feature.
+  - name: A question about abap2UI5 itself
+    url: https://github.com/abap2UI5/abap2UI5/issues
+    about: The framework, its API and its samples live in abap2UI5/abap2UI5.
+  - name: A security problem
+    url: https://github.com/abap2UI5/vscode-extension/security/advisories/new
+    about: Report it privately, not as a public issue.

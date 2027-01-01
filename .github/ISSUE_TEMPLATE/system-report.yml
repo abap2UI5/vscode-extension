@@ -1,0 +1,70 @@
+name: Report from a real system
+description: >
+  You used a preview feature (Push and Activate, a logon beyond user and password, the agent
+  tools) - tell us how it went. "It worked" is a useful report.
+title: "System report: "
+labels: [verification]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Some features are built from the protocol's description and tested against stand-ins, not yet
+        confirmed on a real system - [docs/verification.md](https://github.com/abap2UI5/vscode-extension/blob/main/docs/verification.md)
+        lists them. Each report here closes a row of that list, or shows what to fix.
+  - type: dropdown
+    id: feature
+    attributes:
+      label: Which feature?
+      options:
+        - Push and Activate / Compare Class with Server
+        - Logon with a client certificate (auth "certificate")
+        - Logon with a service key (auth "oauth")
+        - Logon in a browser window (auth "browser" - SAML, Kerberos, certificate store)
+        - The trust prompt for a self-signed system
+        - Agent app tools / agent push
+        - Replay Roundtrip
+        - The Testing view (unit tests without a system)
+        - Debug App (No System)
+        - Install Report Converter / Migrate Classic Report
+        - Something else from docs/verification.md
+    validations:
+      required: true
+  - type: dropdown
+    id: outcome
+    attributes:
+      label: How did it go?
+      options:
+        - It worked
+        - It worked after a workaround
+        - It failed
+    validations:
+      required: true
+  - type: input
+    id: release
+    attributes:
+      label: The system
+      description: >
+        Release and kind, as far as you can say - for example "S/4HANA 2023 on-premise",
+        "ABAP Environment", "NetWeaver 7.52".
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: What happened?
+      description: >
+        For a failure: the message you saw and the lines of the "abap2UI5" output channel around it.
+        For a push: did the system ask for a transport, did the class have local includes, did
+        activation messages land on the right line? Leave out host names, users and transport numbers.
+    validations:
+      required: false
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics
+      description: >
+        The result of "abap2UI5: Copy Diagnostics for a Bug Report" (host names and credentials are
+        already removed).
+      render: text
+    validations:
+      required: false

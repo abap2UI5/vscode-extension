@@ -51,7 +51,7 @@ stay open.
 
 ## Reporting
 
-A short [issue](https://github.com/abap2UI5/vscode-extension/issues) naming
+A short [report](https://github.com/abap2UI5/vscode-extension/issues/new?template=system-report.yml) naming
 the feature, the system's release and what happened - "worked" included -
 closes a row. **abap2UI5: Copy Diagnostics for a Bug Report** collects the
 versions and settings, with host names and credentials already removed.

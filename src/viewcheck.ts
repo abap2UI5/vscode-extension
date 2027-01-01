@@ -1,6 +1,6 @@
 import * as vscode from "vscode";
 import { CONFIG_SECTION } from "./settings";
-import { onDidChangeCheckTarget } from "./checktarget";
+import { checkTargetGeneration, onDidChangeCheckTarget } from "./checktarget";
 import * as path from "path";
 import { PropertyFinding } from "@abap2ui5/linter/properties";
 import { clearRenderGateFailure, renderGateState } from "./rendergate";
@@ -127,7 +127,7 @@ export function findingsNow(doc: vscode.TextDocument): PropertyFinding[] {
   const key = doc.uri.toString();
   // a change some other check's option lookup noticed - cheap, unlike
   // resolving the options on every code-action request
-  dropCachesIfConfigChanged();
+  dropCachesIfConfigChanged(checkTargetGeneration());
   const memo = memos.get(key, doc.version, cachedUnderConfig);
   if (memo) {
     return memo.gate.findings;
@@ -140,7 +140,7 @@ export function findingsNow(doc: vscode.TextDocument): PropertyFinding[] {
   const options = optionsFor(doc);
   // the options may have noticed a changed config - under the generation
   // the gate actually runs
-  dropCachesIfConfigChanged();
+  dropCachesIfConfigChanged(checkTargetGeneration());
   return memos.once(key, doc.version, cachedUnderConfig, () => gateDocument(doc, options)).gate
     .findings;
 }
@@ -247,7 +247,7 @@ async function checkDocument(
   const name = labelOf(doc.uri);
   // the options just resolved may have noticed a changed config: the memo
   // is read under the generation the gate would run under
-  dropCachesIfConfigChanged();
+  dropCachesIfConfigChanged(checkTargetGeneration());
   // The same pipeline `findingsNow` runs, through the same memo: the lens
   // and code-action refetch usually asked for this version before the live
   // check's debounce ended, and the gate then ran twice over the identical
