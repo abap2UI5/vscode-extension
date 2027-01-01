@@ -1,3 +1,4 @@
+import { settingsOf } from "../manifestsettings";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "child_process";
@@ -32,11 +33,9 @@ test("every contributed setting appears in the generated table", () => {
   // this holds the rendered page to the manifest's setting ids directly
   const manifest = JSON.parse(
     fs.readFileSync(path.join(ROOT, "package.json"), "utf8")
-  ) as {
-    contributes: { configuration: { properties: Record<string, unknown> } };
-  };
+  ) as unknown;
   const readme = fs.readFileSync(path.join(ROOT, "docs", "settings.md"), "utf8");
-  const ids = Object.keys(manifest.contributes.configuration.properties);
+  const ids = Object.keys(settingsOf(manifest));
   assert.ok(ids.length >= 10, "the configuration section went missing");
   for (const id of ids) {
     assert.ok(

@@ -52,14 +52,31 @@ export function defaultOf(property) {
     : "";
 }
 
-/** The generated section body: one table row per setting, in manifest order
- *  (the manifest groups related settings already). */
+/** The settings sections of a manifest, in the order the Settings editor
+ *  shows them (`order`, then declaration). `contributes.configuration` is
+ *  one object or an array of titled sections - `src/manifestsettings.ts` is
+ *  the same rule for the extension and its tests. */
+export function settingsSections(manifest) {
+  const configuration = manifest.contributes?.configuration;
+  const sections = Array.isArray(configuration) ? configuration : configuration ? [configuration] : [];
+  return sections
+    .map((section, index) => ({ section, index }))
+    .sort((a, b) => (a.section.order ?? 0) - (b.section.order ?? 0) || a.index - b.index)
+    .map(({ section }) => section);
+}
+
+/** The generated section body: one table row per setting, under its
+ *  section's title, in the order the Settings editor shows them. */
 export function renderSettings(manifest) {
-  const properties = manifest.contributes?.configuration?.properties ?? {};
-  const rows = Object.entries(properties).map(
-    ([id, property]) =>
-      `| \`${id}\` | ${defaultOf(property)} | ${summaryOf(property)} |`
-  );
+  const sections = settingsSections(manifest);
+  const titled = sections.length > 1;
+  const rows = sections.flatMap((section) => [
+    ...(titled ? [`| **${section.title ?? ""}** | | |`] : []),
+    ...Object.entries(section.properties ?? {}).map(
+      ([id, property]) =>
+        `| \`${id}\` | ${defaultOf(property)} | ${summaryOf(property)} |`
+    ),
+  ]);
   return [
     "| Setting | Default | Description |",
     "| --- | --- | --- |",

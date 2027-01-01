@@ -1,3 +1,4 @@
+import { settingsOf } from "../manifestsettings";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "fs";
@@ -634,7 +635,7 @@ test("real report2cloud: zr2c_10_refused is refused statement by statement, --pa
 
 test("the checkout setting is machine scoped and restricted - it picks the program that runs", () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
-  const setting = pkg.contributes.configuration.properties["abap2ui5.report2cloud.path"];
+  const setting = settingsOf<{ scope?: string; default?: unknown }>(pkg)["abap2ui5.report2cloud.path"];
   assert.equal(setting.scope, "machine");
   assert.equal(setting.default, "");
   assert.ok(pkg.capabilities.untrustedWorkspaces.restrictedConfigurations.includes("abap2ui5.report2cloud.path"));

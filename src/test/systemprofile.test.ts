@@ -1,3 +1,4 @@
+import { settingsOf } from "../manifestsettings";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "fs";
@@ -96,7 +97,7 @@ test("`auth` accepts the implemented mechanisms; anything else is ignored with a
 
 test("the schema knows exactly these fields - and none that could switch a check off", () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
-  const items = pkg.contributes.configuration.properties["abap2ui5.systems"].items;
+  const items = settingsOf<{ items: { additionalProperties: boolean; required?: string[]; properties: Record<string, { enum?: string[]; default?: unknown; pattern?: string }> } }>(pkg)["abap2ui5.systems"].items;
   assert.equal(items.additionalProperties, false);
   assert.deepEqual(Object.keys(items.properties).sort(), [
     "auth",
@@ -114,7 +115,7 @@ test("the schema knows exactly these fields - and none that could switch a check
   // the schema's words are the parser's
   assert.deepEqual(items.properties.auth.enum, [...AUTH_KINDS]);
   // the schema's version pattern is the parser's
-  const pattern = new RegExp(items.properties.minUi5.pattern);
+  const pattern = new RegExp(items.properties.minUi5.pattern ?? "");
   for (const [value, ok] of [["1.120", true], ["1.71.60", true], ["latest", false], ["1", false]] as const) {
     assert.equal(pattern.test(value), ok, value);
     assert.equal(profileFieldsOf({ minUi5: value }).minUi5 !== undefined, ok, value);

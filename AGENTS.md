@@ -155,7 +155,14 @@ a stand-in gets a row there, and a row is removed only by an observation.
   `registerCommand` needs a matching entry in `contributes.commands`, and vice
   versa — a mismatch only shows up at runtime, not in `tsc`.
 - **Settings live under the `abap2ui5.` prefix** and are read through
-  `CONFIG_SECTION`. Command IDs use the same prefix.
+  `CONFIG_SECTION`. Command IDs use the same prefix. In the manifest they are
+  declared in titled sections (`contributes.configuration` is an array - the
+  Settings editor shows the titles as its table of contents): a new setting
+  goes into the section it belongs to, gets its line in `SETTING_POLICY`
+  (`src/test/manifest.test.ts`), and `npm run settings` regenerates
+  `docs/settings.md`. Code and tests read the declarations through
+  `settingsOf` (`src/manifestsettings.ts`), never through
+  `configuration.properties`.
 - **"An app" includes a class that INHERITS `z2ui5_if_app`.** `isAppClass`
   answers only for the source in front of it; every feature that decides
   whether something is an app — F9, the CodeLens, the apps tree, the

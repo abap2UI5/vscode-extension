@@ -14,6 +14,7 @@ is the map.
 | `src/grammarhint.ts` | `vscode`-free: whether an installed extension provides an ABAP grammar (`hasAbapGrammar` over the extension manifests) and whether the "no syntax colors" notice is due. The extension makes `*.abap` ABAP but ships no grammar |
 | `src/grammarhintview.ts` | Shows that notice once per window at the first ABAP document, with "Show ABAP Extension" and "Don't Show Again" (global state). Registered by both entries |
 | `src/test/viewcheckcaches.test.ts` | The rule that empties the view check's result caches: a changed config or check target drops them |
+| `src/manifestsettings.ts` | `vscode`-free leaf: the settings a manifest declares as one map (`settingsOf`) and as the titled sections the Settings editor shows (`settingsSections`). `contributes.configuration` is an array of sections; nothing reads `configuration.properties` directly |
 | `src/commandline.ts` | `vscode`-free leaf: `splitCommandLine`, a configured command line as program and arguments with quotes honoured. On its own so the entry bundle takes it without `checkcore.ts` and the linter |
 | `src/session.ts` | The desktop session object: all mutable state (shown app, tab, status bar, channels, proxy, focus bookkeeping) with one `dispose()` registered in `context.subscriptions` |
 | `src/preview.ts` | The preview surfaces: panel view provider, editor tab, webview message handling, moving the app between tab and panel |

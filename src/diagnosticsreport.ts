@@ -1,3 +1,4 @@
+import { settingsOf } from "./manifestsettings";
 import * as vscode from "vscode";
 import { buildReport, ReportDocument } from "./report";
 import { CONFIG_SECTION } from "./settings";
@@ -39,9 +40,7 @@ function relatedExtensions(): string[] {
 /** Every `abap2ui5.` setting the manifest declares, so a new one cannot be
  *  forgotten here. */
 function settingKeys(context: vscode.ExtensionContext): string[] {
-  const properties = (context.extension.packageJSON?.contributes?.configuration
-    ?.properties ?? {}) as Record<string, unknown>;
-  return Object.keys(properties)
+  return Object.keys(settingsOf(context.extension.packageJSON))
     .filter((key) => key.startsWith(`${CONFIG_SECTION}.`))
     .map((key) => key.slice(CONFIG_SECTION.length + 1));
 }

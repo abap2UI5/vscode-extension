@@ -19,7 +19,9 @@
   from an ABAP language extension.
 - One **Apps** view and the **Findings** view live in the abap2UI5 activity
   bar; the Explorer no longer carries a second copy of the apps.
-- Setting descriptions are a few lines each; the full text moved to
+- The settings are grouped - Systems, Running an App, View Check, Editor,
+  AI Agents, Tools - in the Settings editor's table of contents.
+  Descriptions are a few lines each; the full text moved to
   [docs/settings.md](docs/settings.md), linked from every setting.
 - A window that only opened some XML file (a `pom.xml`, a project file) no
   longer loads the extension's main bundle. It loads when an ABAP source or

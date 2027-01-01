@@ -1,3 +1,4 @@
+import { settingsOf } from "../manifestsettings";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "fs";
@@ -195,7 +196,7 @@ test("switched off, every tool refuses with how to allow it - and touches nothin
 test("the setting is off by default, user/machine scope, and restricted in untrusted workspaces", () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
   const key = `abap2ui5.${ENABLE_APP_TOOLS_KEY}`;
-  const setting = pkg.contributes.configuration.properties[key];
+  const setting = settingsOf<Record<string, unknown>>(pkg)[key];
   assert.ok(setting, key);
   assert.equal(setting.default, false);
   assert.equal(setting.scope, "machine", "a cloned repository must not be able to switch it on");
@@ -244,7 +245,7 @@ test("the confirmation setting is on by default, user/machine scope, and restric
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
   assert.equal(CONFIRM_ACTIONS_KEY, "agent.confirmActions");
   const key = `abap2ui5.${CONFIRM_ACTIONS_KEY}`;
-  const setting = pkg.contributes.configuration.properties[key];
+  const setting = settingsOf<Record<string, unknown>>(pkg)[key];
   assert.ok(setting, key);
   assert.equal(setting.type, "boolean");
   assert.equal(setting.default, true, "asking is the default");

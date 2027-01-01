@@ -1,3 +1,4 @@
+import { settingsOf } from "../manifestsettings";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "fs";
@@ -598,10 +599,9 @@ const SETTING_POLICY: Record<string, "machine+restricted" | "restricted" | "open
 
 test("every setting is classified for what a cloned repository may set", () => {
   const raw = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")) as {
-    contributes: { configuration: { properties: Record<string, { scope?: string; default?: unknown }> } };
     capabilities: { untrustedWorkspaces: { restrictedConfigurations: string[] } };
   };
-  const properties = raw.contributes.configuration.properties;
+  const properties = settingsOf<{ scope?: string; default?: unknown }>(raw);
   const restricted = new Set(raw.capabilities.untrustedWorkspaces.restrictedConfigurations);
   assert.deepEqual(
     Object.keys(properties).sort(),
