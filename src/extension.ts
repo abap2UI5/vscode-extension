@@ -85,6 +85,7 @@ import {
   refreshPickers,
   reloadShownApp,
   requestModelDump,
+  openTargetExternally,
 } from "./preview";
 import {
   checkConnection,
@@ -569,7 +570,7 @@ export function activate(context: vscode.ExtensionContext, host?: MainHost): Mai
           description: target ? shortUrl(target.externalUrl) : undefined,
           run: () =>
             target
-              ? vscode.env.openExternal(vscode.Uri.parse(target.externalUrl))
+              ? openTargetExternally(target)
               : vscode.window.showInformationMessage(
                   "abap2UI5: no app is running yet - press F9 in an app class."
                 ),
@@ -887,7 +888,7 @@ export function activate(context: vscode.ExtensionContext, host?: MainHost): Mai
   registerInlineAnnotations(context, log);
   registerGrammarHint(context, log);
   registerAppView(context);
-  registerDevelopment(context, session, provider);
+  const developmentTree = registerDevelopment(context, session, provider);
   registerDiagnosticsReport(context, session);
   registerRenderGate(context, log, showLog);
   if (host?.mcp) {
@@ -907,6 +908,7 @@ export function activate(context: vscode.ExtensionContext, host?: MainHost): Mai
     resolveWebviewView: (viewId, view, resolveContext, token) =>
       webviewViews[viewId]?.resolveWebviewView(view, resolveContext, token),
     handleUri,
+    developmentVisible: () => developmentTree.visible,
   };
 }
 

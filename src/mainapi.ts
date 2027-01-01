@@ -22,6 +22,11 @@ export interface MainApi {
   ): Thenable<void> | void;
   /** The `vscode://abap2ui5.abap2ui5/…` handler. */
   handleUri(uri: vscode.Uri): Promise<void>;
+  /** Whether VS Code shows the real Development tree. The in-host test's
+   *  proof that a tree registered after a sleep is alive: a tree the host
+   *  lost (the stand-in's disposal took the id with it) is never told that
+   *  it is visible. */
+  developmentVisible(): boolean;
 }
 
 /**

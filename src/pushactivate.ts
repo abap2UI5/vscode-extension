@@ -57,9 +57,14 @@ import { reportLogonFailure, strategyForSystem } from "./logonprompt";
 const SERVER_SCHEME = "abap2ui5-server";
 const REQUEST_TIMEOUT_MS = 120_000;
 
-/** The texts the diff editor's server side is served from. */
+/** The texts the diff editor's server side is served from. NOT dropped when
+ *  the document closes: VS Code closes a virtual document it kept hidden for
+ *  a few minutes and asks the provider again when the tab is returned to -
+ *  a forgotten text showed the whole class as "local only" in a diff that
+ *  was still open (modelview.ts met the same). The newest ones are kept. */
 let diffId = 0;
 const serverTexts = new Map<string, string>();
+const MAX_SERVER_TEXTS = 40;
 
 let diagnostics: vscode.DiagnosticCollection | undefined;
 let flow: PushFlow | undefined;
@@ -382,6 +387,10 @@ function hostFor(session: Session): PushFlowHost {
       const publish = (text: string) => {
         const key = String(++diffId);
         serverTexts.set(key, text);
+        for (const old of serverTexts.keys()) {
+          if (serverTexts.size <= MAX_SERVER_TEXTS) break;
+          serverTexts.delete(old);
+        }
         return vscode.Uri.from({ scheme: SERVER_SCHEME, path: `/${key}.abap` });
       };
       while (true) {
@@ -508,9 +517,6 @@ export function registerPushActivate(context: vscode.ExtensionContext, session: 
   diagnostics = vscode.languages.createDiagnosticCollection("abap2ui5-activation");
   context.subscriptions.push(
     diagnostics,
-    vscode.workspace.onDidCloseTextDocument(doc => {
-      if (doc.uri.scheme === SERVER_SCHEME) serverTexts.delete(doc.uri.path.slice(1, -5));
-    }),
     vscode.commands.registerCommand("abap2ui5.compareServer", async () => {
       const uri = vscode.window.activeTextEditor?.document.uri;
       if (uri?.scheme !== "file") return vscode.window.showWarningMessage("Open an ABAP class on disk to compare.");

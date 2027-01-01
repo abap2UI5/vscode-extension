@@ -42,6 +42,20 @@
   workspace folder. `npx` takes a package from the folder's `node_modules`
   and the registry from its `.npmrc`, so a cloned repository could choose
   the program an MCP client launched.
+- Local backend: after a build that failed, the next save rebuilds again
+  (one build error used to end rebuild-on-save and Ctrl+F3 until the next
+  F9), and the preview says that the build failed instead of "Rebuilding".
+  F9 no longer saves unsaved files of a sibling folder whose name merely
+  starts like the built one.
+- *Open in Browser* on a local-backend app says that the local host serves
+  the embedded preview only, instead of opening a "not found" page.
+- The Development view shows the actions of an app that inherits
+  `z2ui5_if_app` as soon as the class index knows it, and lists the app just
+  started under Recent.
+- Running a view preview command again leaves the preview panel in its
+  editor group. An inspect click no longer lands in the read-only side of a
+  diff, and the server side of *Compare Class with Server* keeps its text
+  while the tab is open.
 - Without an ABAP language extension, the first ABAP file of a window gets
   one notice that syntax colors need one, with the extension to install and
   *Don't Show Again*.

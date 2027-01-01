@@ -125,7 +125,22 @@ async function main() {
 
   let vscodeExecutablePath;
   try {
-    vscodeExecutablePath = process.env.ABAP2UI5_VSCODE_PATH || await downloadAndUnzipVSCode("stable");
+    // ABAP2UI5_VSCODE_VERSION: another release than stable. "minimum" is
+    // the oldest one `engines.vscode` allows - the host API changes under
+    // an extension between the two, and only stable was ever asked (a late
+    // wake lost every tree view before 1.110, and nothing noticed).
+    let version = process.env.ABAP2UI5_VSCODE_VERSION || "stable";
+    if (version === "minimum") {
+      const engine = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")).engines.vscode;
+      const floor = /^\^?(\d+\.\d+\.\d+)$/.exec(engine)?.[1];
+      if (!floor) {
+        console.error(`::error::engines.vscode is "${engine}" - no version to run the minimum host with`);
+        process.exit(1);
+      }
+      version = floor;
+    }
+    console.log(`test:desktop: VS Code ${version}`);
+    vscodeExecutablePath = process.env.ABAP2UI5_VSCODE_PATH || (await downloadAndUnzipVSCode(version));
   } catch (err) {
     unavailable(`VS Code could not be downloaded - ${err?.message ?? err}`);
     return;
@@ -133,7 +148,16 @@ async function main() {
 
   // The plain run, then one host per way a sleeping extension wakes up
   // (`sleepScenario` in suite.ts) - a window cannot go back to sleep.
-  for (const scenario of ["", "sleep-command", "sleep-tree", "sleep-webview", "sleep-open"]) {
+  // ABAP2UI5_DESKTOP_SCENARIOS: a comma-separated subset ("plain" is the first)
+  const all = ["", "sleep-command", "sleep-tree", "sleep-webview", "sleep-open"];
+  const wanted = (process.env.ABAP2UI5_DESKTOP_SCENARIOS || "").split(",").map((s) => s.trim()).filter(Boolean);
+  const unknown = wanted.filter((s) => s !== "plain" && !all.includes(s));
+  if (unknown.length) {
+    console.error(`::error::ABAP2UI5_DESKTOP_SCENARIOS names no scenario: ${unknown.join(", ")}`);
+    process.exit(1);
+  }
+  const scenarios = wanted.length ? all.filter((s) => wanted.includes(s || "plain")) : all;
+  for (const scenario of scenarios) {
     const workspace = makeWorkspace(scenario);
     // Long checkout paths can exceed macOS's Unix socket path limit.
     const profile = fs.mkdtempSync(path.join(os.tmpdir(), "a2ui5-"));

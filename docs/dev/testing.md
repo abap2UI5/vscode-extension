@@ -58,6 +58,16 @@ skip into a failure so "it quietly stopped running" cannot become normal.
 cross-platform shell quoting and process-tree kill, and `checkcore.ts` /
 `scaffold.ts` build paths — all of it used to be proven on Ubuntu only.
 
+CI runs those five hosts twice: on stable, and on the oldest VS Code
+`engines.vscode` allows (`ABAP2UI5_VSCODE_VERSION=minimum`; any version
+number works there too, and `ABAP2UI5_DESKTOP_SCENARIOS=sleep-tree,plain`
+picks hosts). The second run exists because of a defect only the old end
+had: before 1.110 a host disposes a tree provider asynchronously and then
+forgets whatever is registered under its id, so a main bundle that created
+its tree views in the tick the stand-ins were disposed in lost all of them
+(`NoTreeViewError`, empty views until a reload). The `sleep-tree` host asks
+whether the real Development tree is shown after the wake.
+
 `npm run test:coverage` is a measurement, not a gate: the same suite with
 Node's coverage collection on (`NODE_V8_COVERAGE`, no dependency) and a table
 of line coverage per `src/` module, least covered first - CI's `build` job

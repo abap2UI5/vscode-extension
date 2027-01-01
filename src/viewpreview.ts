@@ -613,7 +613,10 @@ function openPanel(doc: vscode.TextDocument): void {
   // the tab says WHICH view it shows - two classes previewed in turn are
   // otherwise indistinguishable until the panel is read
   panel.title = `Preview: ${titleOf(doc)}`;
-  panel.reveal(vscode.ViewColumn.Beside, true);
+  // no column: a panel that exists stays where the user put it. `Beside` is
+  // relative to the ACTIVE group, so a second preview command moved the
+  // panel out of its column (it is created Beside above - once).
+  panel.reveal(undefined, true);
 }
 
 export async function previewExample(name: string, xml: string): Promise<void> {

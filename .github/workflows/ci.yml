@@ -193,6 +193,15 @@ jobs:
           ABAP2UI5_DESKTOP_TEST_REQUIRED: "1"
         run: xvfb-run -a npm run test:desktop
 
+      # The same hosts on the oldest VS Code `engines.vscode` allows. The
+      # sleeping entry hands its registrations over to the main bundle, and
+      # how a host disposes a registration changed between the two ends.
+      - name: Run the desktop smoke test on the oldest supported VS Code
+        env:
+          ABAP2UI5_DESKTOP_TEST_REQUIRED: "1"
+          ABAP2UI5_VSCODE_VERSION: minimum
+        run: xvfb-run -a npm run test:desktop
+
   # `npm test` is pure `node --test` over the vscode-free modules and takes
   # well under a minute, but a good deal of what it covers is exactly the
   # OS-sensitive part: childproc.ts exists for shell quoting of a program AND

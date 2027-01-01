@@ -1,6 +1,6 @@
 import * as vscode from "vscode";
 import { classNameOf } from "./abap";
-import { isAppSource } from "./appclasses";
+import { isAppSource, onDidRefreshAppClasses } from "./appclasses";
 import { checkTargetChanged, onDidChangeCheckTarget } from "./checktarget";
 import { exploreControls } from "./controlexplorer";
 import { runLocal } from "./localbackendview";
@@ -61,7 +61,7 @@ async function tryExample(ctx: vscode.ExtensionContext, session: Session, provid
   await runLocal(session, provider, profile, className, editor);
 }
 
-export function registerDevelopment(ctx: vscode.ExtensionContext, session: Session, provider: PreviewSurface): void {
+export function registerDevelopment(ctx: vscode.ExtensionContext, session: Session, provider: PreviewSurface): vscode.TreeView<vscode.TreeItem> {
   const changed = session.developmentChanged;
   const saved = new Map<string, number>();
   const favorites = () => ctx.workspaceState.get<string[]>(FAVORITES, []);
@@ -127,6 +127,12 @@ export function registerDevelopment(ctx: vscode.ExtensionContext, session: Sessi
   let highlight: NodeJS.Timeout | undefined;
   let dirty = vscode.window.activeTextEditor?.document.isDirty;
   const refresh = () => changed.fire();
+  const tree = vscode.window.createTreeView<vscode.TreeItem>("abap2ui5.development", {
+    treeDataProvider: {
+      onDidChangeTreeData: changed.event, getTreeItem: item => item,
+      getChildren: item => item instanceof Group ? item.items : item ? [] : roots(),
+    },
+  });
   ctx.subscriptions.push(
     { dispose: () => clearTimeout(highlight) },
     vscode.workspace.onDidCloseTextDocument(doc => {
@@ -153,13 +159,12 @@ export function registerDevelopment(ctx: vscode.ExtensionContext, session: Sessi
         });
       }, 120);
     }),
-    vscode.window.createTreeView<vscode.TreeItem>("abap2ui5.development", {
-      treeDataProvider: {
-        onDidChangeTreeData: changed.event, getTreeItem: item => item,
-        getChildren: item => item instanceof Group ? item.items : item ? [] : roots(),
-      },
-    }),
+    tree,
     onDidChangeCheckTarget(() => changed.fire()),
+    // an app that INHERITS z2ui5_if_app is "not an app" until the class index
+    // has landed - without this its actions stayed away until the next
+    // editor switch or save
+    onDidRefreshAppClasses(() => changed.fire()),
     vscode.window.onDidChangeActiveTextEditor(editor => { dirty = editor?.document.isDirty; refresh(); }),
     vscode.workspace.onDidSaveTextDocument(doc => {
       if (doc.languageId === "abap") saved.set(doc.uri.toString(), Date.now());
@@ -188,4 +193,5 @@ export function registerDevelopment(ctx: vscode.ExtensionContext, session: Sessi
       changed.fire();
     })
   );
+  return tree;
 }

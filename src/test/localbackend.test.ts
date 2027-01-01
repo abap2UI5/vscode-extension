@@ -10,6 +10,8 @@ import { SERVER_DIRS } from "../repolayout";
 import { LocalDebugSession, type DapMessage } from "../localdebug";
 import {
   decideStart,
+  isInsideFolder,
+  isServedFrom,
   FAILED_PREFIX,
   LAUNCHER_FILE,
   launcherEnv,
@@ -774,4 +776,33 @@ test("real local backend with the debugger: a breakpoint through the adapter sto
     await proxy.stop();
     fs.rmSync(dir, RM_OPTIONS);
   }
+});
+
+// ---------------------------------------------------------------------------
+// What the shown app was served from - outlives the host
+// ---------------------------------------------------------------------------
+
+test("a local app stays a local app after its host is gone", () => {
+  // the view module keeps this record when a rebuild fails; tied to the
+  // running host, one build error ended rebuild-on-save until the next F9
+  const served = { origin: "http://127.0.0.1:40123", port: 40123, folder: path.join(os.tmpdir(), "repo", "src") };
+  assert.equal(isServedFrom("http://127.0.0.1:40123/?app_start=ZCL_APP", served), true);
+  // another port is another host; a port that merely starts the same is too
+  assert.equal(isServedFrom("http://127.0.0.1:4012/?app_start=ZCL_APP", served), false);
+  assert.equal(isServedFrom("http://127.0.0.1:401234/?app_start=ZCL_APP", served), false);
+  assert.equal(isServedFrom("https://dev:44300/sap/bc/z2ui5?app_start=ZCL_APP", served), false);
+  // nothing shown, or a final stop cleared the record
+  assert.equal(isServedFrom(undefined, served), false);
+  assert.equal(isServedFrom("http://127.0.0.1:40123/?app_start=ZCL_APP", undefined), false);
+});
+
+test("inside the built folder is decided by path segments, not by a prefix", () => {
+  const src = path.join(os.tmpdir(), "repo", "src");
+  assert.equal(isInsideFolder(src, path.join(src, "zcl_app.clas.abap")), true);
+  assert.equal(isInsideFolder(src, path.join(src, "sub", "zcl_app.clas.abap")), true);
+  // a sibling whose name starts the same - F9 used to save its dirty files
+  assert.equal(isInsideFolder(src, path.join(os.tmpdir(), "repo", "src2", "zcl_app.clas.abap")), false);
+  assert.equal(isInsideFolder(src, path.join(os.tmpdir(), "repo", "src_old", "x.abap")), false);
+  assert.equal(isInsideFolder(src, path.join(os.tmpdir(), "repo", "README.md")), false);
+  assert.equal(isInsideFolder(src, src), false);
 });

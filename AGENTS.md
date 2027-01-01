@@ -105,7 +105,10 @@ npm run vsix      # vsce package - runs vscode:prepublish, i.e. the production b
   plain activation and one per way a sleeping window wakes up) and
   `npm run test:web`. CI runs both. On Linux without a display:
   `xvfb-run -a npm run test:desktop`. A change to activation, to a
-  registration or to `activate.ts` is not verified until `test:desktop` ran.
+  registration or to `activate.ts` is not verified until `test:desktop` ran
+  - on stable AND on the oldest VS Code `engines.vscode` allows
+  (`ABAP2UI5_VSCODE_VERSION=minimum`; CI runs both). Raising or lowering
+  `engines.vscode` moves that second run with it.
 - `npm run test:coverage` is a measurement, not a gate.
 
 [docs/dev/testing.md](docs/dev/testing.md) has the reasoning behind each of
@@ -189,6 +192,11 @@ a stand-in gets a row there, and a row is removed only by an observation.
   asks a provider for its servers the moment it is registered, so a stand-in
   would either wake every window or offer nothing; the main bundle adopts
   that registration (`McpRegistration.adopt`) and adds the system server.
+  A wake out of a sleep is asynchronous: the stand-ins are disposed and the
+  disposal is awaited before the main bundle registers (VS Code before 1.110
+  disposes a tree provider asynchronously and drops whatever holds its id -
+  the main bundle's trees were dead until a reload). A stand-in therefore
+  awaits `wake`; only a window that loads at once loads inside `activate`.
   Second, the main bundle itself sweeps nothing at activation: the app-class
   index (`appclasses.ts`), the class index (`classindexsync.ts`), the apps
   tree (built from the former) and the UI5 snapshot (`snapshot.ts`, read at

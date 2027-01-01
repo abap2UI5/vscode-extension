@@ -91,6 +91,7 @@ interface Entry {
   readonly awake: boolean;
   readonly reason: string;
   readonly handedOver: readonly string[];
+  readonly developmentVisible: boolean;
 }
 
 /**
@@ -144,6 +145,15 @@ async function sleepScenario(
     case "sleep-tree":
       await vscode.commands.executeCommand("abap2ui5.development.focus");
       await waitFor("the development view to wake the extension", () => entry.awake || undefined);
+      // ...and the tree the main bundle registered for the same id is alive.
+      // VS Code before 1.110 disposes a tree provider asynchronously and
+      // takes the id with it: a main bundle that registered in the same tick
+      // lost all four trees until the window was reloaded.
+      await vscode.commands.executeCommand("abap2ui5.development.focus");
+      await waitFor(
+        "the real Development tree to be shown after the sleep",
+        () => entry.developmentVisible || undefined
+      );
       break;
     case "sleep-webview":
       // the view is in flight when the main bundle arrives: the entry hands
@@ -165,9 +175,8 @@ async function sleepScenario(
       const uri = vscode.Uri.joinPath(folder.uri, "late.view.xml");
       await vscode.workspace.fs.writeFile(uri, new TextEncoder().encode(LATE_VIEW));
       await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(uri));
-      if (!entry.awake) {
-        throw new Error("opening a view did not wake the extension");
-      }
+      // the wake waits for the stand-ins to be gone - a moment, not a tick
+      await waitFor("opening a view to wake the extension", () => entry.awake || undefined);
       const found = await waitFor("a diagnostic on the view opened after the sleep", () => {
         const all = vscode.languages.getDiagnostics(uri);
         return all.length ? all : undefined;
