@@ -312,7 +312,10 @@ function hostFor(session: Session): PushFlowHost {
           detail:
             `The source of ${className} on ${where} is replaced by the local files ` +
             `(${fileCount} of them) and activated, under your user. ` +
-            `After a successful activation with a known timestamp, this window remembers your choice for this class and system.`,
+            `After a successful activation with a known timestamp, this window remembers your choice for this class and system. ` +
+            // docs/verification.md: the write path is built from the ADT
+            // protocol's description, not yet confirmed release by release
+            `Push and Activate is a preview feature: compare first when in doubt.`,
         },
         PUSH,
         COMPARE

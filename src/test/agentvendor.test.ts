@@ -124,16 +124,16 @@ test("the vendored folders hold nothing the record does not know", () => {
   }
 });
 
-test("the README links the snapshot contract at the vendored commit", () => {
+test("docs/agents.md links the snapshot contract at the vendored commit", () => {
   // scripts/vendor-agent.mjs moves the link with the pin; a link at another
   // commit documents a client the extension does not run
-  const readme = fs.readFileSync(path.join(ROOT, "README.md"), "utf8");
+  const readme = fs.readFileSync(path.join(ROOT, "docs", "agents.md"), "utf8");
   const commits = [
     ...readme.matchAll(
       /https:\/\/github\.com\/abap2UI5\/mcp-server\/blob\/([0-9a-f]{40})\/docs\/agent-snapshot\.md/g
     ),
   ].map((m) => m[1]);
-  assert.ok(commits.length >= 1, "README.md links docs/agent-snapshot.md at a commit");
+  assert.ok(commits.length >= 1, "docs/agents.md links docs/agent-snapshot.md at a commit");
   for (const commit of commits) {
     assert.equal(commit, RECORD.commit, "re-run `npm run agent-vendor` instead of editing the link");
   }

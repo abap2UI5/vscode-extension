@@ -1,5 +1,5 @@
 /*
- * Renders the command reference in README.md from the one authoritative
+ * Renders the command reference in docs/commands.md from the one authoritative
  * source - `contributes.commands` in package.json, with the keys off
  * `contributes.keybindings`.
  *
@@ -23,7 +23,10 @@ import { fileURLToPath } from "url";
 import { invokedDirectly, parseArgs } from "./lib/snapshot.mjs";
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
-const README = path.join(ROOT, "README.md");
+/** Where the reference lives: a page of its own, so the README (the
+ *  Marketplace page) stays short. */
+export const TARGET = "docs/commands.md";
+const README = path.join(ROOT, ...TARGET.split("/"));
 
 export const BEGIN_MARK = "<!-- BEGIN GENERATED COMMANDS (npm run commands) -->";
 export const END_MARK = "<!-- END GENERATED COMMANDS -->";
@@ -67,7 +70,7 @@ export function updatedReadme(readme, section) {
   const end = readme.indexOf(END_MARK);
   if (begin < 0 || end < 0 || end < begin) {
     throw new Error(
-      `README.md is missing the ${BEGIN_MARK} / ${END_MARK} markers`
+      `${TARGET} is missing the ${BEGIN_MARK} / ${END_MARK} markers`
     );
   }
   return (
@@ -94,21 +97,21 @@ function main() {
   if (check) {
     if (readme !== next) {
       console.error(
-        "generate-commands: STALE - the command reference in README.md no " +
+        "generate-commands: STALE - the command reference in " + TARGET + " no " +
           "longer matches contributes.commands. " +
-          "Run `npm run commands` and commit the README."
+          "Run `npm run commands` and commit the page."
       );
       process.exit(1);
     }
-    console.log("generate-commands: README.md is up to date");
+    console.log(`generate-commands: ${TARGET} is up to date`);
     return;
   }
   if (readme === next) {
-    console.log("generate-commands: README.md already up to date");
+    console.log(`generate-commands: ${TARGET} already up to date`);
     return;
   }
   fs.writeFileSync(README, eol === "\n" ? next : next.replace(/\n/g, eol));
-  console.log("generate-commands: wrote the command reference into README.md");
+  console.log(`generate-commands: wrote the command reference into ${TARGET}`);
 }
 
 if (invokedDirectly(import.meta.url)) {

@@ -60,6 +60,70 @@ before either account exists — it just stops at the GitHub release.
 The workflow refuses to release when the tag and `package.json` disagree, so a
 release is always reproducible from its tag.
 
+Before step 3, on the commit to be released:
+
+```sh
+npm ci
+npm run check                  # lint, unit tests, the .vsix and its size gate
+xvfb-run -a npm run test:desktop   # a real VS Code; plain `npm run test:desktop` with a display
+npm run test:web
+```
+
+### On a real system
+
+The tests above never talk to SAP. Before a release that changed the proxy,
+a logon, the launch, the activation watch or the push, install the `.vsix`
+from `npm run vsix` in a clean window and walk through the part that changed.
+Each line is one observation; note the system's release next to it.
+[docs/verification.md](docs/verification.md) lists what has never been
+observed - a line from there that works is worth an edit to that page.
+
+Every release:
+
+- [ ] F9 on an app class: the app appears beside the source, the cursor stays.
+- [ ] Ctrl+F3 in a class opened through ADT: the preview reloads after the
+      activation.
+- [ ] Activate the class in another tool: the preview reloads by itself.
+- [ ] **Check System Connection** passes, and the status bar shows the UI5
+      and abap2UI5 release.
+- [ ] A view with an unknown property shows the finding; the quick fix
+      applies.
+- [ ] A window with only a `pom.xml` open: the *abap2UI5* output channel does
+      not exist until a command of the extension is run, and the command
+      works.
+
+When the push changed (`pushflow.ts`, `adtwrite.ts`, `pushactivate.ts`):
+
+- [ ] **Compare Class with Server** on a class on disk lists every part.
+- [ ] **Push and Activate** on a changed class: the first-push question, then
+      the class is active on the system with the new source.
+- [ ] Change the class on the system, push again: the conflict question,
+      *Show Differences* shows the server's change.
+- [ ] A class with a syntax error: the activation message sits on its line in
+      the right file, and the system holds the inactive version.
+- [ ] A system that asks for a transport request: the prompt, and the object
+      on that request afterwards.
+- [ ] A system with `"role": "production"`: refused.
+
+When a logon changed (`auth*.ts`, `oauth*.ts`, `browserlogon*.ts`, `proxy.ts`):
+
+- [ ] `basic`: asked once, F9 works after a restart without asking.
+- [ ] `certificate`: the file is asked for once; a wrong passphrase is refused
+      before anything is sent.
+- [ ] `oauth`: **Load Service Key**, F9 opens the browser, the preview loads
+      after the logon; again after the access token's lifetime.
+- [ ] `browser`: the window opens, closes after the logon, the preview loads;
+      **Log On Again** after the session ran out.
+- [ ] A self-signed system: refused with the trust prompt, works after
+      *Trust This Certificate*.
+
+When the agent tools changed (`agent*.ts`, `mcpsystem.ts`):
+
+- [ ] An MCP client lists the *abap2UI5 System* tools; `run_app_on_system`
+      returns a picture.
+- [ ] With `abap2ui5.agent.enableAppTools` on: `app_start` asks, then
+      answers; with `abap2ui5.agent.confirmActions` on, `app_act` asks too.
+
 Useful properties when something goes wrong:
 
 - **Re-runs are safe.** An existing release gets its `.vsix` replaced rather

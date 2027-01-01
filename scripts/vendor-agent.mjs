@@ -26,9 +26,10 @@
  * the ES module syntax inside them either way. The hand-written `.d.ts` next
  * to each copy types the slice of the API the extension uses.
  *
- * The README links the snapshot contract (`docs/agent-snapshot.md`) at the
- * vendored commit; the script moves that link with the pin (`README_LINK`),
- * so the documentation the README points at is the one the copy implements.
+ * docs/agents.md links the snapshot contract (`docs/agent-snapshot.md`) at
+ * the vendored commit; the script moves that link with the pin
+ * (`README_LINK`), so the documentation it points at is the one the copy
+ * implements.
  *
  * Every copy starts with a header naming the repository, the path and the
  * commit; `src/vendor/agent/source.json` records the commit and the sha256 of
@@ -67,8 +68,9 @@ export const MODULES = {
 };
 const UPSTREAM_FIXTURES = "test/fixtures/agent";
 
-/** The README's link to the snapshot contract at the vendored commit. */
-export const README = "README.md";
+/** The page that links the snapshot contract at the vendored commit (the
+ *  constant keeps its name from the time that page was the README). */
+export const README = "docs/agents.md";
 export const README_LINK =
   /(https:\/\/github\.com\/abap2UI5\/mcp-server\/blob\/)([0-9a-f]{40})(\/docs\/agent-snapshot\.md)/g;
 
