@@ -193,12 +193,12 @@ ${BASE_CSS}
       if (!row.literal) {
         html += '<span class="expr' + (row.bound ? ' bound' : '') + '" title="' + esc(row.value) + '">' + esc(row.value) + '</span>';
       } else if (row.values && row.values.length) {
-        html += '<select data-name="' + esc(row.name) + '">' +
+        html += '<select data-name="' + esc(row.name) + '" aria-label="' + esc(row.name) + '">' +
           row.values.map((v) => '<option' + (v === row.value ? ' selected' : '') + '>' + esc(v) + '</option>').join('') +
           (row.values.indexOf(row.value) < 0 ? '<option selected>' + esc(row.value) + '</option>' : '') +
           '</select>';
       } else {
-        html += '<input data-name="' + esc(row.name) + '" value="' + esc(row.value) + '">';
+        html += '<input data-name="' + esc(row.name) + '" aria-label="' + esc(row.name) + '" value="' + esc(row.value) + '">';
       }
       const bindable = row.accepts && (row.literal || row.bound);
       html += bindable
@@ -207,17 +207,17 @@ ${BASE_CSS}
       html += '<button class="remove" data-remove="' + esc(row.name) + '" title="Remove this attribute">✕</button>';
       if (bindable && openBind === row.name) {
         html += '<div class="bindline"><span class="hint">client->_bind( )</span>' +
-          '<select data-bindsel="' + esc(row.name) + '">' + bindOptions(row.accepts, row.bound) + '</select></div>';
+          '<select data-bindsel="' + esc(row.name) + '" aria-label="Attribute to bind ' + esc(row.name) + ' to">' + bindOptions(row.accepts, row.bound) + '</select></div>';
       }
     }
     html += '</div>';
     if (state.canAppend) {
       html += '<div class="add">' +
-        '<input id="add-name" list="members" placeholder="property">' +
-        '<input id="add-value" list="member-values" placeholder="value">' +
+        '<input id="add-name" list="members" placeholder="property" aria-label="Property to add">' +
+        '<input id="add-value" list="member-values" placeholder="value" aria-label="Value of the property to add">' +
         '<button class="bind' + (openBind === '+' ? ' open' : '') + '" id="add-bind" title="Bind the property instead of typing a value…">⛓</button>' +
         '<button class="primary" id="add-btn">Add</button>' +
-        (openBind === '+' ? '<div class="bindline"><span class="hint">client->_bind( )</span><select id="add-bindsel"></select></div>' : '') +
+        (openBind === '+' ? '<div class="bindline"><span class="hint">client->_bind( )</span><select id="add-bindsel" aria-label="Attribute to bind the new property to"></select></div>' : '') +
         '</div>';
       html += '<datalist id="members">' +
         state.addable.map((m) => '<option value="' + esc(m.name) + '">' +
@@ -257,11 +257,11 @@ ${BASE_CSS}
         pickedAggregation = usable.length ? usable[0].name : null;
       }
       const blocked = children.refusal || (usable.length ? '' : 'Every aggregation is filled or newer than the floor.');
-      html += '<div class="addchild"><select id="child-agg"' + (blocked ? ' disabled' : '') + '>' +
+      html += '<div class="addchild"><select id="child-agg" aria-label="Aggregation to add a control to"' + (blocked ? ' disabled' : '') + '>' +
         children.aggregations.map((a) => '<option value="' + esc(a.name) + '"' +
           (a.full || a.tooNew ? ' disabled' : '') + (a.name === pickedAggregation ? ' selected' : '') + '>' +
           esc(a.name) + (a.full ? ' (filled)' : a.tooNew ? ' (since ' + esc(a.since) + ')' : '') + '</option>').join('') +
-        '</select><select id="child-control"' + (blocked ? ' disabled' : '') + '></select>' +
+        '</select><select id="child-control" aria-label="Control to add"' + (blocked ? ' disabled' : '') + '></select>' +
         '<button id="child-add"' + (blocked ? ' disabled title="' + esc(blocked) + '"' : ' title="Add the control at the end of the aggregation"') + '>Add child</button></div>';
       if (children.refusal) {
         html += '<p class="note">' + esc(children.refusal) + '</p>';
