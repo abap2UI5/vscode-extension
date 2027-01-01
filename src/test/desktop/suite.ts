@@ -150,9 +150,13 @@ async function sleepScenario(
       // it to the real provider
       await vscode.commands.executeCommand("abap2ui5.properties.focus");
       await waitFor("the Control Properties view to wake the extension", () => entry.awake || undefined);
+      // WHICH view the host asks for first is its business: opening the
+      // panel container resolves the view on top of it, which is the app
+      // preview. What matters is that a view a stand-in was handed came
+      // out of the real provider.
       await waitFor(
-        "the real provider to resolve the view the stand-in held",
-        () => entry.handedOver.includes("abap2ui5.properties") || undefined
+        "the real provider to resolve the view a stand-in held",
+        () => entry.handedOver.length > 0 || undefined
       );
       break;
     case "sleep-open": {

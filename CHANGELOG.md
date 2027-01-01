@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.34.0
 
 - Open the **abap2UI5** activity bar for app actions, favorites, workspace
   apps, quality checks and roundtrip history. Try the local starter without SAP.
@@ -26,6 +26,13 @@
   a view opens, the workspace contains one, or a command, view, link, debug
   session or chat tool of the extension is used. The abap2UI5 MCP server is
   offered either way.
+- The first **Push and Activate** of a class says it is a preview feature.
+  [docs/verification.md](docs/verification.md) lists what has not been
+  confirmed on a real system yet - reports of what worked are welcome.
+- **New Project from Template** and **Add Agent Setup** hand out
+  app-template's current files.
+- The README is short; the reference - features, systems and logon, agents,
+  commands, settings - is in [docs/](docs/features.md).
 
 - **The agent app tools follow abap2UI5's removal of windowed tables.**
   abap2UI5 removed `window_bind_tab( )` after 1.152.0, and the agent client
