@@ -11,8 +11,8 @@ stored or refused, and why a setting is read from your user settings only.
 | Setting | Default | Description |
 | --- | --- | --- |
 | **Systems** | | |
-| `abap2ui5.launchUrlTemplate` | `""` | URL template used to launch an abap2UI5 app. The `{class}` placeholder is replaced with the (upper-cased) class name. |
 | `abap2ui5.systems` | `[]` | The systems F9 can launch against. Pick the active one with **"abap2UI5: Select System"** - it is remembered per window, and credentials are stored per host. |
+| `abap2ui5.launchUrlTemplate` | `""` | URL template used to launch an abap2UI5 app. The `{class}` placeholder is replaced with the (upper-cased) class name. |
 | `abap2ui5.allowUnauthorizedCerts` | `false` | Accept **every** TLS certificate that cannot be verified, on **every** system, without asking. Off by default and normally not needed: F9 and **"abap2UI5: Check System Connection"** show an unverifiable certificate once and then trust it for that system only. |
 | `abap2ui5.logon.browserExecutable` | `""` | The browser a system with `"auth": "browser"` logs on in - the full path of a Chrome, Edge or Chromium executable. Empty (the default): the Chromium **"abap2UI5: Install Render Gate"** downloads. It runs with a temporary profile that is deleted after the logon. |
 | **Running an App** | | |

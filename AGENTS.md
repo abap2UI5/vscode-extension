@@ -161,7 +161,8 @@ a stand-in gets a row there, and a row is removed only by an observation.
   `CONFIG_SECTION`. Command IDs use the same prefix. In the manifest they are
   declared in titled sections (`contributes.configuration` is an array - the
   Settings editor shows the titles as its table of contents): a new setting
-  goes into the section it belongs to, gets its line in `SETTING_POLICY`
+  goes into the section it belongs to with the next `order` (without one
+  the editor sorts a section by name), gets its line in `SETTING_POLICY`
   (`src/test/manifest.test.ts`), and `npm run settings` regenerates
   `docs/settings.md`. Code and tests read the declarations through
   `settingsOf` (`src/manifestsettings.ts`), never through

@@ -45,6 +45,17 @@ test("the manifest's settings are sectioned: every section titled, ordered, and 
   assert.deepEqual([...seen], Object.keys(settingsOf(manifest)));
 });
 
+test("inside a section the settings keep their declared order", () => {
+  // without `order` the Settings editor sorts a section by name, and
+  // "Allow Unauthorized Certs" stood above the list of systems
+  for (const section of settingsSections(manifest)) {
+    const orders = Object.values(section.properties ?? {}).map((property) => (property as { order?: number }).order);
+    assert.deepEqual(orders, orders.map((_, index) => index + 1), `${section.title}: order follows the declaration`);
+  }
+  const systems = settingsSections(manifest).find((section) => section.title === "Systems");
+  assert.equal(Object.keys(systems?.properties ?? {})[0], "abap2ui5.systems");
+});
+
 test("settings that belong together are in one section", () => {
   const sectionOf = (id: string) =>
     settingsSections(manifest).find((section) => id in (section.properties ?? {}))?.title;
