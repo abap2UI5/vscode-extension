@@ -227,7 +227,11 @@ a stand-in gets a row there, and a row is removed only by an observation.
   `settings.json`.
 - **Bump `version` and add a `CHANGELOG.md` entry** with every user-visible
   change. The changelog is written for users of the extension, not for
-  reviewers of the diff.
+  reviewers of the diff. A section with more than a handful of entries
+  groups them under `### New`, `### Changed`, `### Fixed` and
+  `### Security` (the release notes are cut at the next `## `, so the
+  subheadings travel with them); something that was never released is no
+  "fix" - fold it into the entry of the feature it belongs to.
 - **Webview markup lives in the `src/webview*.ts` files** (`webviewshared.ts`,
   `webviewpreview.ts`, `webviewpanels.ts`, `webviewwelcome.ts`; everything
   else imports it through `src/webview.ts`, which only re-exports), styled only with `--vscode-*`

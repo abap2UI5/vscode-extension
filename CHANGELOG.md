@@ -2,134 +2,24 @@
 
 ## 0.34.0
 
+### New
+
 - Open the **abap2UI5** activity bar for app actions, favorites, workspace
   apps, quality checks and roundtrip history. Try the local starter without SAP.
 - **Live Preview (No System)** follows edits and offers device sizes,
   mock data and navigation between rendered controls and ABAP. The running
   app also highlights controls as the cursor moves. **Explore UI5 Controls**
   offers version hints, previews, links and builder calls.
-- Compare all class parts before pushing. Failed saves stop the push,
-  unavailable conflict checks require a decision when a baseline exists,
-  and a second read under lock catches intervening edits. Failed transfers
-  list confirmed writes.
-- On macOS, resolve linked build paths for debugger breakpoints and missing
-  nested baseline directories. Local activation rebuilds the running backend.
-- `*.abap` files are ABAP without another extension installed: the gates,
-  F9 and the snippets work on a fresh install. Syntax colors still come
-  from an ABAP language extension.
-- One **Apps** view and the **Findings** view live in the abap2UI5 activity
-  bar; the Explorer no longer carries a second copy of the apps.
-- The settings are grouped - Systems, Running an App, View Check, Editor,
-  AI Agents, Tools - in the Settings editor's table of contents.
-  Descriptions are a few lines each; the full text moved to
-  [docs/settings.md](docs/settings.md), linked from every setting.
-- A window that only opened some XML file (a `pom.xml`, a project file) no
-  longer loads the extension's main bundle. It loads when an ABAP source or
-  a view opens, the workspace contains one, or a command, view, link, debug
-  session or chat tool of the extension is used. The abap2UI5 MCP server is
-  offered either way.
-- The first **Push and Activate** of a class says it is a preview feature.
-  [docs/verification.md](docs/verification.md) lists what has not been
-  confirmed on a real system yet - reports of what worked are welcome.
-- **New Project from Template** and **Add Agent Setup** hand out
-  app-template's current files.
-- The README is short; the reference - features, systems and logon, agents,
-  commands, settings - is in [docs/](docs/README.md).
-- Security: the agent tool `run_app_on_system` is refused on a system
-  marked as production, like `app_start` - it used to load any class there
-  without asking - and takes customer-namespace class names only.
-- Security: *Install Render Gate* holds the downloaded bundle to the
-  SHA-256 this version of the extension records for it. Until now a first
-  install ran whatever the release asset held that day.
-- Security: in Restricted Mode the MCP server no longer starts inside the
-  workspace folder. `npx` takes a package from the folder's `node_modules`
-  and the registry from its `.npmrc`, so a cloned repository could choose
-  the program an MCP client launched.
-- Local backend: after a build that failed, the next save rebuilds again
-  (one build error used to end rebuild-on-save and Ctrl+F3 until the next
-  F9), and the preview says that the build failed instead of "Rebuilding".
-  F9 no longer saves unsaved files of a sibling folder whose name merely
-  starts like the built one.
-- *Open in Browser* on a local-backend app says that the local host serves
-  the embedded preview only, instead of opening a "not found" page.
-- The Development view shows the actions of an app that inherits
-  `z2ui5_if_app` as soon as the class index knows it, and lists the app just
-  started under Recent.
-- Running a view preview command again leaves the preview panel in its
-  editor group. An inspect click no longer lands in the read-only side of a
-  diff, and the server side of *Compare Class with Server* keeps its text
-  while the tab is open.
-- Without an ABAP language extension, the first ABAP file of a window gets
-  one notice that syntax colors need one, with the extension to install and
-  *Don't Show Again*.
-
-- **The agent app tools follow abap2UI5's removal of windowed tables.**
-  abap2UI5 removed `window_bind_tab( )` after 1.152.0, and the agent client
-  the extension takes from the abap2UI5 MCP server dropped it with it - now
-  vendored at that server's current main. `app_act` no longer takes
-  `window` and refuses a call that still sends it (nothing is sent), and a
-  table's snapshot carries no `total` and no `window`: it is the rows the
-  model holds. A system on abap2UI5 1.149.0 to 1.152.0 keeps working - its
-  windowed tables show the rows the response carried. The README's link to
-  the snapshot contract now names the commit the extension actually runs.
-- **The `deprecatedAt` of a repository's `abap2ui5lint.jsonc` is honoured.**
-  The linter and CI report what was deprecated between the UI5 floor and that
-  release as `deprecated-after-target`; the editor ignored the key and never
-  showed those findings. It now judges with the same horizon, and the output
-  log names it next to the floor.
-- **The abap2UI5 MCP server starts in your project.** Its `validate_view` and
-  `fix_view` tools judge a source by the project's `abap2ui5lint.jsonc`; when
-  an agent did not name the project, the server could pick up another
-  repository's config, or none. It is now started in the first workspace
-  folder, so it reads the config of the project you have open.
-- **The inline `@since` hints use the same UI5 floor as the view check.**
-  They compared against the VS Code setting (or the active system's
-  profile) and ignored the `ui5` / `minUi5` of the repository's
-  `abap2ui5lint.jsonc`, so a control the check and *Control Properties*
-  called fine could still be marked as too new, and the other way round.
-- **The release-gated rules know which abap2UI5 the system runs.** After a
-  launch or a passed *Check System Connection*, the extension reads the
-  system's abap2UI5 release (the `version` constant of `z2ui5_if_app`, over
-  ADT) in the background, shows it next to the UI5 version in the status bar
-  and checks `abap2ui5-api-too-new` and `removed-api` against it. A
-  repository's `abap2ui5lint.jsonc` that sets `abap2ui5` still wins, as in
-  CI - the output log says which value applied. Before, these rules stayed
-  silent in the editor even when the config set the release.
-- **A notice when the project's linter differs from the editor's.** When the
-  linter installed in the project, the range in its `package.json` or the
-  version a workflow runs is another release than the one the extension
-  bundles, you are told once per workspace - the editor and CI may then
-  report different findings. *Don't Show Again* remembers it for the
-  workspace.
-- **What the view checker could not read is shown.** A value or call the
-  linter cannot resolve is dropped from the view the rules judge; with a
-  linter release that places these, each is marked as an Information entry
-  (`abap2UI5(unread)`: "not checked") and counted apart in the status bar.
-  Switch it off with `abap2ui5.viewCheck.showUnread`. *Show Reconstructed XML
-  View* lists what was dropped at the end of the view - already with the
-  bundled linter.
-- **An agent hears back what happened on the system and in the tests.**
-  The abap2UI5 System MCP server has three new tools:
-  - `get_activation_result` tells an agent the last Push and Activate
-    outcome per class in this window - whether you pressed Ctrl+F3 or the
-    agent pushed: system, time, success, and every activation message with
-    its severity, text, file and line, exactly what the Problems view
-    shows. It only reads.
-  - `push_and_activate` lets an agent push class files on disk to the
-    active system and activate them - the same Push and Activate as
-    Ctrl+F3, with the same questions put to **you**: the first push of a
-    class to a system, every later push while
-    `abap2ui5.agent.confirmActions` is on (Allow / Allow for This Session /
-    Deny), a push over a change made on the server since, and the transport
-    request. No answer within two minutes declines. Refused on a production
-    system, in Restricted Mode and while the class has unsaved changes in
-    the editor. Off until you turn on the new setting
-    `abap2ui5.agent.enablePush` (User settings only). The activation
-    messages of an agent's push appear in Problems as well.
-  - `run_workspace_unit_tests` runs the ABAP Unit tests of one class or of
-    the whole `src/` without a system - the runner the Testing view uses -
-    and answers per test method with its status, message, file and line.
-    Refused in Restricted Mode.
+- **Debug an app without a system.** *abap2UI5: Debug App (No System)* (or
+  F5 with the new "Debug App (No System)" launch configuration) runs the
+  app in the active editor on the **Local (transpiled)** backend and stops
+  at breakpoints in your classes: conditional breakpoints, step over / into
+  / out, the call stack, locals, `me` and the system fields with structures
+  and tables to open, watches, changing a value, and a stop at
+  `RAISE EXCEPTION`. It is the browser playground's debugger, run on your
+  machine; only the workspace's own classes are stepped, never abap2UI5
+  itself, and never a real system. Desktop only. The first debug start
+  installs `@abaplint/core` next to the local runtime once.
 - **Open in Browser Playground, Open in Layout Editor, Copy Share Link.** The
   browser tools could hand a class to VS Code, but VS Code could not hand it
   back. Three new commands on a `.clas.abap` (editor title `…` menu, the
@@ -162,23 +52,141 @@
   libraries the view declares - at the end of that aggregation, in the
   chain's house layout. It refuses, with the reason, a chain with comments
   in it and a statement whose variable the method goes on using.
+- **An agent hears back what happened on the system and in the tests.**
+  The abap2UI5 System MCP server has three new tools:
+  - `get_activation_result` tells an agent the last Push and Activate
+    outcome per class in this window - whether you pressed Ctrl+F3 or the
+    agent pushed: system, time, success, and every activation message with
+    its severity, text, file and line, exactly what the Problems view
+    shows. It only reads.
+  - `push_and_activate` lets an agent push class files on disk to the
+    active system and activate them - the same Push and Activate as
+    Ctrl+F3, with the same questions put to **you**: the first push of a
+    class to a system, every later push while
+    `abap2ui5.agent.confirmActions` is on (Allow / Allow for This Session /
+    Deny), a push over a change made on the server since, and the transport
+    request. No answer within two minutes declines. Refused on a production
+    system, in Restricted Mode and while the class has unsaved changes in
+    the editor. Off until you turn on the new setting
+    `abap2ui5.agent.enablePush` (User settings only). The activation
+    messages of an agent's push appear in Problems as well.
+  - `run_workspace_unit_tests` runs the ABAP Unit tests of one class or of
+    the whole `src/` without a system - the runner the Testing view uses -
+    and answers per test method with its status, message, file and line.
+    Refused in Restricted Mode.
+- `*.abap` files are ABAP without another extension installed: the gates,
+  F9 and the snippets work on a fresh install. Syntax colors still come
+  from an ABAP language extension.
+- Without an ABAP language extension, the first ABAP file of a window gets
+  one notice that syntax colors need one, with the extension to install and
+  *Don't Show Again*.
+- **A notice when the project's linter differs from the editor's.** When the
+  linter installed in the project, the range in its `package.json` or the
+  version a workflow runs is another release than the one the extension
+  bundles, you are told once per workspace - the editor and CI may then
+  report different findings. *Don't Show Again* remembers it for the
+  workspace.
+- **What the view checker could not read is shown.** A value or call the
+  linter cannot resolve is dropped from the view the rules judge; with a
+  linter release that places these, each is marked as an Information entry
+  (`abap2UI5(unread)`: "not checked") and counted apart in the status bar.
+  Switch it off with `abap2ui5.viewCheck.showUnread`. *Show Reconstructed XML
+  View* lists what was dropped at the end of the view - already with the
+  bundled linter.
+- **The release-gated rules know which abap2UI5 the system runs.** After a
+  launch or a passed *Check System Connection*, the extension reads the
+  system's abap2UI5 release (the `version` constant of `z2ui5_if_app`, over
+  ADT) in the background, shows it next to the UI5 version in the status bar
+  and checks `abap2ui5-api-too-new` and `removed-api` against it. A
+  repository's `abap2ui5lint.jsonc` that sets `abap2ui5` still wins, as in
+  CI - the output log says which value applied. Before, these rules stayed
+  silent in the editor even when the config set the release.
+
+### Changed
+
+- One **Apps** view and the **Findings** view live in the abap2UI5 activity
+  bar; the Explorer no longer carries a second copy of the apps.
+- The settings are grouped - Systems, Running an App, View Check, Editor,
+  AI Agents, Tools - in the Settings editor's table of contents.
+  Descriptions are a few lines each; the full text moved to
+  [docs/settings.md](docs/settings.md), linked from every setting.
+- A window that only opened some XML file (a `pom.xml`, a project file) no
+  longer loads the extension's main bundle. It loads when an ABAP source or
+  a view opens, the workspace contains one, or a command, view, link, debug
+  session or chat tool of the extension is used. The abap2UI5 MCP server is
+  offered either way.
+- Compare all class parts before pushing. Failed saves stop the push,
+  unavailable conflict checks require a decision when a baseline exists,
+  and a second read under lock catches intervening edits. Failed transfers
+  list confirmed writes.
+- The first **Push and Activate** of a class says it is a preview feature.
+  [docs/verification.md](docs/verification.md) lists what has not been
+  confirmed on a real system yet - reports of what worked are welcome.
+- **New Project from Template** and **Add Agent Setup** hand out
+  app-template's current files.
+- The README is short; the reference - features, systems and logon, agents,
+  commands, settings - is in [docs/](docs/README.md).
+- **The agent app tools follow abap2UI5's removal of windowed tables.**
+  abap2UI5 removed `window_bind_tab( )` after 1.152.0, and the agent client
+  the extension takes from the abap2UI5 MCP server dropped it with it - now
+  vendored at that server's current main. `app_act` no longer takes
+  `window` and refuses a call that still sends it (nothing is sent), and a
+  table's snapshot carries no `total` and no `window`: it is the rows the
+  model holds. A system on abap2UI5 1.149.0 to 1.152.0 keeps working - its
+  windowed tables show the rows the response carried. The README's link to
+  the snapshot contract now names the commit the extension actually runs.
+- **The abap2UI5 MCP server starts in your project.** Its `validate_view` and
+  `fix_view` tools judge a source by the project's `abap2ui5lint.jsonc`; when
+  an agent did not name the project, the server could pick up another
+  repository's config, or none. It is now started in the first workspace
+  folder, so it reads the config of the project you have open - in a
+  trusted workspace. In Restricted Mode it starts outside the folder: `npx`
+  would take the package from the folder's own `node_modules`.
 - **The Control Properties view follows your UI5 floor.** Properties,
   events, aggregations and controls newer than the release the view check
   compares against (`viewCheck.minUi5`, the active system's profile, or the
   repository's `abap2ui5lint.jsonc`) are shown greyed out with their
   `@since` instead of being offered.
-- **Debug an app without a system.** *abap2UI5: Debug App (No System)* (or
-  F5 with the new "Debug App (No System)" launch configuration) runs the
-  app in the active editor on the **Local (transpiled)** backend and stops
-  at breakpoints in your classes: conditional breakpoints, step over / into
-  / out, the call stack, locals, `me` and the system fields with structures
-  and tables to open, watches, changing a value, and a stop at
-  `RAISE EXCEPTION`. It is the browser playground's debugger, run on your
-  machine; only the workspace's own classes are stepped, never abap2UI5
-  itself, and never a real system. Desktop only. The first debug start
-  installs `@abaplint/core` next to the local runtime once.
+
+### Fixed
+
+- Local backend: after a build that failed, the next save rebuilds again
+  (one build error used to end rebuild-on-save and Ctrl+F3 until the next
+  F9), and the preview says that the build failed instead of "Rebuilding".
+  F9 no longer saves unsaved files of a sibling folder whose name merely
+  starts like the built one.
+- *Open in Browser* on a local-backend app says that the local host serves
+  the embedded preview only, instead of opening a "not found" page.
+- The Development view shows the actions of an app that inherits
+  `z2ui5_if_app` as soon as the class index knows it, and lists the app just
+  started under Recent.
+- Running a view preview command again leaves the preview panel in its
+  editor group. An inspect click no longer lands in the read-only side of a
+  diff, and the server side of *Compare Class with Server* keeps its text
+  while the tab is open.
+- **The `deprecatedAt` of a repository's `abap2ui5lint.jsonc` is honoured.**
+  The linter and CI report what was deprecated between the UI5 floor and that
+  release as `deprecated-after-target`; the editor ignored the key and never
+  showed those findings. It now judges with the same horizon, and the output
+  log names it next to the floor.
+- **The inline `@since` hints use the same UI5 floor as the view check.**
+  They compared against the VS Code setting (or the active system's
+  profile) and ignored the `ui5` / `minUi5` of the repository's
+  `abap2ui5lint.jsonc`, so a control the check and *Control Properties*
+  called fine could still be marked as too new, and the other way round.
+- On macOS, resolve linked build paths for debugger breakpoints and missing
+  nested baseline directories. Local activation rebuilds the running backend.
 - The auth proxy no longer gives up a roundtrip after two quiet minutes
   while the debugger holds it at a breakpoint.
+
+### Security
+
+- The agent tool `run_app_on_system` is refused on a system
+  marked as production, like `app_start` - it used to load any class there
+  without asking - and takes customer-namespace class names only.
+- *Install Render Gate* holds the downloaded bundle to the
+  SHA-256 this version of the extension records for it. Until now a first
+  install ran whatever the release asset held that day.
 
 ## 0.33.0
 

@@ -43,6 +43,7 @@
     "type": "git",
     "url": "https://github.com/abap2UI5/vscode-extension.git"
   },
+  "qna": "https://github.com/abap2UI5/vscode-extension/issues",
   "bugs": {
     "url": "https://github.com/abap2UI5/vscode-extension/issues"
   },
