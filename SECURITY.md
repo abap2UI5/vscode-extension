@@ -47,9 +47,10 @@ real system, so it is worth being precise about what it does with both:
   runtime: *"Install Render Gate"* / *"Update Render Gate"* (`src/rendergate.ts`)
   fetch the linter's checker bundle from its immutable per-commit GitHub
   release tag `render-gate-bundle-<sha12>` — the release commit of exactly the
-  linter version this build bundles — verify its SHA-256 against the published
-  `.sha256` asset and against the digest remembered from the last install,
-  refuse a per-commit bundle whose bytes changed, unpack it into the
+  linter version this build bundles — hold it to the SHA-256 this build
+  records for it (`linterRelease.bundleSha256`, written with the linter bump
+  and reviewed in its pull request, so a replaced release asset is refused
+  on a first install too), unpack it into the
   extension's global storage and run it locally with a Chromium that
   playwright downloads. Only `abap2ui5.viewCheck.rollingBundle` (off by
   default) switches to the rolling tag that follows the linter's main. That

@@ -1670,7 +1670,8 @@
   },
   "linterRelease": {
     "version": "0.13.2",
-    "commit": "450ff48d17be94e863b4a154298c38e6547cab33"
+    "commit": "450ff48d17be94e863b4a154298c38e6547cab33",
+    "bundleSha256": "4ba9ab7df9b27f1c2313c4a5ce10943c596e008d3e591f04fba8161dfcf888a2"
   },
   "localBackend": {
     "mcpServer": "1.6.1"

@@ -384,8 +384,11 @@ which has the full rule and the incident behind it. **Read the entry before
 touching what it is about.**
 
 - **The linter is the npm release `@abap2ui5/linter`, pinned to an EXACT
-  version**, with its release commit recorded next to it
-  (`linterRelease` in `package.json`). No caret: the bundle ships this release.
+  version**, with its release commit and the SHA-256 of that commit's
+  render-gate bundle recorded next to it (`linterRelease` in
+  `package.json`). No caret: the bundle ships this release. The digest is
+  what *Install Render Gate* may unpack and run - never edit it to make an
+  install pass; a bundle that differs is the finding.
 - **`esbuild.js` carries two load-bearing hacks**: the `import.meta.url`
   define and shim (the linter's ESM modules in a CJS bundle), and the copy
   steps that put the data files next to the bundle (`dist/properties.json`

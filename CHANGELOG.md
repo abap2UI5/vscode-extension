@@ -38,6 +38,9 @@
 - Security: the agent tool `run_app_on_system` is refused on a system
   marked as production, like `app_start` - it used to load any class there
   without asking - and takes customer-namespace class names only.
+- Security: *Install Render Gate* holds the downloaded bundle to the
+  SHA-256 this version of the extension records for it. Until now a first
+  install ran whatever the release asset held that day.
 - Security: in Restricted Mode the MCP server no longer starts inside the
   workspace folder. `npx` takes a package from the folder's `node_modules`
   and the registry from its `.npmrc`, so a cloned repository could choose

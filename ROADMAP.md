@@ -37,20 +37,6 @@ a system yet.
 - [ ] `<class>.mock.json` is not applied by the local backend: there is no
       seam for it in the runtime yet.
 
-## Security hardening
-
-- [ ] **Pin the render gate bundle by digest.** *Install Render Gate*
-      downloads a bundle and runs code out of it. For the per-commit URL the
-      only check on a first install is the `.sha256` beside the bundle - the
-      same release, so whoever can replace the one can replace the other
-      (`bundleTrust` in `src/checkcore.ts` says so, and a test pins it as the
-      policy's limit). Record the bundle's SHA-256 next to `commit` in
-      `linterRelease` (written by `bump-linter.yml`, reviewed in its pull
-      request, stamped by `esbuild.js` like `LINTER_COMMIT`) and have
-      `bundleTrust` refuse a pinned-URL bundle with another digest. The
-      rolling URL stays trust on first use. `report2ui5install.ts` already
-      works this way (a pinned commit plus a digest per file).
-
 ## Smaller
 
 - [ ] A fixed redirect port for `auth: "oauth"`, if a UAA turns out to

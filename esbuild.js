@@ -185,6 +185,7 @@ const absentLinterExports = {
 function linterPin() {
   let version = "";
   let commit = "";
+  let bundleSha256 = "";
   try {
     const lock = JSON.parse(fs.readFileSync("package-lock.json", "utf8"));
     version = lock.packages?.["node_modules/@abap2ui5/linter"]?.version || "";
@@ -195,11 +196,16 @@ function linterPin() {
       /^[0-9a-f]{40}$/.test(release?.commit || "")
     ) {
       commit = release.commit;
+      // the SHA-256 of that commit's render-gate bundle, recorded by the
+      // same bump: what "Install Render Gate" may unpack and run
+      if (/^[0-9a-f]{64}$/.test(release?.bundleSha256 || "")) {
+        bundleSha256 = release.bundleSha256;
+      }
     }
   } catch {
     // no manifests to read from - a dev build with nothing stamped
   }
-  return { version, commit };
+  return { version, commit, bundleSha256 };
 }
 
 /* Shared with the test build: the linter's ESM modules use import.meta.url,
@@ -212,6 +218,7 @@ const ESM_IN_CJS = {
     // render-gate bundle matches it (rendergate.ts, diagnosticsreport.ts)
     "process.env.LINTER_PIN": JSON.stringify(LINTER.version),
     "process.env.LINTER_COMMIT": JSON.stringify(LINTER.commit),
+    "process.env.LINTER_BUNDLE_SHA256": JSON.stringify(LINTER.bundleSha256),
   },
   inject: ["scripts/import-meta-url-shim.mjs"],
   plugins: [absentLinterExports],

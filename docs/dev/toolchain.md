@@ -25,8 +25,9 @@ what it is about.
   `linterRelease` to that version and
   `npm view @abap2ui5/linter@<version> gitHead`, then commit both files.
   `bump-linter.yml` does exactly that once a week against the latest
-  published version (it also checks that the per-commit bundle exists before
-  it opens a PR, and stops before the install when the dependency, the lock
+  published version (it also downloads the per-commit bundle before it
+  opens a PR and records its SHA-256 as `linterRelease.bundleSha256`, and
+  stops before the install when the dependency, the lock
   and `linterRelease` already name that release - `npm install` rewrites
   `package.json` in npm's layout, and a formatting-only diff used to open a
   "bump" PR that moved nothing). Until 0.30.2 the dependency was a `github:` spec pinned to
@@ -191,8 +192,11 @@ what it is about.
   `abap2ui5.viewCheck.rollingBundle` (off by default) switches to the rolling
   tag, for somebody deliberately testing an unreleased linter, and a dev
   build with nothing stamped uses it too. `verifyBundle` treats the two
-  apart: a per-commit URL whose bytes change is refused, the rolling one is
-  allowed to move. So what an installed extension executes for the render
+  apart: the per-commit bundle is held to the digest the build records
+  (`linterRelease.bundleSha256`, stamped as `LINTER_BUNDLE_SHA256`) - the
+  release is not immutable on GitHub's side, and until 0.34.0 a first
+  install trusted whatever the asset held that day; the rolling one is
+  allowed to move and stays trust on first use. So what an installed extension executes for the render
   gate changes only with a release of this extension — when debugging a
   render-gate report, "Update Render Gate" logs the release, the commit and
   the bundle URL in effect.

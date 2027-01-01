@@ -248,6 +248,8 @@ async function verifyBundle(
     // The rolling tag is republished on every linter merge - a changed
     // digest there is the expected case, not the alarm.
     rolling: url === ROLLING_BUNDLE_URL,
+    // the build's own record speaks for the per-commit bundle only
+    pinned: url === PINNED_BUNDLE_URL ? LINTER_RELEASE.bundleSha256 || undefined : undefined,
   });
   if (!decision.accept) {
     throw new Error(decision.message);

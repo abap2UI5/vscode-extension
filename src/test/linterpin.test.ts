@@ -69,6 +69,23 @@ test("linterRelease names the release commit of exactly that version", () => {
   );
 });
 
+test("linterRelease records the digest of that commit's render-gate bundle", () => {
+  // what "Install Render Gate" holds the per-commit bundle to (bundleTrust in
+  // checkcore.ts). Without it a first install trusts whatever the release
+  // asset holds that day; bump-linter.yml writes it with the commit.
+  assert.match(
+    String(release.bundleSha256),
+    /^[0-9a-f]{64}$/,
+    "linterRelease.bundleSha256 is not a lowercase SHA-256 - take it from " +
+      "`sha256sum view-check-bundle.tgz` of the render-gate-bundle-<commit12> release"
+  );
+  assert.equal(
+    LINTER_RELEASE.bundleSha256,
+    release.bundleSha256,
+    "LINTER_BUNDLE_SHA256 is not the recorded digest - esbuild.js stamps it with the commit"
+  );
+});
+
 test("what is installed is what the manifests say", () => {
   const installed = readJson("node_modules/@abap2ui5/linter/package.json");
   assert.equal(installed.version, spec, "node_modules holds a different linter - run npm ci");

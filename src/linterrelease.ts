@@ -17,9 +17,13 @@ export interface LinterRelease {
   version: string;
   /** Its release commit (40 hex), "" when unknown - see esbuild.js. */
   commit: string;
+  /** SHA-256 of that commit's render-gate bundle (`LINTER_BUNDLE_SHA256`,
+   *  from `linterRelease.bundleSha256`), "" when not recorded. */
+  bundleSha256: string;
 }
 
 export const LINTER_RELEASE: Readonly<LinterRelease> = Object.freeze({
   version: process.env.LINTER_PIN || "",
   commit: process.env.LINTER_COMMIT || "",
+  bundleSha256: process.env.LINTER_BUNDLE_SHA256 || "",
 });
