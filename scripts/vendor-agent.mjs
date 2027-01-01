@@ -50,7 +50,7 @@ import { createHash } from "crypto";
 import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
-import { FETCH_TIMEOUT_MS, invokedDirectly } from "./lib/snapshot.mjs";
+import { fetchRetrying, invokedDirectly } from "./lib/snapshot.mjs";
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const REPO = "abap2UI5/mcp-server";
@@ -128,9 +128,8 @@ function upstream(local, commit) {
     };
   }
   const get = async (url, accept) => {
-    const res = await fetch(url, {
+    const res = await fetchRetrying(url, {
       headers: accept ? { accept } : {},
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     });
     if (!res.ok) {
       fail(`${url} -> HTTP ${res.status}`, 2);
@@ -160,9 +159,8 @@ async function resolveCommit(local, ref) {
   if (local) {
     return git(local, ["rev-parse", `${ref}^{commit}`]).trim();
   }
-  const res = await fetch(`https://api.github.com/repos/${REPO}/commits/${ref}`, {
+  const res = await fetchRetrying(`https://api.github.com/repos/${REPO}/commits/${ref}`, {
     headers: { accept: "application/vnd.github.sha" },
-    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
   if (!res.ok) {
     fail(`cannot resolve ${REPO}@${ref} -> HTTP ${res.status}`, 2);

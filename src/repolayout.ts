@@ -7,7 +7,7 @@
  * ecosystem's rename history in `lib/repo-dirs.json`, because it is the
  * component that resolves the repos root; `src/data/repo-dirs.json` is a
  * generated snapshot of it (scripts/generate-repo-dirs.mjs, weekly drift gate
- * in bump-repo-dirs.yml, exactly like app-template.json and client-api.json).
+ * in bump-data.yml, exactly like app-template.json and client-api.json).
  * A repository rename is one edit over there and one regenerated snapshot
  * here - never a second list to remember.
  *

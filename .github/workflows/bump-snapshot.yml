@@ -1,7 +1,7 @@
 # The one implementation behind all the weekly bump workflows.
 #
-# `bump-linter.yml`, `bump-client-api.yml`, `bump-app-template.yml` and
-# `bump-repo-dirs.yml` all do the same four things - regenerate a committed
+# `bump-linter.yml` and the three data bumps (client API, app template, repo
+# dirs - one workflow by now, `bump-data.yml`) all do the same four things - regenerate a committed
 # artefact from the repository that owns it, see whether it moved, run the
 # gate, open a pull request - and they were four near-identical copies of that
 # shape. Every fix therefore had to be made four times, and the one that
@@ -52,14 +52,29 @@
 # rewrites the branch. Adapt on a branch of your own, from it.
 # ---------------------------------------------------------------------------
 #
-# Two jobs, for the callers' write permissions: `bump` regenerates and runs
+# A run that dies BEFORE the gate opens an ISSUE
+#
+# The draft covers a change that does not fit. It does not cover a run that
+# never got as far as a change: a regenerate step that exits non-zero (the
+# upstream read failed, or the generator refused upstream's new shape) hands
+# nothing over, so `pr` is skipped and all that is left is a red run on a
+# schedule nobody watches. The app-template bump of 2026-12-28 ended that way
+# on one HTTP 503 and the snapshot stayed behind the template. The generators
+# now ask again on a transient answer (`fetchRetrying`, scripts/lib/
+# snapshot.mjs); what still fails reaches `report`, which opens one issue per
+# bump - or comments on the open one - and closes it on the next green run.
+# ---------------------------------------------------------------------------
+#
+# Three jobs, for the callers' write permissions: `bump` regenerates and runs
 # the gate - the caller's regenerate script, `npm ci`, the tests and a VS
 # Code download, hundreds of packages and their install scripts - with a
 # read-only token, no credential in .git/config and no secret; what it
 # changed travels to `pr` as a patch artifact. `pr` is the only job with
 # `contents: write` and `pull-requests: write` and the only one that reads
 # BUMP_PR_TOKEN, and it runs no npm and no code of the bump: a fresh
-# checkout of the same commit, the patch applied, the pull request.
+# checkout of the same commit, the patch applied, the pull request. `report`
+# has `issues: write` and nothing else, checks nothing out and runs `gh`
+# alone.
 # ---------------------------------------------------------------------------
 
 name: Bump a generated snapshot
@@ -322,3 +337,51 @@ jobs:
             ${{ steps.claim.outputs.gate }}
 
             ${{ steps.claim.outputs.ci }}
+
+  # The run as an issue when it ended with nothing to show for itself: no
+  # pull request, draft or not. Checks nothing out and runs no code of the
+  # bump - `gh` against the API with an issues-only token.
+  report:
+    needs: bump
+    # `!cancelled()` rather than a bare condition, which would add an
+    # implicit success( ) and skip this job on exactly the runs it is for
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open, refresh or close the issue for ${{ inputs.label }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TITLE: "Weekly bump failed before it could open a pull request: ${{ inputs.label }}"
+          RESULT: ${{ needs.bump.result }}
+          HANDED_OVER: ${{ needs.bump.outputs.handed-over }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          WORKFLOW: ${{ github.workflow }}
+        run: |
+          set -euo pipefail
+          # the exact title, not a search hit: two bumps' titles share most words
+          number=$(gh issue list --state open --limit 100 --json number,title \
+            --jq 'map(select(.title == env.TITLE))[0].number // empty')
+          if [ "$RESULT" = "success" ]; then
+            if [ -n "$number" ]; then
+              gh issue close "$number" --comment "[$WORKFLOW ran green again]($RUN_URL)."
+            fi
+            exit 0
+          fi
+          if [ "$HANDED_OVER" = "true" ]; then
+            # a red gate: the draft pull request is the visible half
+            exit 0
+          fi
+          body="The run of **$WORKFLOW** ended before there was a change to open a pull request for - [the run]($RUN_URL) says at which step. Usually the regenerate step: an upstream read that kept failing after its retries, or a generator that refused upstream's new shape.
+
+          Until this is fixed the committed copy stays behind its upstream. Re-run the workflow for a transient failure; for a refusal, regenerate by hand and adapt this repository on a branch.
+
+          This issue is closed by the next green run."
+          if [ -n "$number" ]; then
+            gh issue comment "$number" --body "Failed again: [the run]($RUN_URL)."
+          else
+            gh issue create --title "$TITLE" --body "$body"
+          fi

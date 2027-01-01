@@ -1,0 +1,94 @@
+# The three DATA snapshots in src/data/ that mirror a file of another
+# repository, regenerated together and proposed as ONE pull request:
+#
+#   src/data/client-api.json    the core's z2ui5_if_client interface - the
+#                               `client->` hover and completion
+#   src/data/app-template.json  abap2UI5/app-template's own files - what "New
+#                               Project from Template" writes into a new
+#                               project and "Add Agent Setup to Workspace"
+#                               into an existing one
+#   src/data/repo-dirs.json     abap2UI5/mcp-server's lib/repo-dirs.json - the
+#                               directory names a sibling checkout can carry
+#
+# `npm test` proves the extension matches each snapshot. Only this workflow
+# can prove a snapshot matches its upstream - so it does, weekly. They have to
+# be snapshots rather than clones (the commands are registered in the web
+# build too, and vscode.dev has no git); the price of a snapshot is drift, and
+# drift is what happened before there was a gate: the scaffold shipped
+# @abap2ui5/linter ^0.1.1 while the ecosystem was on 0.2.1.
+#
+# These used to be three workflows (bump-client-api.yml, bump-app-template.yml
+# and bump-repo-dirs.yml), twelve minutes apart on a Monday morning, with
+# three pull requests for the same kind of review: data that moved upstream,
+# read by tests that already pin what the extension does with it. One run and
+# one pull request now. The bumps that move CODE or a pinned release (the
+# linter, the agent client, the playground debugger, the local backend,
+# report2UI5) stay workflows of their own: each is a decision of its own, and
+# a red gate on one must not hold the others back.
+#
+# Every generator runs whatever the one before it did, so one upstream that
+# cannot be read does not hide that another one moved - but a failed generator
+# still fails the run, and the shared workflow then opens an issue instead of
+# a pull request (a generator that fails writes nothing, so nothing half-done
+# is proposed).
+#
+# The mechanics live in bump-snapshot.yml, shared with the other bumps.
+
+name: Bump data snapshots
+
+on:
+  schedule:
+    # Mondays 06:41 UTC - after the 06:17 linter bump, off the full-hour spikes.
+    - cron: "41 6 * * 1"
+  workflow_dispatch:
+  # Fired by an upstream repository when a relevant change merges, so the
+  # bump lands the same day instead of waiting for the weekly schedule
+  # (send a repository_dispatch with this event type via the GitHub API).
+  # The three older types are the names the upstream repositories already
+  # send; each still regenerates all three.
+  repository_dispatch:
+    types: [bump-data, bump-client-api, bump-app-template, bump-repo-dirs]
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+jobs:
+  bump:
+    uses: ./.github/workflows/bump-snapshot.yml
+    secrets:
+      BUMP_PR_TOKEN: ${{ secrets.BUMP_PR_TOKEN }}
+    with:
+      label: the data snapshots in src/data/
+      timeout-minutes: 30
+      paths: |
+        src/data/client-api.json
+        src/data/app-template.json
+        src/data/repo-dirs.json
+      regenerate: |
+        status=0
+        node scripts/generate-client-api.mjs || status=$?
+        node scripts/generate-app-template.mjs || status=$?
+        node scripts/generate-repo-dirs.mjs || status=$?
+        exit "$status"
+      branch: bump-data
+      title: "chore: sync the data snapshots with their upstream repositories"
+      body: |
+        Weekly regeneration of the three data snapshots, each from its
+        upstream's main - the diff says which of them moved:
+
+        - `src/data/client-api.json` from `abap2UI5/abap2UI5`: the `client->`
+          hover and completion describe the interface as it is documented
+          upstream only when this file moves with it.
+        - `src/data/app-template.json` from `abap2UI5/app-template`: this is
+          what a new project gets, so a changed gate, rule set or framework
+          pin over there becomes a changed default here. A template that
+          changed shape (no essentials block in `AGENTS.md`, no guide file, a
+          script that runs a file a project does not get) fails the
+          generator or the gate rather than a user's new project.
+        - `src/data/repo-dirs.json` from `abap2UI5/mcp-server`: a new entry
+          means a repository was renamed, and the old name has to stay in
+          the list or every existing checkout stops being found.
+
+        Read the diff before merging.

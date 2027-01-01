@@ -56,8 +56,62 @@ export async function readUpstream({ tool, file, local, url }) {
   return text.replace(/\r\n/g, "\n");
 }
 
+/** How often a fetch is tried before its answer stands, and how long the
+ *  pauses between the tries are. */
+export const FETCH_ATTEMPTS = 3;
+export const FETCH_BACKOFF_MS = [2000, 6000];
+
+/** The answers worth asking again for: the server's own "not now". A 403 or a
+ *  404 is an answer, and asking again would only hide it for eight seconds. */
+export function isTransientStatus(status) {
+  return status === 408 || status === 429 || (status >= 500 && status <= 599);
+}
+
+/**
+ * `fetch` with a timeout per try, tried again on a transient failure.
+ *
+ * Every generator reads another repository over the network once a week, and
+ * one 503 from raw.githubusercontent.com used to end the run: the app-template
+ * bump of 2026-12-28 died on its first request, opened no pull request, and
+ * the snapshot stayed behind the template until somebody ran the check by
+ * hand. A thrown fetch (DNS, reset, the timeout) and a transient status are
+ * tried `FETCH_ATTEMPTS` times; the last answer - or the last error - is the
+ * caller's to report, exactly as a single fetch's was.
+ *
+ * `fetchFn` and `sleep` are injected by the test.
+ */
+export async function fetchRetrying(url, init = {}, opts = {}) {
+  const {
+    timeoutMs = FETCH_TIMEOUT_MS,
+    attempts = FETCH_ATTEMPTS,
+    backoffMs = FETCH_BACKOFF_MS,
+    fetchFn = fetch,
+    sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    log = (line) => console.error(line),
+  } = opts;
+  for (let attempt = 1; ; attempt++) {
+    const last = attempt >= attempts;
+    let why;
+    try {
+      const res = await fetchFn(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
+      if (last || !isTransientStatus(res.status)) {
+        return res;
+      }
+      why = `HTTP ${res.status}`;
+    } catch (error) {
+      if (last) {
+        throw error;
+      }
+      why = error instanceof Error ? error.message : String(error);
+    }
+    const pause = backoffMs[Math.min(attempt - 1, backoffMs.length - 1)] ?? 0;
+    log(`${url} -> ${why}, try ${attempt} of ${attempts} - again in ${pause} ms`);
+    await sleep(pause);
+  }
+}
+
 async function fetchText({ tool, url }) {
-  const res = await fetch(url, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+  const res = await fetchRetrying(url);
   if (!res.ok) {
     console.error(`${tool}: ${url} -> HTTP ${res.status}`);
     process.exit(2);

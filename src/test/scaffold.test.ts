@@ -44,7 +44,7 @@ const PLACEHOLDER_CLASS = placeholderClass();
  * own files. It does NOT prove the snapshot is current; that is
  * `node scripts/generate-app-template.mjs --check`, which reads the real
  * repository (a checkout or raw.githubusercontent.com) and which
- * `.github/workflows/bump-app-template.yml` runs weekly. Splitting it that way
+ * `.github/workflows/bump-data.yml` runs weekly. Splitting it that way
  * is deliberate: this repository's tests must not go red because somebody
  * merged a pull request in another repository, and they must not claim to have
  * verified something they did not.

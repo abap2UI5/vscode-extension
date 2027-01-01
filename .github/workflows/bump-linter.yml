@@ -29,6 +29,9 @@ on:
 permissions:
   contents: write
   pull-requests: write
+  # the shared workflow's `report` job: an issue for a run that ended
+  # before it could open a pull request
+  issues: write
 
 jobs:
   bump:

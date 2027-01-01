@@ -52,7 +52,7 @@ import { builtinModules } from "module";
 import { fileURLToPath } from "url";
 import { entries } from "tar";
 import * as esbuild from "esbuild";
-import { FETCH_TIMEOUT_MS, emitSnapshot, invokedDirectly, requireShape } from "./lib/snapshot.mjs";
+import { FETCH_TIMEOUT_MS, emitSnapshot, fetchRetrying, invokedDirectly, requireShape } from "./lib/snapshot.mjs";
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const REPO = "abap2UI5-addons/abap-cloud-gui";
@@ -82,7 +82,7 @@ export function parseCli(argv = process.argv.slice(2)) {
 }
 
 async function fetchOrExit(url, init = {}) {
-  const res = await fetch(url, { ...init, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS * 4) });
+  const res = await fetchRetrying(url, init, { timeoutMs: FETCH_TIMEOUT_MS * 4 });
   if (!res.ok) {
     console.error(`${TOOL}: ${url} -> HTTP ${res.status}`);
     process.exit(2);
