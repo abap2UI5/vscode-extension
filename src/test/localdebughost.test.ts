@@ -292,3 +292,27 @@ test("the roundtrip gate hands POSTs on one at a time, other requests at once, a
   open["/b"].end();
   assert.equal(idle, 1);
 });
+
+test("a queued roundtrip whose client is gone before its turn does not hold up the ones after it", async () => {
+  const handled: string[] = [];
+  let idle = 0;
+  const gate = roundtripGate<{ method: string; url: string }, FakeRes>(
+    (req) => {
+      handled.push(req.url);
+    },
+    () => idle++
+  );
+  const tick = () => new Promise((r) => setImmediate(r));
+  const [a, b, c] = [new FakeRes(), new FakeRes(), new FakeRes()];
+  gate({ method: "POST", url: "/a" }, a);
+  gate({ method: "POST", url: "/b" }, b);
+  gate({ method: "POST", url: "/c" }, c);
+  await tick();
+  b.end(); // given up while "/a" is stopped at a breakpoint - a response closes once
+  a.end();
+  await tick();
+  assert.deepEqual(handled, ["/a", "/c"]);
+  c.end();
+  await tick();
+  assert.equal(idle, 1);
+});

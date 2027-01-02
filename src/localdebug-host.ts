@@ -367,6 +367,10 @@ export function roundtripGate<Q extends GateRequest, S extends GateResponse>(
   };
   return (req, res) => {
     inFlight++;
+    // a response closes once: one given up while it waits for its turn has
+    // to be noticed then, or its turn would never end
+    let gone = false;
+    res.once("close", () => (gone = true));
     if (String(req.method ?? "GET").toUpperCase() !== "POST") {
       res.once("close", settle);
       next(req, res);
@@ -375,6 +379,11 @@ export function roundtripGate<Q extends GateRequest, S extends GateResponse>(
     const turn = chain.then(
       () =>
         new Promise<void>((done) => {
+          if (gone) {
+            settle();
+            done();
+            return;
+          }
           let finished = false;
           const finish = () => {
             if (!finished) {
