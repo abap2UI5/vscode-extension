@@ -9,6 +9,7 @@ import { configRelative, GateResult, runGate, VIEW_XML_RE } from "./gate";
 import { labelOf } from "./abapsources";
 import { FindingSeverity, renderGateNote, settleRenderErrors } from "./checkcore";
 import {
+  dropFindingsOfGoneFiles,
   dropFindingsOnClose,
   showProblemsMessage,
   toDiagnostics,
@@ -619,6 +620,8 @@ export function registerViewCheck(
         check(doc, 0, { render: false, announce: false });
       }
     }),
+
+    dropFindingsOfGoneFiles(diagnostics),
 
     vscode.workspace.onDidCloseTextDocument((doc) => {
       cancelScheduled(doc.uri);

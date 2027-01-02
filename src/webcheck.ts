@@ -14,6 +14,7 @@ import {
   workspaceClassIndex,
 } from "./classindexfeed";
 import {
+  dropFindingsOfGoneFiles,
   dropFindingsOnClose,
   showProblemsMessage,
   textSource,
@@ -489,7 +490,7 @@ function isCheckable(doc: vscode.TextDocument): boolean {
  *  no workspace folder has no place in that walk and stays. */
 function walkReaches(uri: vscode.Uri, opts: CheckOptions): boolean {
   const root = opts.configFile
-    ? opts.configFile.slice(0, opts.configFile.lastIndexOf("/"))
+    ? dirOf(opts.configFile) || "/" // a workspace mounted at the root
     : vscode.workspace.getWorkspaceFolder(uri)?.uri.path;
   if (!root) {
     return true;
@@ -726,6 +727,7 @@ export function registerWebCheck(
       }
     }),
     vscode.workspace.onDidOpenTextDocument((doc) => schedule(doc, 0)),
+    dropFindingsOfGoneFiles(diagnostics),
     vscode.workspace.onDidCloseTextDocument((doc) => {
       // clear, not just forget: a timer dropped from the map still fires, and
       // its check publishes diagnostics for the document that was just closed

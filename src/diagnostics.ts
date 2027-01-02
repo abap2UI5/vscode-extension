@@ -315,3 +315,29 @@ export function dropFindingsOnClose(
   }
   vscode.workspace.fs.stat(doc.uri).then(undefined, () => diagnostics.delete(doc.uri));
 }
+
+/**
+ * A file - or the folder above it - was deleted or renamed in the editor: the
+ * findings a workspace check put on its old path go with it. No document
+ * closes for a file that was not open, so nothing else removed them before
+ * the next workspace check, and the Problems panel led to files that are gone.
+ */
+export function dropFindingsOfGoneFiles(
+  diagnostics: vscode.DiagnosticCollection
+): vscode.Disposable {
+  const drop = (gone: readonly vscode.Uri[]) => {
+    const paths = gone.map((uri) => uri.toString());
+    const stale: vscode.Uri[] = [];
+    diagnostics.forEach((uri) => {
+      const key = uri.toString();
+      if (paths.some((p) => key === p || key.startsWith(`${p}/`))) {
+        stale.push(uri);
+      }
+    });
+    stale.forEach((uri) => diagnostics.delete(uri));
+  };
+  return vscode.Disposable.from(
+    vscode.workspace.onDidDeleteFiles((e) => drop(e.files)),
+    vscode.workspace.onDidRenameFiles((e) => drop(e.files.map((f) => f.oldUri)))
+  );
+}
