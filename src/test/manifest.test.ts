@@ -264,6 +264,16 @@ test("the web entry really is a subset - the scan resolves something", () => {
   );
 });
 
+const walkthroughs = (
+  manifest as unknown as {
+    contributes: {
+      walkthroughs: Array<{
+        steps: Array<{ id: string; description: string; when?: string; completionEvents?: string[] }>;
+      }>;
+    };
+  }
+).contributes.walkthroughs;
+
 test("no contribution offers a desktop-only command in the web host", () => {
   const desktopOnly = (command: string): boolean =>
     command.startsWith("abap2ui5.") && !webCommands.has(command);
@@ -317,6 +327,32 @@ test("no contribution offers a desktop-only command in the web host", () => {
     const b = binding as { command: string; when?: string };
     if (desktopOnly(b.command) && !hidden(b.when)) {
       offenders.push(`keybinding ${b.command}`);
+    }
+  }
+  // ...and the texts that carry a command link: an empty view's welcome text
+  // and the walkthrough's steps, whose button is the first thing a new user
+  // of the web host presses
+  for (const welcome of manifest.contributes.viewsWelcome ?? []) {
+    const when = (welcome as { when?: string }).when;
+    for (const [, command] of welcome.contents.matchAll(/\(command:([\w.]+)/g)) {
+      if (desktopOnly(command) && !hidden(when) && !hidden(viewGate.get(welcome.view))) {
+        offenders.push(`viewsWelcome ${welcome.view} -> ${command}`);
+      }
+    }
+  }
+  for (const walkthrough of walkthroughs) {
+    for (const step of walkthrough.steps) {
+      // a step is finished by its command, link or not: one that names only
+      // desktop commands describes something this host does not have
+      const commands = [
+        ...[...step.description.matchAll(/\(command:([\w.]+)/g)].map((m) => m[1]),
+        ...(step.completionEvents ?? []).flatMap((event) => /^onCommand:(.+)$/.exec(event)?.[1] ?? []),
+      ];
+      for (const command of new Set(commands)) {
+        if (desktopOnly(command) && !hidden(step.when)) {
+          offenders.push(`walkthrough step ${step.id} -> ${command}`);
+        }
+      }
     }
   }
   assert.deepEqual(

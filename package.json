@@ -1562,6 +1562,7 @@
             "id": "connect",
             "title": "Point the extension at your system",
             "description": "Set the launch URL of your abap2UI5 endpoint - `{class}` is the placeholder for the app class.\n[Set Launch URL](command:abap2ui5.setLaunchUrl)",
+            "when": "!isWeb",
             "media": {
               "markdown": "media/walkthrough/connect.md"
             },
@@ -1574,6 +1575,7 @@
             "id": "run",
             "title": "Run an app with F9",
             "description": "With the cursor in a class implementing `z2ui5_if_app`, press F9 - the app opens next to the source.",
+            "when": "!isWeb",
             "media": {
               "markdown": "media/walkthrough/run.md"
             },
@@ -1585,6 +1587,7 @@
             "id": "activate",
             "title": "Activate and reload with Ctrl+F3",
             "description": "In an app class on disk, Ctrl+F3 pushes the class and its includes to the system and activates them. In a class opened from the system it activates through the ABAP remote filesystem extension. On Local (transpiled) it rebuilds the app.",
+            "when": "!isWeb",
             "media": {
               "markdown": "media/walkthrough/activate.md"
             },
@@ -1618,6 +1621,7 @@
             "id": "mcp",
             "title": "Give your AI agent the dev loop",
             "description": "The abap2UI5 MCP server lets Copilot agent mode and other MCP clients build and run abap2UI5 apps without an SAP system.\n[Show MCP Status](command:abap2ui5.showMcpStatus)",
+            "when": "!isWeb",
             "media": {
               "markdown": "media/walkthrough/mcp.md"
             },
