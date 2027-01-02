@@ -172,6 +172,25 @@ async function startDebugger(runtimeDir, box, objects) {
   }
 }
 
+/** Ends with the extension host that holds the other end of stdin, from the
+ *  first moment: a build that went on after a window reload installed into
+ *  the workspace the reloaded window installs into. mcp-server starts npm
+ *  and the transpiler in process groups of their own, so it ends them. */
+function endWithStdin() {
+  const quit = () => {
+    try {
+      stopBuild();
+    } finally {
+      process.exit(0);
+    }
+  };
+  process.stdin.on('end', quit);
+  process.stdin.on('close', quit);
+  process.stdin.on('error', quit);
+  process.stdin.resume();
+}
+let stopBuild = () => {};
+
 /** Splits a stream into lines. */
 function onLines(stream, fn) {
   let rest = '';
@@ -190,6 +209,7 @@ async function main() {
   const env = process.env;
   const token = env.ABAP2UI5_LOCAL_TOKEN || '';
   delete env.ABAP2UI5_LOCAL_TOKEN;
+  endWithStdin();
   if (token.length < 16) fail('no request token was handed in (ABAP2UI5_LOCAL_TOKEN)');
   const source = env.ABAP2UI5_LOCAL_SOURCE;
   if (!source || !fs.existsSync(source)) fail(`the source folder does not exist: ${source || '(none given)'}`);
@@ -207,6 +227,8 @@ async function main() {
   for (const [mod, name] of [[backend, 'buildNpm'], [host, 'startHost'], [unit, 'collectObjects'], [unit, 'writeObjects']]) {
     if (typeof mod[name] !== 'function') fail(`${dir} exports no ${name} - this mcp-server version is not the one the extension was built against`);
   }
+  const { killChildren } = await load('lib/spawn.mjs').catch(() => ({}));
+  if (typeof killChildren === 'function') stopBuild = killChildren;
   log(`local backend: mcp-server ${dir}`);
 
   // 1. the objects, flattened
@@ -237,9 +259,6 @@ async function main() {
   process.stdout.write(`${READY}${JSON.stringify({ port: bound, runtime: built.version, banner, ...(debugging ? { debug: debugging.info } : {}) })}\n`);
 
   if (debugging && debugging.runtime) onLines(process.stdin, (line) => debugging.runtime.command(line));
-  process.stdin.on('end', () => process.exit(0));
-  process.stdin.on('close', () => process.exit(0));
-  process.stdin.resume();
 }
 
 process.on('SIGTERM', () => process.exit(0));

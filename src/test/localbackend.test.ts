@@ -4,6 +4,7 @@ import * as fs from "fs";
 import * as http from "http";
 import * as os from "os";
 import * as path from "path";
+import { spawn } from "child_process";
 import { inspect } from "util";
 import { SapProxy } from "../proxy";
 import { SERVER_DIRS } from "../repolayout";
@@ -444,6 +445,72 @@ test("the launcher: token required, loopback only, reached through the proxy", a
       await host.exited;
     }
     await proxy.stop();
+    fs.rmSync(dir, RM_OPTIONS);
+  }
+});
+
+test("a launcher whose extension host is gone while it builds ends, and the build's children with it", { timeout: 30_000 }, async () => {
+  const dir = scratch();
+  const mcp = path.join(dir, "mcp");
+  const project = path.join(dir, "src");
+  stubMcpServer(mcp);
+  write(path.join(project, "zcl_a.clas.abap"), "x");
+  // mcp-server starts npm in a process group of its own and keeps the list
+  write(
+    path.join(mcp, "lib", "spawn.mjs"),
+    `import { spawn } from "child_process";
+     const live = new Set();
+     export const start = () => {
+       const c = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { detached: process.platform !== "win32", stdio: "ignore" });
+       live.add(c);
+       return c.pid;
+     };
+     export function killChildren() { for (const c of live) c.kill("SIGKILL"); }`
+  );
+  write(
+    path.join(mcp, "lib", "npm-backend.mjs"),
+    `import { start } from "./spawn.mjs";
+     export function buildNpm({ onLine }) { onLine("npm install: " + start()); return new Promise(() => {}); }`
+  );
+  const command: LocalHostCommand = { ...stubCommand(LAUNCHER), env: { ABAP2UI5_LOCAL_MCP: mcp } };
+  const child = spawn(process.execPath, [LAUNCHER], {
+    cwd: dir,
+    env: launcherEnv({ base: process.env, command, token: newToken(), source: project, workspace: path.join(dir, "ws") }),
+  });
+  let installer = 0;
+  const alive = (pid: number) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  try {
+    const exited = new Promise((resolve) => child.on("exit", resolve));
+    let log = "";
+    await new Promise<void>((resolve) =>
+      child.stderr.on("data", (c) => {
+        log += String(c);
+        const m = /npm install: (\d+)\n/.exec(log);
+        if (m) {
+          installer = Number(m[1]);
+          resolve();
+        }
+      })
+    );
+    child.stdin.end();
+    const ended = await Promise.race([exited.then(() => true), new Promise((r) => setTimeout(() => r(false), 5000))]);
+    assert.equal(ended, true, "the launcher builds on for nobody");
+    for (let i = 0; i < 50 && alive(installer); i++) {
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    assert.equal(alive(installer), false);
+  } finally {
+    child.kill("SIGKILL");
+    if (installer && alive(installer)) {
+      process.kill(installer, "SIGKILL");
+    }
     fs.rmSync(dir, RM_OPTIONS);
   }
 });
