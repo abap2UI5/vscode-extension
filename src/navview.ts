@@ -1,6 +1,6 @@
 import * as vscode from "vscode";
 import { layoutGraph, navGraph, navMapSvg, NavSource } from "./navmap";
-import { scanAbapSources } from "./abapsources";
+import { classSources, scanAbapSources } from "./abapsources";
 import { createNonce, navMapHtml } from "./webview";
 
 /*
@@ -30,7 +30,7 @@ async function workspaceSources(
   // that exist are the ones somebody opened.
   const scan = await scanAbapSources(NAV_FILE_CAP, token);
   return {
-    sources: scan.sources.map((source) => ({
+    sources: classSources(scan.sources).map((source) => ({
       fileName: source.uri.toString(),
       source: source.text,
     })),

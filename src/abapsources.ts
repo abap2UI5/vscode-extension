@@ -1,5 +1,5 @@
 import * as vscode from "vscode";
-import { isAbapSourceDocument } from "./abap";
+import { isAbapSourceDocument, isClassInclude } from "./abap";
 import { sourceLabel } from "./checkcore";
 import { SharedScan, mapInPool } from "./sharedscan";
 import { SourceTextCache } from "./sourcecache";
@@ -55,6 +55,14 @@ export function isAbapDocument(doc: vscode.TextDocument): boolean {
     scheme: doc.uri.scheme,
     path: doc.uri.path,
   });
+}
+
+/** {@link isAbapDocument}, minus the includes of a class (`isClassInclude`):
+ *  the documents that are classes of their own. An open test include used to
+ *  put its `ltcl_app` double into the Apps view and on the navigation map,
+ *  and what it reads into the class index - which CI builds without it. */
+export function isAbapClassDocument(doc: vscode.TextDocument): boolean {
+  return isAbapDocument(doc) && !isClassInclude(doc.uri.path);
 }
 
 // ---------------------------------------------------------------------------
@@ -355,6 +363,12 @@ export async function abapSources(
   token?: vscode.CancellationToken
 ): Promise<AbapSource[]> {
   return (await scanAbapSources(limit, token)).sources;
+}
+
+/** The sources that are classes of their own - the scan adds every open ABAP
+ *  document, a class's includes among them. */
+export function classSources(sources: readonly AbapSource[]): AbapSource[] {
+  return sources.filter((source) => !isClassInclude(source.uri.path));
 }
 
 /** True when the workspace has no folder to glob - then everything on offer

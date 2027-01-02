@@ -334,6 +334,17 @@ export function isAbapSourceDocument(doc: {
 }
 
 /**
+ * Whether a path is one of a class's abapGit INCLUDES (`zcl_x.clas.
+ * testclasses.abap`, `.locals_def.`, `.locals_imp.`, `.macros.`) rather than
+ * the class. What an include defines is local to its class: a test double
+ * writing `INTERFACES z2ui5_if_app` is no app a system can launch, and the
+ * class lists must not take it for one while the include is open.
+ */
+export function isClassInclude(path: string): boolean {
+  return /\.clas\.(?:testclasses|locals_def|locals_imp|macros)\.abap$/i.test(path);
+}
+
+/**
  * Tokens in a runtime error message worth looking up in the class: binding
  * paths (`/MT_TRAVELS/STATUS`) and quoted names - the pieces UI5 error texts
  * carry that also appear verbatim in the source. Longest first, so the most

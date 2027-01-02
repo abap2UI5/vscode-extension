@@ -455,3 +455,15 @@ test("only the guided example is an editable source under VS Code user data", ()
   assert.ok(!isStoredExample({ scheme: "git", path }));
   assert.ok(!isStoredExample({ scheme: "vscode-userdata", path: path.replace("demo", "other") }));
 });
+
+test("a class's includes are not classes of their own", () => {
+  const { isClassInclude } = require("../abap") as typeof import("../abap");
+  for (const include of ["testclasses", "locals_def", "locals_imp", "macros"]) {
+    assert.ok(isClassInclude(`/src/zcl_app.clas.${include}.abap`), include);
+  }
+  assert.ok(isClassInclude("/src/ZCL_APP.CLAS.TESTCLASSES.ABAP"));
+  // the class itself, a report, an ADT document without an extension
+  for (const path of ["/src/zcl_app.clas.abap", "/src/zrep.prog.abap", "/sap/bc/adt/zcl_app"]) {
+    assert.equal(isClassInclude(path), false, path);
+  }
+});
