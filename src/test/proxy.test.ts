@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import * as http from "http";
 import * as https from "https";
 import * as net from "net";
+import * as zlib from "zlib";
 import { AddressInfo } from "net";
 import { X509Certificate } from "crypto";
 import type { AuthStrategy } from "../authstrategy";
@@ -2521,5 +2522,34 @@ test("a request whose client left while the logon was renewed is not sent", asyn
     await proxy.stop();
     server.close();
     server.closeAllConnections();
+  }
+});
+
+test("the reason of a compressed rejection is read, not quoted as bytes", async () => {
+  const page = "<html><title>User is locked</title><body>" + "x".repeat(9000) + "</body></html>";
+  const system = await scriptedSystem((req, res) => {
+    const plain = Buffer.from(page);
+    const encoding = req.url === "/gzip" ? "gzip" : req.url === "/br" ? "br" : "unheard-of";
+    const body =
+      encoding === "gzip"
+        ? zlib.gzipSync(plain)
+        : encoding === "br"
+          ? zlib.brotliCompressSync(plain)
+          : Buffer.from([0x80, 0x81, 0xff, 0x02]);
+    res.writeHead(403, { "content-type": "text/html", "content-encoding": encoding }).end(body);
+  });
+  const proxy = new SapProxy();
+  const reasons: (string | undefined)[] = [];
+  proxy.onResponse = ({ reason }) => reasons.push(reason);
+  try {
+    await proxy.start(system.origin, "user", "pass");
+    for (const path of ["/gzip", "/br", "/other"]) {
+      await throughProxy(proxy, path);
+    }
+    await until(() => reasons.length === 3);
+    assert.deepEqual(reasons, ["User is locked", "User is locked", undefined]);
+  } finally {
+    await proxy.stop();
+    system.close();
   }
 });

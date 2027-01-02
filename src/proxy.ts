@@ -15,7 +15,7 @@ import {
 } from "./certtrust";
 import { rebasedLocation } from "./urls";
 import { clientCertificateRefusal } from "./clientcert";
-import { BodyTap, RoundtripBuffer } from "./roundtrips";
+import { BodyTap, decodeContent, RoundtripBuffer } from "./roundtrips";
 import {
   AuthStrategy,
   BASIC_TEXTS,
@@ -1161,9 +1161,17 @@ export class SapProxy {
           status === 401 &&
           this.tripBy401(auth, headerValue(proxyRes.headers["www-authenticate"]));
         const current = !this.superseded(auth);
+        // a compressed page is collected and undone at the end - read as it
+        // came, the "reason" in the log and in the message was its gzip bytes
+        const encoding = headerValue(proxyRes.headers["content-encoding"]);
+        const packed = encoding ? new BodyTap() : undefined;
         let sniff = "";
         const sniffDecoder = new StringDecoder("utf8");
         proxyRes.on("data", (chunk: Buffer) => {
+          if (packed) {
+            packed.push(chunk);
+            return;
+          }
           const wanted = REJECTION_SNIFF_BYTES - sniff.length;
           if (wanted > 0) {
             // sliced, and through a decoder: a chunk boundary inside a
@@ -1177,6 +1185,13 @@ export class SapProxy {
             return;
           }
           reported = true;
+          if (packed) {
+            const body = decodeContent(packed.take(), encoding ?? "");
+            sniff =
+              "bytes" in body
+                ? body.bytes.subarray(0, REJECTION_SNIFF_BYTES).toString("utf8")
+                : "";
+          }
           this.onResponse?.({
             status,
             path: reportedPath,
