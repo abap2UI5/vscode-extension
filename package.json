@@ -484,7 +484,7 @@
           "properties": {
             "uri": {
               "type": "string",
-              "description": "The document's URI (file:///..., or the URI of a class opened from a system), or an absolute file path. Omit it for the active editor."
+              "description": "The document's URI (file:///..., or the URI of a class opened from a system), or a file path - absolute, or relative to the workspace as the answers name documents. Omit it for the active editor."
             }
           }
         },
@@ -503,7 +503,7 @@
           "properties": {
             "uri": {
               "type": "string",
-              "description": "The document's URI (file:///..., or the URI of a class opened from a system), or an absolute file path. Omit it for the active editor."
+              "description": "The document's URI (file:///..., or the URI of a class opened from a system), or a file path - absolute, or relative to the workspace as the answers name documents. Omit it for the active editor."
             }
           }
         },

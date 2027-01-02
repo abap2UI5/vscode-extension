@@ -60,7 +60,8 @@ const URI_INPUT = {
       type: "string",
       description:
         "The document's URI (file:///..., or the URI of a class opened from a " +
-        "system), or an absolute file path. Omit it for the active editor.",
+        "system), or a file path - absolute, or relative to the workspace as the " +
+        "answers name documents. Omit it for the active editor.",
     },
   },
 } as const;
@@ -187,6 +188,32 @@ export interface RunningAppModel {
   className: string;
   /** The model as the app serialised it. */
   text: string;
+}
+
+/**
+ * Where a RELATIVE path of a tool call may lie: workspace folder (by index)
+ * and the path's segments in it, best candidate first - undefined for a uri
+ * or an absolute path. The answers name a document relative to the workspace
+ * (with the folder's name in front when there are several), so that is what a
+ * model sends back; read as an absolute path it named a file at the root of
+ * the disk, and the answer was "no findings" for a class full of them.
+ */
+export function relativeTargets(
+  target: string,
+  folderNames: readonly string[]
+): Array<{ folder: number; segments: string[] }> | undefined {
+  if (/^(?:[a-z][\w+.-]*:|[\\/])/i.test(target)) {
+    return undefined;
+  }
+  const segments = target.split(/[\\/]/).filter((part) => part !== "" && part !== ".");
+  if (!segments.length || segments.includes("..")) {
+    return [];
+  }
+  const all = folderNames.map((_, folder) => ({ folder, segments }));
+  const named = all
+    .filter(({ folder }) => segments.length > 1 && folderNames[folder] === segments[0])
+    .map(({ folder }) => ({ folder, segments: segments.slice(1) }));
+  return [...named, ...all];
 }
 
 export interface ChatToolHost {

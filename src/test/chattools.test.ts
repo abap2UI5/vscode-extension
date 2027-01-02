@@ -16,6 +16,7 @@ import {
   invokeChatTool,
   manifestEntry,
   MODEL_TOOL,
+  relativeTargets,
   VIEW_TOOL,
   whenClauseOf,
 } from "../chattools";
@@ -292,4 +293,24 @@ test("the module stays out of node and vscode - the web bundle carries it", () =
     ["./text", "type ./mcprpc"]
   );
   assert.ok(!/\bBuffer\b/.test(source.replace(/\/\/.*$/gm, "")));
+});
+
+test("a path as the answers name documents is looked for in the workspace, not at the disk's root", () => {
+  assert.deepEqual(relativeTargets("src/zcl_x.clas.abap", ["app"]), [
+    { folder: 0, segments: ["src", "zcl_x.clas.abap"] },
+  ]);
+  assert.deepEqual(relativeTargets(".\\src\\zcl_x.clas.abap", ["app"]), [
+    { folder: 0, segments: ["src", "zcl_x.clas.abap"] },
+  ]);
+  // several folders: the editor puts the folder's name in front
+  assert.deepEqual(relativeTargets("lib/src/a.abap", ["app", "lib"]), [
+    { folder: 1, segments: ["src", "a.abap"] },
+    { folder: 0, segments: ["lib", "src", "a.abap"] },
+    { folder: 1, segments: ["lib", "src", "a.abap"] },
+  ]);
+  assert.deepEqual(relativeTargets("../other/a.abap", ["app"]), [], "never out of the workspace");
+  assert.deepEqual(relativeTargets("src/a.abap", []), []);
+  for (const own of ["file:///w/a.abap", "abap2ui5-sys:/DEV/ZCL_X", "/w/a.abap", "C:\\w\\a.abap", "c:/w/a.abap", "\\\\srv\\w\\a.abap"]) {
+    assert.equal(relativeTargets(own, ["app"]), undefined, own);
+  }
 });
