@@ -554,35 +554,64 @@ export async function ensureCredentials(
     }
   }
 
-  if (!user) {
-    user = enteredUser(
-      await vscode.window.showInputBox({
-        title: `abap2UI5: SAP User for ${originOf(origin) ?? origin}`,
-        prompt: "User for logging on to the SAP system (same as in ADT)",
-        ignoreFocusOut: true,
-      })
-    );
-    if (!user) {
+  return completeCredentials(
+    { user, pass },
+    {
+      user: (current) =>
+        vscode.window.showInputBox({
+          title: `abap2UI5: SAP User for ${originOf(origin) ?? origin}`,
+          prompt: "User for logging on to the SAP system (same as in ADT)",
+          value: current,
+          ignoreFocusOut: true,
+        }),
+      pass: () =>
+        vscode.window.showInputBox({
+          title: `abap2UI5: SAP Password for ${originOf(origin) ?? origin}`,
+          prompt: "Password (stored securely in the VS Code SecretStorage)",
+          password: true,
+          ignoreFocusOut: true,
+        }),
+      store: async (half, value) => {
+        await secrets.store(keys[half], value);
+        await rememberOrigin(context, origin);
+      },
+    }
+  );
+}
+
+/**
+ * Asks for what is missing of a logon, and stores each answer. A user stored
+ * without a password is one whose password prompt was cancelled - maybe
+ * because the user name was mistyped - so it is offered for editing again:
+ * only the password used to be asked for from then on, and the typo stayed
+ * until the credentials were cleared. Undefined when a prompt was cancelled.
+ */
+export async function completeCredentials(
+  stored: { user?: string; pass?: string },
+  ask: {
+    user(current: string | undefined): Thenable<string | undefined>;
+    pass(): Thenable<string | undefined>;
+    store(half: "user" | "pass", value: string): Promise<void>;
+  }
+): Promise<Credentials | undefined> {
+  let { user, pass } = stored;
+  if (!user || !pass) {
+    const entered = enteredUser(await ask.user(user));
+    if (!entered) {
       return undefined;
     }
-    await secrets.store(keys.user, user);
-    await rememberOrigin(context, origin);
+    if (entered !== user) {
+      await ask.store("user", entered);
+    }
+    user = entered;
   }
-
   if (!pass) {
-    pass = await vscode.window.showInputBox({
-      title: `abap2UI5: SAP Password for ${originOf(origin) ?? origin}`,
-      prompt: "Password (stored securely in the VS Code SecretStorage)",
-      password: true,
-      ignoreFocusOut: true,
-    });
+    pass = await ask.pass();
     if (!pass) {
       return undefined;
     }
-    await secrets.store(keys.pass, pass);
-    await rememberOrigin(context, origin);
+    await ask.store("pass", pass);
   }
-
   return { user, pass };
 }
 

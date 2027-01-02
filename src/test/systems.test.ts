@@ -27,6 +27,7 @@ Module._load = function (request: string, ...rest: unknown[]) {
 };
 
 const {
+  completeCredentials,
   effectiveSystems,
   enteredUser,
   keysFor,
@@ -146,6 +147,28 @@ test("the SAP user is stored trimmed, and a blank answer is a cancel", () => {
   assert.equal(enteredUser("   "), undefined);
   assert.equal(enteredUser(""), undefined);
   assert.equal(enteredUser(undefined), undefined);
+});
+
+test("a user whose password prompt was cancelled is offered for editing again", async () => {
+  const secrets: { user?: string; pass?: string } = {};
+  const offered: Array<string | undefined> = [];
+  const logon = (user: string | undefined, pass: string | undefined) =>
+    completeCredentials(secrets, {
+      user: async (current) => {
+        offered.push(current);
+        return user;
+      },
+      pass: async () => pass,
+      store: async (half, value) => void (secrets[half] = value),
+    });
+  // mistyped, noticed at the password prompt, cancelled
+  assert.equal(await logon("MUELER", undefined), undefined);
+  assert.deepEqual(await logon("MUELLER", "secret"), { user: "MUELLER", pass: "secret" });
+  assert.deepEqual(secrets, { user: "MUELLER", pass: "secret" });
+  assert.deepEqual(offered, [undefined, "MUELER"]);
+  // complete: nothing is asked
+  assert.deepEqual(await logon(undefined, undefined), { user: "MUELLER", pass: "secret" });
+  assert.equal(offered.length, 2);
 });
 
 test("editing a launch URL replaces that profile in place, matched by URL", () => {
