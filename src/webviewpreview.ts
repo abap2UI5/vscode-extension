@@ -323,7 +323,7 @@ ${BASE_CSS}
         <button id="hint-ext">Open externally</button>
       </div>
     </div>
-    <div class="toast" id="toast"></div>
+    <div class="toast" id="toast" role="status"></div>
   </div>
 
 <script nonce="${nonce}">
@@ -481,7 +481,9 @@ ${BASE_CSS}
     // With the pin on, ask the running page for its model first; the reload
     // proceeds when the answer (or a short timeout) arrives.
     if (!pinOn || body.dataset.state !== 'ready') {
-      pendingRestore = null;
+      // A reload on top of one still loading: the page has no model to ask
+      // for yet, and the one captured before it is still to be restored.
+      if (!pinOn) { pendingRestore = null; }
       doLoad(url, message);
       return;
     }

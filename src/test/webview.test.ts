@@ -603,7 +603,7 @@ class FakeElement {
 }
 
 /** Runs a page's inline script; `doc` is what its `document` answers. */
-function runPage(html: string, doc: Record<string, unknown>) {
+function runPage(html: string, doc: Record<string, unknown>, api: Record<string, unknown> = {}) {
   const script = /<script nonce="n0nce">([\s\S]*)<\/script>/.exec(html)![1];
   const posted: unknown[] = [];
   const timers: Array<() => void> = [];
@@ -611,7 +611,7 @@ function runPage(html: string, doc: Record<string, unknown>) {
   new Function("document", "window", "acquireVsCodeApi", "setTimeout", "CSS", script)(
     Object.assign(doc, { createElement: () => new FakeElement() }),
     { addEventListener: (type: string, run: Listener) => (listeners[type] = run) },
-    () => ({ postMessage: (message: unknown) => posted.push(message) }),
+    () => ({ postMessage: (message: unknown) => posted.push(message), ...api }),
     (run: () => void) => timers.push(run),
     { escape: (text: string) => text }
   );
@@ -732,4 +732,39 @@ test("every page's inline script parses", () => {
       assert.doesNotThrow(() => new Function(script), `${name}: the script does not parse`);
     }
   }
+});
+
+test("the pinned model survives a second reload while the first is still loading", () => {
+  const sent: Array<Record<string, unknown>> = [];
+  const make = () =>
+    Object.assign(new FakeElement(), {
+      classList: { add() {}, remove() {}, toggle() {} },
+      contentWindow: { postMessage: (message: Record<string, unknown>) => sent.push(message) },
+    });
+  const byId: Record<string, ReturnType<typeof make>> = {};
+  const frame = () => byId.app;
+  const page = runPage(
+    previewHtml({
+      frameUrl: "http://127.0.0.1:1/x",
+      externalUrl: "https://host/x",
+      className: "ZCL_APP",
+      theme: "",
+      language: "",
+      modelRoots: ["MV"],
+      nonce: "n0nce",
+    }),
+    { body: make(), querySelectorAll: () => [], getElementById: (id: string) => (byId[id] ??= make()) },
+    { getState: () => ({ pin: true }), setState() {} }
+  );
+  const load = { data: { type: "load", className: "ZCL_APP", frameUrl: "http://127.0.0.1:1/x", externalUrl: "https://host/x" } };
+  byId.name.textContent = "ZCL_APP";
+  frame().listeners.load({});
+  page.listeners.message(load); // the pin asks the running page for its model
+  page.listeners.message({
+    source: frame().contentWindow,
+    data: { __abap2ui5Runtime: "model-restore", text: JSON.stringify({ MV: 5, INTERNAL: 1 }) },
+  });
+  page.listeners.message(load); // again, before the fresh page is there
+  frame().listeners.load({});
+  assert.deepEqual(sent.at(-1), { __abap2ui5Cmd: "restore", data: { MV: 5 } });
 });
