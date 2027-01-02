@@ -1,21 +1,14 @@
 /*
  * Renders the command reference in docs/commands.md from the one authoritative
  * source - `contributes.commands` in package.json, with the keys off
- * `contributes.keybindings`.
- *
- * There was no such reference. The extension contributes 43 commands; the
- * README said "All commands are in the Command Palette under abap2UI5" and
- * listed none, and the manual over in abap2UI5/docs sends the reader here for
- * exactly this: "the full settings AND COMMAND tables are in the repository
- * README". The settings half of that sentence was true. This is the other
- * half - and generated rather than typed, for the same reason the settings
- * table is: a command renamed in the manifest and left standing in the prose
- * is a reader looking for something that is not there any more.
+ * `contributes.keybindings`. Generated rather than typed, for the same reason
+ * the settings table is: a command renamed in the manifest and left standing
+ * in the prose is a reader looking for something that is not there any more.
  *
  * Same lifecycle as generate-settings.mjs next to it: regenerate rewrites the
- * section between the two markers, `--check` fails when the committed README
- * no longer matches the manifest, and src/test/commands.test.ts runs that
- * check inside `npm test`.
+ * section between the two markers, `--check` fails when the committed page no
+ * longer matches the manifest, and src/test/commands.test.ts runs that check
+ * inside `npm test`.
  */
 import fs from "fs";
 import path from "path";
@@ -26,7 +19,7 @@ const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 /** Where the reference lives: a page of its own, so the README (the
  *  Marketplace page) stays short. */
 export const TARGET = "docs/commands.md";
-const README = path.join(ROOT, ...TARGET.split("/"));
+const PAGE = path.join(ROOT, ...TARGET.split("/"));
 
 export const BEGIN_MARK = "<!-- BEGIN GENERATED COMMANDS (npm run commands) -->";
 export const END_MARK = "<!-- END GENERATED COMMANDS -->";
@@ -63,7 +56,7 @@ export function renderCommands(manifest) {
   return ["| Command | Id | Key |", "| --- | --- | --- |", ...rows].join("\n");
 }
 
-/** The README with the section between the markers replaced. Throws when a
+/** The page with the section between the markers replaced. Throws when a
  *  marker is missing - a silently appended second table helps nobody. */
 export function updatedReadme(readme, section) {
   const begin = readme.indexOf(BEGIN_MARK);
@@ -90,7 +83,7 @@ function main() {
   /* EOL-agnostic, for the same reason generate-settings.mjs is: the Windows
    * runner checks out with core.autocrlf=true, so a byte comparison against
    * LF-rendered content could never pass there. */
-  const raw = fs.readFileSync(README, "utf8");
+  const raw = fs.readFileSync(PAGE, "utf8");
   const eol = raw.includes("\r\n") ? "\r\n" : "\n";
   const readme = raw.replace(/\r\n/g, "\n");
   const next = updatedReadme(readme, renderCommands(manifest));
@@ -110,7 +103,7 @@ function main() {
     console.log(`generate-commands: ${TARGET} already up to date`);
     return;
   }
-  fs.writeFileSync(README, eol === "\n" ? next : next.replace(/\n/g, eol));
+  fs.writeFileSync(PAGE, eol === "\n" ? next : next.replace(/\n/g, eol));
   console.log(`generate-commands: wrote the command reference into ${TARGET}`);
 }
 

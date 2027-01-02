@@ -23,7 +23,7 @@ name: Release
 #        ID cannot be renamed afterwards).
 #     2. Azure DevOps -> User settings -> Personal Access Tokens: a token
 #        for ALL accessible organizations, scope "Marketplace -> Manage".
-#        Store it as the repository secret VSCE_PAT.
+#        Store it as the secret VSCE_PAT of the environment `release`.
 #
 #   Open VSX
 #     1. Sign in on open-vsx.org with GitHub and create an access token.
@@ -32,7 +32,7 @@ name: Release
 #        (OVSX_VERSION below), not whatever the registry serves today; ovsx
 #        reads the token from OVSX_PAT:
 #           OVSX_PAT=<token> npx --yes ovsx@<OVSX_VERSION> create-namespace abap2ui5
-#     3. Store the token as the repository secret OVSX_PAT.
+#     3. Store the token as the secret OVSX_PAT of the environment `release`.
 #
 # Both tokens belong in the GitHub environment `release` (Settings ->
 # Environments), not in the repository's secrets: the `publish` job is the

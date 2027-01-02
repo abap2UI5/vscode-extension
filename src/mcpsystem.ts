@@ -225,7 +225,7 @@ function buildTools(deps: SystemMcpDeps): McpTool[] {
         properties: {
           query: {
             type: "string",
-            description: "Part of the class name, e.g. 'z2ui5' or 'zcl_travel'.",
+            description: "Start of the class name, e.g. 'z2ui5' or 'zcl_travel'; `*` stands for any characters ('*travel').",
           },
         },
         required: ["query"],
