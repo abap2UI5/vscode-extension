@@ -843,3 +843,138 @@ test("anything that F2 would not rename has no references here", () => {
     assert.deepEqual(wireReferences(WIRED, offset, false), [], lineOf(offset));
   }
 });
+
+/** What a rename of `name` takes along, as `<line text>|<from here on>` of
+ *  each identifier - readable where offsets are not. */
+function renamed(source: string, name: string): string[] {
+  return attributeSpans(source, name).map((s) => {
+    const from = source.lastIndexOf("\n", s.start) + 1;
+    const to = source.indexOf("\n", s.start);
+    return `${source.slice(from, s.start).trim()}|${source.slice(s.start, to)}`;
+  });
+}
+
+function classWith(declarations: string, body: string, methods = ""): string {
+  return `CLASS zcl_app DEFINITION PUBLIC.
+  PUBLIC SECTION.
+    INTERFACES z2ui5_if_app.
+${declarations}
+${methods}
+ENDCLASS.
+CLASS zcl_app IMPLEMENTATION.
+  METHOD z2ui5_if_app~main.
+${body}
+  ENDMETHOD.
+ENDCLASS.
+`;
+}
+
+test("the type an attribute is named after is not the attribute", () => {
+  // `DATA matnr TYPE matnr.` became `DATA material TYPE material.`
+  const source = classWith(
+    "    DATA matnr TYPE matnr.\n    DATA mt_matnr TYPE STANDARD TABLE OF matnr WITH EMPTY KEY.\n    DATA mv_like LIKE matnr.",
+    "    matnr = CONV matnr( `1` ).\n    DATA(lr) = NEW matnr( matnr )."
+  );
+  assert.deepEqual(renamed(source, "matnr"), [
+    "DATA|matnr TYPE matnr.",
+    "DATA mv_like LIKE|matnr.",
+    "|matnr = CONV matnr( `1` ).",
+    "DATA(lr) = NEW matnr(|matnr ).",
+  ]);
+});
+
+test("a parameter or component named in front of a = is not the attribute", () => {
+  const source = classWith(
+    "    DATA name TYPE string.",
+    `    DATA(a1) = lo->read( name = name ).
+    DATA(a2) = VALUE ty_row( id = 1 name = name ).
+    mt = VALUE #( ( id = 1 name = name ) ( name = \`x\` ) ).
+    mt = VALUE #( FOR r IN mt WHERE ( name = name ) ( r ) ).
+    DATA(a3) = mt[ name = name ].
+    CREATE OBJECT lo EXPORTING name = name.
+    LOOP AT mt INTO ls WHERE name = name.
+    READ TABLE mt WITH KEY name = name INTO ls.
+    SORT mt BY name.
+    SELECT name FROM ztab WHERE name = @name INTO TABLE @mt.`
+  );
+  assert.deepEqual(renamed(source, "name").slice(1), [
+    "DATA(a1) = lo->read( name =|name ).",
+    "DATA(a2) = VALUE ty_row( id = 1 name =|name ).",
+    "mt = VALUE #( ( id = 1 name =|name ) ( name = `x` ) ).",
+    "mt = VALUE #( FOR r IN mt WHERE ( name =|name ) ( r ) ).",
+    "DATA(a3) = mt[ name =|name ].",
+    "CREATE OBJECT lo EXPORTING name =|name.",
+    "LOOP AT mt INTO ls WHERE name =|name.",
+    "READ TABLE mt WITH KEY name =|name INTO ls.",
+    "SELECT name FROM ztab WHERE name = @|name INTO TABLE @mt.",
+  ]);
+});
+
+test("an assignment and a condition are still the attribute's", () => {
+  const source = classWith(
+    "    DATA name TYPE string.",
+    `    name = \`x\`.
+    IF name = \`x\` OR ( name = \`y\` AND name IS NOT INITIAL ).
+    DATA(b1) = xsdbool( name = \`x\` ).
+    DATA(b2) = COND #( WHEN name = \`x\` OR ( name = \`y\` ) THEN name ).
+    client->message_toast_display( |{ name }| ).
+    client->_bind( val = name ).
+    mt = VALUE #( ( id = xsdbool( name = \`x\` ) ) ).`
+  );
+  const count = [...source.matchAll(/\bname\b/g)].length;
+  assert.equal(renamed(source, "name").length, count, "every one of them is the attribute");
+});
+
+test("a method's own parameter or variable of that name is left alone", () => {
+  const source =
+    classWith(
+      "    DATA name TYPE string.",
+      "    set_name( name = name ).",
+      "    METHODS: set_name IMPORTING !name TYPE string,\n      read LIKE name."
+    ).replace(
+      "  ENDMETHOD.\nENDCLASS.\n",
+      `  ENDMETHOD.
+  METHOD set_name.
+    me->name = name.
+  ENDMETHOD.
+  METHOD local.
+    DATA(name) = me->name.
+    WRITE name.
+  ENDMETHOD.
+  METHOD plain.
+    CLEAR name.
+  ENDMETHOD.
+ENDCLASS.
+`
+    );
+  assert.deepEqual(renamed(source, "name"), [
+    "DATA|name TYPE string.",
+    "read LIKE|name.",
+    "set_name( name =|name ).",
+    "me->|name = name.",
+    "DATA(name) = me->|name.",
+    "CLEAR|name.",
+  ]);
+  // and the cursor on the parameter is on no attribute
+  assert.equal(attributeAt(source, source.indexOf("!name") + 2), undefined);
+});
+
+test("a structure declared over several statements keeps its fields", () => {
+  const source = classWith(
+    `    TYPES BEGIN OF ty_row.
+    TYPES name TYPE string.
+    TYPES END OF ty_row.
+    TYPES: BEGIN OF ty_wide, id TYPE i.
+    INCLUDE TYPE ty_row.
+    TYPES: title TYPE string, END OF ty_wide.
+    DATA name TYPE string.
+    DATA title TYPE string.
+    DATA BEGIN OF ms_data.
+    DATA only_here TYPE string.
+    DATA END OF ms_data.`,
+    "    name = title."
+  );
+  assert.deepEqual(renamed(source, "name"), ["DATA|name TYPE string.", "|name = title."]);
+  assert.deepEqual(renamed(source, "title"), ["DATA|title TYPE string.", "name =|title."]);
+  assert.deepEqual(renamed(source, "only_here"), [], "a field is no attribute");
+});

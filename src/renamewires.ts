@@ -82,7 +82,7 @@ class Lexed {
   private statementList?: AbapStatement[];
   /** `declaredNames` per statement index - `declares( )` walks every
    *  statement, and every walk used to re-blank and re-parse each one. */
-  private readonly names = new Map<number, ReturnType<typeof declaredNames>>();
+  private names?: Array<ReturnType<typeof declaredNames>>;
 
   constructor(readonly source: string) {}
 
@@ -124,16 +124,54 @@ class Lexed {
     return this.statementList;
   }
 
-  /** The names the statement at `index` declares. */
+  /** The names the statement at `index` declares.
+   *
+   *  A `BEGIN OF` block may run over several statements - one `TYPES` per
+   *  line, or a chain broken by `INCLUDE TYPE ty_base.` - and a statement
+   *  read on its own says nothing about standing inside one: its fields came
+   *  back as attributes of the class. So the nesting is carried along, up to
+   *  the next statement that cannot be inside a block. */
   declaredIn(index: number): ReturnType<typeof declaredNames> {
-    let out = this.names.get(index);
-    if (!out) {
-      out = declaredNames(this.statements[index].text);
-      this.names.set(index, out);
+    if (!this.names) {
+      let depth = 0;
+      this.names = this.statements.map((statement) => {
+        const code = this.blanked.slice(statement.start, statement.start + statement.text.length);
+        if (!DECLARATION.test(code)) {
+          if (!/^\s*INCLUDE\b/i.test(code)) {
+            depth = 0;
+          }
+          return [];
+        }
+        const inBlock = depth > 0;
+        for (const edge of code.matchAll(/\b(BEGIN|END)\s+OF\b/gi)) {
+          depth = Math.max(0, depth + (edge[1].toUpperCase() === "BEGIN" ? 1 : -1));
+        }
+        const declared = declaredNames(statement.text);
+        return inBlock ? declared.map((name) => ({ ...name, component: true })) : declared;
+      });
     }
-    return out;
+    return this.names[index];
+  }
+
+  /** The index of the statement `at` belongs to. */
+  statementAt(at: number): number {
+    let lo = 0;
+    let hi = this.statements.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      const statement = this.statements[mid];
+      if (at <= statement.start + statement.text.length) {
+        hi = mid;
+      } else {
+        lo = mid + 1;
+      }
+    }
+    return lo;
   }
 }
+
+/** A statement `declaredNames` reads names out of - not the inline `DATA(…)`. */
+const DECLARATION = /^\s*(?:CLASS-DATA|DATA|CONSTANTS|TYPES)\b(?!\()/i;
 
 let cached: Lexed | undefined;
 
@@ -397,12 +435,7 @@ function declares(lexed: Lexed, name: string): boolean {
  *  a TYPES row field included, which `declares( )` never looks at. */
 function componentOffsets(lexed: Lexed): Set<number> {
   const out = new Set<number>();
-  const blanked = lexed.blanked;
   lexed.statements.forEach((statement, index) => {
-    const head = blanked.slice(statement.start, statement.start + statement.text.length);
-    if (!/^\s*(?:CLASS-DATA|DATA|CONSTANTS|TYPES)\b/i.test(head)) {
-      return;
-    }
     for (const declared of lexed.declaredIn(index)) {
       if (declared.component) {
         out.add(statement.start + declared.at);
@@ -433,6 +466,188 @@ function ownMember(code: string, at: number, ownClasses: Set<string>): boolean {
     return true;
   }
   return selector[2] === "=>" && ownClasses.has(selector[1].toUpperCase());
+}
+
+/** `TYPE matnr`, `TYPE STANDARD TABLE OF matnr`, `TYPE REF TO matnr` - with
+ *  `LIKE` in front it would be the attribute after all. */
+const BEHIND_TYPE =
+  /\bTYPE\s+(?:(?:STANDARD|SORTED|HASHED|INDEX|ANY)\s+)?(?:(?:TABLE|RANGE|LINE)\s+OF\s+)?(?:REF\s+TO\s+)?$/i;
+
+/** `CONV matnr( … )` - the type of a constructor expression. */
+const BEHIND_CONSTRUCTOR =
+  /\b(?:CONV|VALUE|NEW|CAST|EXACT|CORRESPONDING|COND|SWITCH|REDUCE|FILTER)\s+$/i;
+
+/** `name = …` - and `name-part = …`, which a structure's component may be. */
+const ASSIGNED = /^(?:-\w+)*\s*=(?![>=])/;
+
+/** A comparison, as a `WHERE` clause writes one. */
+const COMPARED = /^(?:-\w+)*\s*(?:=(?![>=])|<|>|\b(?:EQ|NE|LT|LE|GT|GE|CP|NP|CS|NS|CO|CN|CA|NA|IN|IS|LIKE|BETWEEN)\b)/i;
+
+/** The innermost bracket open at the end of `code`, or -1. */
+function openBracket(code: string): number {
+  let depth = 0;
+  for (let i = code.length - 1; i >= 0; i--) {
+    const c = code[i];
+    if (c === ")" || c === "]") {
+      depth++;
+    } else if ((c === "(" || c === "[") && depth-- === 0) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+/**
+ * Whether the `name =` whose statement reads `before` up to it names a
+ * parameter or a component: `lo->set( name = … )`, `VALUE #( ( name = … ) )`,
+ * `mt_tab[ name = … ]`. False in a condition - `xsdbool( name = … )`,
+ * `COND #( WHEN name = … )`, `IF ( name = … )` - where it is the attribute.
+ */
+function namesArgument(before: string): boolean {
+  const open = openBracket(before);
+  if (open < 0) {
+    return /\b(?:EXPORTING|IMPORTING|CHANGING|RECEIVING|EXCEPTIONS)\b/i.test(before);
+  }
+  const opener = before.slice(0, open);
+  if (before[open] === "[") {
+    return true;
+  }
+  if (/\bWHERE\s*$/i.test(opener)) {
+    return true; // VALUE #( FOR … WHERE ( name = … ) … )
+  }
+  const attached = /(?:\b(\w+)\s+)?([\w/>~#]+)$/.exec(opener);
+  if (!attached) {
+    // a bracket of its own: a row of a VALUE, or one inside a condition
+    const row = openBracket(opener) >= 0 && !/\b(?:AND|OR|NOT|WHEN|WHILE|UNTIL)\s*$/i.test(opener);
+    return row && namesArgument(opener);
+  }
+  const operator = attached[1]?.toUpperCase() ?? "";
+  if (operator === "FILTER") {
+    return true;
+  }
+  return !(
+    ["COND", "SWITCH", "REDUCE"].includes(operator) ||
+    /^(?:xsdbool|boolc|boolx)$/i.test(attached[2])
+  );
+}
+
+/**
+ * Whether the word at `at` only READS like the attribute: a type
+ * (`DATA matnr TYPE matnr`), a parameter or component named in front of a `=`
+ * (`VALUE #( name = name )` - the first of the two), a table's component
+ * (`WHERE name = …`, `SORT … BY name`, `WITH KEY name`), a column of a SELECT,
+ * or a parameter in a method's signature. A rename that took them along wrote
+ * names into the class that nothing declares.
+ */
+function otherName(lexed: Lexed, code: string, at: number, end: number): boolean {
+  const index = lexed.statementAt(at);
+  const statement = lexed.statements[index];
+  const before = code.slice(statement.start, at);
+  const after = code.slice(end, statement.start + statement.text.length);
+  if (BEHIND_TYPE.test(before) || (after[0] === "(" && BEHIND_CONSTRUCTOR.test(before))) {
+    return true;
+  }
+  if (/(?:->|=>)\s*$/.test(before)) {
+    return false; // `me->name` is the attribute wherever it stands
+  }
+  const keyword = /^\s*([\w-]+)/.exec(before)?.[1].toUpperCase() ?? "";
+  if (/^(?:CLASS-)?(?:METHODS|EVENTS)$/.test(keyword)) {
+    return !/\b(?:LIKE(?:\s+LINE\s+OF)?|DEFAULT)\s+$/i.test(before);
+  }
+  if (DECLARATION.test(before)) {
+    return /\bKEY\b[^,]*$/i.test(before);
+  }
+  if (ASSIGNED.test(after) && namesArgument(before)) {
+    return true;
+  }
+  const open = openBracket(before);
+  if (open >= 0 && (keyword !== "SELECT" || before[open - 1] === "@")) {
+    return false;
+  }
+  switch (keyword) {
+    case "SORT":
+      return /\bBY\b/i.test(before);
+    case "SELECT":
+      // with host variables escaped, whatever is not is a column
+      return /@/.test(before + after) && !/@\s*$/.test(before);
+    case "LOOP":
+    case "READ":
+    case "DELETE":
+    case "MODIFY":
+      return (
+        /\b(?:COMPARING|TRANSPORTING)\b/i.test(before) ||
+        (/\b(?:WHERE|KEY)\b/i.test(before) && !/@\s*$/.test(before) && COMPARED.test(after))
+      );
+  }
+  return false;
+}
+
+/**
+ * The stretches of the source where the bare word is a LOCAL name: the
+ * methods with a parameter or a local variable called like the attribute.
+ * Inside them only `me->name` is the attribute.
+ */
+function shadowedRanges(lexed: Lexed, name: string): Array<[number, number]> {
+  const word = String.raw`\b${name}\b`;
+  const parameter = new RegExp(
+    String.raw`(?:!|\bVALUE\(\s*|\bREFERENCE\(\s*|\s)${name}\s*\)?\s+(?:TYPE|LIKE)\b`,
+    "i"
+  );
+  const inline = new RegExp(String.raw`\b(?:DATA|FINAL)\(\s*${word}\s*\)`, "i");
+  const withParameter = new Set<string>();
+  const out: Array<[number, number]> = [];
+  let method: { start: number; shadowed: boolean } | undefined;
+  lexed.statements.forEach((statement, index) => {
+    const code = lexed.blanked.slice(statement.start, statement.start + statement.text.length);
+    const signature = /^\s*(?:CLASS-)?METHODS\b\s*:?([\s\S]*)$/i.exec(code);
+    if (signature) {
+      for (const entry of signature[1].split(",")) {
+        const own = /^\s*([\w~/]+)/.exec(entry);
+        if (own && parameter.test(entry.slice(own[0].length))) {
+          withParameter.add(own[1].toUpperCase());
+        }
+      }
+      return;
+    }
+    const opening = /^\s*METHOD\s+([\w~/]+)/i.exec(code);
+    if (opening) {
+      method = {
+        start: statement.start,
+        shadowed: withParameter.has(opening[1].toUpperCase()),
+      };
+    } else if (method && /^\s*ENDMETHOD\b/i.test(code)) {
+      if (method.shadowed) {
+        out.push([method.start, statement.start]);
+      }
+      method = undefined;
+    } else if (method && !method.shadowed) {
+      method.shadowed =
+        inline.test(code) ||
+        (DECLARING.test(code) &&
+          lexed
+            .declaredIn(index)
+            .some((d) => !d.component && d.name.toUpperCase() === name.toUpperCase()));
+    }
+  });
+  return out;
+}
+
+/** Whether the class itself declares the name, and not only a method. */
+function declaredOutsideMethods(
+  lexed: Lexed,
+  name: string,
+  shadowed: ReadonlyArray<[number, number]>
+): boolean {
+  return lexed.statements.some(
+    (statement, index) =>
+      !shadowed.some(([from, to]) => statement.start >= from && statement.start < to) &&
+      DECLARING.test(
+        lexed.blanked.slice(statement.start, statement.start + statement.text.length)
+      ) &&
+      lexed
+        .declaredIn(index)
+        .some((d) => !d.component && d.name.toUpperCase() === name.toUpperCase())
+  );
 }
 
 /** The two spellings of one attribute: the ABAP identifier as the class
@@ -493,6 +708,10 @@ export function attributeSpans(source: string, name: string): AttributeSpan[] {
   // an embedded `|{ ls_row-mv_title }|` is seen too.
   const code = blankNonCodeKeepEmbeds(source);
   const identifier = new RegExp(String.raw`\b${name}\b`, "gi");
+  let shadowed = shadowedRanges(lexed, name);
+  if (!declaredOutsideMethods(lexed, name, shadowed)) {
+    shadowed = []; // a local variable alone: it is the name being renamed
+  }
   for (const match of code.matchAll(identifier)) {
     const at = match.index ?? 0;
     /*
@@ -501,7 +720,17 @@ export function attributeSpans(source: string, name: string): AttributeSpan[] {
      * class's `zcl_other=>name` or an interface's `lif_x~name`. Renaming
      * them along with it broke the class.
      */
-    if (components.has(at) || !ownMember(code, at, ownClasses)) {
+    if (
+      components.has(at) ||
+      !ownMember(code, at, ownClasses) ||
+      otherName(lexed, code, at, at + match[0].length)
+    ) {
+      continue;
+    }
+    if (
+      shadowed.some(([from, to]) => at >= from && at < to) &&
+      !/(?:->|=>)\s*$/.test(code.slice(Math.max(0, at - 80), at))
+    ) {
       continue;
     }
     out.push({
