@@ -203,6 +203,29 @@ function xmlTagEnd(source: string, open: number): number {
   return -1;
 }
 
+/** The library-qualified name of the element enclosing the tag opened at
+ *  `at`, when there is one and its namespace is known. */
+function xmlParentAt(source: string, at: number): string | undefined {
+  const open: ScopedXmlTag[] = [];
+  for (const tag of xmlScopedTags(source)) {
+    if (tag.start >= at) {
+      break;
+    }
+    if (tag.close) {
+      open.pop();
+    } else if (!tag.selfClose) {
+      open.push(tag);
+    }
+  }
+  const parent = open[open.length - 1];
+  if (!parent) {
+    return undefined;
+  }
+  const { prefix, local } = splitName(parent.name);
+  const library = libraryOf(parent.ns, prefix);
+  return library ? `${library}.${local}` : undefined;
+}
+
 /** The write position at `offset` in a view/fragment XML. */
 export function xmlContextAt(
   source: string,
@@ -252,6 +275,7 @@ export function xmlContextAt(
       ? {
           kind: "control",
           library,
+          parent: xmlParentAt(source, open),
           prefix: splitName(written).local,
           start: open + 1 + (prefix ? prefix.length + 1 : 0),
           end: nameEnd,

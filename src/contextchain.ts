@@ -993,9 +993,11 @@ export function abapContextAt(
         return undefined;
       }
       const start = literal.start + (inName.prefix ? inName.prefix.length + 1 : 0);
+      const container = stackBefore(source, calls, call.open).top;
       return {
         kind: "control",
         library,
+        parent: container && controlOf(source, container, ns),
         prefix: source.slice(start, Math.max(start, offset)),
         start,
         end: literal.end,
