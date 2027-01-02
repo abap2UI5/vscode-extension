@@ -1,3 +1,4 @@
+import { settingsOf } from "../manifestsettings";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "fs";
@@ -157,7 +158,7 @@ test("the push setting is off by default, user/machine scope, and restricted in 
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
   assert.equal(ENABLE_PUSH_KEY, "agent.enablePush");
   const key = `abap2ui5.${ENABLE_PUSH_KEY}`;
-  const setting = pkg.contributes.configuration.properties[key];
+  const setting = settingsOf<Record<string, unknown>>(pkg)[key];
   assert.ok(setting, key);
   assert.equal(setting.type, "boolean");
   assert.equal(setting.default, false);

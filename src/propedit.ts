@@ -39,6 +39,18 @@ function findAttr(
 }
 
 /**
+ * Whether the control writes `name` in a form `call.attrs` does not list -
+ * the builder's other two value arguments, `a( n = \`enabled\` b = mv_on )`
+ * and `t = …`. Appending the attribute beside it writes it twice, and the
+ * builder answers a duplicate name with an exception.
+ */
+function writtenOtherwise(source: string, call: ControlCall, name: string): boolean {
+  const block = blankComments(source).slice(call.tokenStart, call.appendAt);
+  const written = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`->\\s*a\\s*\\(\\s*n\\s*=\\s*([\`'])${written}\\1`, "i").test(block);
+}
+
+/**
  * The edit that gives `name` the value `value`: an in-place rewrite of the
  * literal when the attribute is already written, an appended `)->a( … )`
  * line when it is not. Undefined when the value cannot be written safely -
@@ -78,7 +90,7 @@ export function setAttributeEdit(
       text: escaped,
     };
   }
-  if (call.appendAt < 0) {
+  if (call.appendAt < 0 || writtenOtherwise(source, call, name)) {
     return undefined;
   }
   const text = `\n${call.appendIndent})->a( n = \`${escapeLiteral(
@@ -141,7 +153,7 @@ export function setExpressionEdit(
     }
     return { start, end, text: abap };
   }
-  if (call.appendAt < 0) {
+  if (call.appendAt < 0 || writtenOtherwise(source, call, name)) {
     return undefined;
   }
   const text = `\n${call.appendIndent})->a( n = \`${escapeLiteral(name, "`")}\` v = ${abap}`;

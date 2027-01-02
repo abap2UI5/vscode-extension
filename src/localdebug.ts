@@ -307,6 +307,26 @@ const STOP_REASON: Record<string, string> = {
 
 const RESUME_HOW: Record<string, string> = { continue: "run", next: "over", stepIn: "into", stepOut: "return" };
 
+/**
+ * What leaves a host with the debugger to run on without one (F9 goes on
+ * using it): `suspend` keeps every statement from stopping - a step under
+ * way, a BREAK-POINT in the code - until the next session's `options`, and a
+ * Pause asked for while nothing ran is taken back. Without them the next
+ * click in the app stopped where no debugger showed it, and the app hung.
+ */
+const SILENCE: readonly { cmd: string; args: Record<string, unknown> }[] = [
+  { cmd: "breakpoints", args: { list: [] } },
+  { cmd: "options", args: { raise: false, statements: false, suspend: true } },
+  { cmd: "unpause", args: {} },
+];
+
+/** Silences a host no debug session is there for. */
+export function silenceHost(host: DebugHostLink): void {
+  for (const { cmd, args } of SILENCE) {
+    host.send(JSON.stringify({ id: 0, cmd, args }));
+  }
+}
+
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export class LocalDebugSession {
@@ -314,7 +334,10 @@ export class LocalDebugSession {
   private host: DebugHostLink | undefined;
   private info: LocalDebugInfo | undefined;
   private nextId = 1;
-  private readonly pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }>();
+  private readonly pending = new Map<
+    number,
+    { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: NodeJS.Timeout; answered?: () => void }
+  >();
   /** Workspace path -> the breakpoints asked for, in the editor's order. */
   private readonly requested = new Map<string, BreakpointRequest[]>();
   /** Workspace path -> the DAP ids of its breakpoints, same order. */
@@ -326,6 +349,8 @@ export class LocalDebugSession {
   private handles = new Map<number, Handle>();
   private nextHandle = 1;
   private ended = false;
+  /** Disconnected or terminated - a host that gets ready later is not ours. */
+  private closed = false;
 
   constructor(
     private readonly emit: (message: DapMessage) => void,
@@ -342,6 +367,9 @@ export class LocalDebugSession {
   /** A (new) host with the debugger: everything set so far goes to it, and
    *  the breakpoints are verified against its build. */
   async attach(host: DebugHostLink, info: LocalDebugInfo): Promise<void> {
+    if (this.closed) {
+      return;
+    }
     this.host = host;
     this.info = info;
     this.paused = undefined;
@@ -381,6 +409,7 @@ export class LocalDebugSession {
         this.pending.delete(Number(message.id));
         clearTimeout(p.timer);
         if (message.ok) {
+          p.answered?.();
           p.resolve(message.value);
         } else {
           p.reject(new Error(String(message.error ?? "the debugger refused")));
@@ -432,7 +461,9 @@ export class LocalDebugSession {
     }
   }
 
-  private command(cmd: string, args: Record<string, unknown> = {}): Promise<unknown> {
+  /** `answered` runs the moment the host's reply is read, before the next
+   *  event of the same chunk is - what awaits the promise runs after it. */
+  private command(cmd: string, args: Record<string, unknown> = {}, answered?: () => void): Promise<unknown> {
     const host = this.host;
     if (!host) {
       return Promise.reject(new Error("the local backend is not running with the debugger"));
@@ -443,7 +474,7 @@ export class LocalDebugSession {
         this.pending.delete(id);
         reject(new Error(`the local backend did not answer ${cmd} within ${REPLY_TIMEOUT_MS / 1000} s`));
       }, REPLY_TIMEOUT_MS);
-      this.pending.set(id, { resolve, reject, timer });
+      this.pending.set(id, { resolve, reject, timer, answered });
       if (!host.send(JSON.stringify({ id, cmd, args }))) {
         clearTimeout(timer);
         this.pending.delete(id);
@@ -503,6 +534,9 @@ export class LocalDebugSession {
           });
         case "launch":
           await this.hooks.launch(args);
+          if (this.closed) {
+            throw new Error("the debug session was stopped while the local backend started");
+          }
           this.respond(req);
           this.event("initialized", {});
           return;
@@ -529,8 +563,9 @@ export class LocalDebugSession {
         case "next":
         case "stepIn":
         case "stepOut":
-          await this.resume(RESUME_HOW[req.command]);
-          return this.respond(req, req.command === "continue" ? { allThreadsContinued: true } : {});
+          return await this.resume(RESUME_HOW[req.command], () =>
+            this.respond(req, req.command === "continue" ? { allThreadsContinued: true } : {})
+          );
         case "pause":
           await this.command("pause");
           return this.respond(req);
@@ -725,13 +760,22 @@ export class LocalDebugSession {
     return out.slice(0, h.node.open === "rows" ? count : undefined).map((n) => this.variableOf(h.frame, n));
   }
 
-  private async resume(how: string): Promise<void> {
+  /**
+   * Lets the program go on. The next stop is often in the same chunk of the
+   * host's output as the reply (a step to the next statement takes no time),
+   * so the old stop is forgotten and the request answered with the reply, not
+   * after it: later would forget the new stop instead, and VS Code, which
+   * marks the thread as running when a step is answered, would hide it.
+   */
+  private async resume(how: string, respond: () => void): Promise<void> {
     if (!this.paused) {
-      return;
+      return respond();
     }
-    await this.command("resume", { how });
-    this.paused = undefined;
-    this.resetHandles();
+    await this.command("resume", { how }, () => {
+      this.paused = undefined;
+      this.resetHandles();
+      respond();
+    });
   }
 
   private frameIndex(frameId: unknown): number | undefined {
@@ -773,7 +817,9 @@ export class LocalDebugSession {
     if (h.kind === "scope") {
       parent = (await this.frameVariables(h.frame))[h.scope] ?? [];
     } else {
-      parent = ((await this.command("expand", { index: h.frame, path: h.node.path, offset: 0 })) as { children?: ValueNode[] }).children ?? [];
+      // a table's rows are named by their number and come in blocks: start at the one asked for
+      const offset = h.node.open === "rows" ? Math.max(0, (Number(name) || 1) - 1) : 0;
+      parent = ((await this.command("expand", { index: h.frame, path: h.node.path, offset })) as { children?: ValueNode[] }).children ?? [];
     }
     const target = parent.find((n) => n.name === name);
     if (!target) {
@@ -784,12 +830,14 @@ export class LocalDebugSession {
     return { value: displayValue(node), ...(node.type ? { type: node.type } : {}) };
   }
 
-  /** The session ends: no breakpoint, no exception stop, the program goes on. */
+  /** The session ends: nothing stops the program any more, and it goes on. */
   private async end(): Promise<void> {
+    this.closed = true;
     if (this.host) {
       const quiet = () => undefined;
-      await this.command("breakpoints", { list: [] }).catch(quiet);
-      await this.command("options", { raise: false }).catch(quiet);
+      for (const { cmd, args } of SILENCE) {
+        await this.command(cmd, args).catch(quiet);
+      }
       if (this.paused) {
         await this.command("resume", { how: "run" }).catch(quiet);
       }

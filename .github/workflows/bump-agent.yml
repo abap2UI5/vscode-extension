@@ -15,7 +15,7 @@
 # A new mcp-server commit that touched none of the vendored files would only
 # move the commit in every header and in source.json; the regenerate step
 # skips that case, so a PR here always carries a change of the client, its
-# parsers or its fixtures. The script also moves the README's link to
+# parsers or its fixtures. The script also moves docs/agents.md's link to
 # mcp-server's docs/agent-snapshot.md to the new commit.
 #
 # A RED gate means the new copy does not fit this repository as it is (an
@@ -46,6 +46,9 @@ on:
 permissions:
   contents: write
   pull-requests: write
+  # the shared workflow's `report` job: an issue for a run that ended
+  # before it could open a pull request
+  issues: write
 
 jobs:
   bump:
@@ -58,7 +61,7 @@ jobs:
       paths: |
         src/vendor/agent
         src/test/fixtures/agent
-        README.md
+        docs/agents.md
       regenerate: |
         set -euo pipefail
         MCP="$RUNNER_TEMP/mcp-server"

@@ -242,13 +242,14 @@ interface PublicAttribute {
  * roundtrip and would be a lie to annotate.
  */
 export function publicAttributes(source: string): PublicAttribute[] {
-  const start = /^\s*PUBLIC\s+SECTION\s*\./im.exec(source);
+  // `[^\S\r\n]*`, not `\s*` - see `bindableAttributes` (contextevents.ts)
+  const start = /^[^\S\r\n]*PUBLIC\s+SECTION\s*\./im.exec(source);
   if (!start) {
     return [];
   }
   const from = start.index + start[0].length;
   const rest = source.slice(from);
-  const end = /^\s*(?:PROTECTED\s+SECTION|PRIVATE\s+SECTION)\s*\.|^\s*ENDCLASS\s*\./im.exec(rest);
+  const end = /^[^\S\r\n]*(?:PROTECTED\s+SECTION|PRIVATE\s+SECTION)\s*\.|^[^\S\r\n]*ENDCLASS\s*\./im.exec(rest);
   const section = rest.slice(0, end ? end.index : rest.length);
   const out: PublicAttribute[] = [];
   /*

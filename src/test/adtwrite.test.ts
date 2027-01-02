@@ -411,3 +411,32 @@ test("a connection loss on the second part reports the first write and releases 
   assert.match(result.reason, /offline.*Confirmed writes: main.*implementations/);
   assert.ok(sys.calls().includes(`POST ${META}?UNLOCK`));
 });
+
+test("a lock that could not be released is said, whether or not something was written", async () => {
+  const gone = () => {
+    throw new Error("ECONNREFUSED");
+  };
+  const unreachable = {
+    [`POST ${META}?UNLOCK`]: gone,
+    ["GET /sap/bc/adt/compatibility/graph"]: gone,
+  };
+  const before = await pushClass(push({ main: LOCAL_MAIN_NEW }), system({
+    ...unreachable,
+    [`PUT ${META}/source/main`]: gone,
+  }).deps());
+  assert.equal(before.outcome, "failed");
+  assert.match("reason" in before ? before.reason : "", /ECONNREFUSED.*lock on ZCL_DEMO_APP could not be released.*SM12/);
+
+  const between = await pushClass(push({ main: LOCAL_MAIN_NEW, implementations: "* new" }), system({
+    ...unreachable,
+    [`PUT ${META}/includes/implementations`]: gone,
+  }).deps());
+  assert.match("reason" in between ? between.reason : "", /could not be released.*Confirmed writes: main/);
+
+  // the unlock refused but the session ended: the lock went with it
+  const ended = await pushClass(push({ main: LOCAL_MAIN_NEW }), system({
+    [`PUT ${META}/source/main`]: () => answer(500),
+    [`POST ${META}?UNLOCK`]: () => answer(400),
+  }).deps());
+  assert.doesNotMatch("reason" in ended ? ended.reason : "", /could not be released/);
+});

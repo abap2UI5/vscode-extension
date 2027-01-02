@@ -1,7 +1,8 @@
 import * as vscode from "vscode";
 import { createNonce, LANGUAGES, previewHtml, THEMES, welcomeHtml } from "./webview";
 import { AppTarget, loadMessage, modelRootsOfSource } from "./previewcore";
-import { classNameOf, errorTokens } from "./abap";
+import { LOCAL_SYSTEM_NAME } from "./systems";
+import { classNameOf, errorTokens, isShadowScheme, isStoredExample } from "./abap";
 import { proxiedUrl, withParams } from "./urls";
 import { redact } from "./report";
 import { abapNsMap, viewOutline } from "./context";
@@ -20,11 +21,31 @@ import {
  * `Session` - this module is the VS Code plumbing around it.
  */
 
+/**
+ * "Open in Browser" for the shown app. Not for an app on the local backend:
+ * that host answers only requests carrying its token (`localbackend.ts`),
+ * which the auth proxy adds and a browser does not - the page it opened was
+ * a bare "not found", every time.
+ */
+export function openTargetExternally(target: AppTarget): void {
+  if (target.system === LOCAL_SYSTEM_NAME) {
+    void vscode.window.showInformationMessage(
+      "abap2UI5: an app on the local backend runs in the embedded preview only - " +
+        "the local host answers no browser. Select a system to open the app in your browser."
+    );
+    return;
+  }
+  void vscode.env.openExternal(vscode.Uri.parse(target.externalUrl));
+}
+
 /** The open ABAP documents, narrowed to one class when a name is given. */
 export function openAbapDocs(className?: string): vscode.TextDocument[] {
   return vscode.workspace.textDocuments.filter(
     (doc) =>
       (doc.languageId === "abap" || /\.abap$/i.test(doc.fileName)) &&
+      // not the copy a diff or the timeline shows: callers take the first
+      // match, and an inspect click landed in the read-only HEAD revision
+      (!isShadowScheme(doc.uri.scheme) || isStoredExample(doc.uri)) &&
       (!className || classNameOf(doc.getText(), doc.fileName) === className)
   );
 }
@@ -548,7 +569,7 @@ export function handleWebviewMessage(
     return;
   }
   if (message?.type === "openExternal" && target) {
-    void vscode.env.openExternal(vscode.Uri.parse(target.externalUrl));
+    openTargetExternally(target);
     return;
   }
   // A runtime error the app reported through the hook the proxy plants: the

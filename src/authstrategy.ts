@@ -16,6 +16,9 @@
 export interface UnauthorizedAnswer {
   /** The system's `WWW-Authenticate` header, verbatim, when it sent one. */
   authenticate?: string;
+  /** The `Authorization` the answered request went out with, when it had one:
+   *  a logon that renews itself may have moved on since. */
+  sent?: string;
   /** The `Location` header of a redirect, verbatim (the SYSTEM's, not rebased). */
   location?: string;
   /** The answer's `Content-Type`. */

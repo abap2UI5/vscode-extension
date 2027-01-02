@@ -224,6 +224,29 @@ export class BrowserSession {
 /** The browser logons of this window, per origin - memory only. */
 export class BrowserSessions {
   readonly #byOrigin = new Map<string, BrowserSession>();
+  readonly #pending = new Map<string, Promise<BrowserSession | undefined>>();
+
+  /** Runs `logOn` for `origin` and keeps the session it brings - one browser
+   *  per origin at a time: a second F9 while the window is open waits for
+   *  that logon instead of opening another window. */
+  logOn(
+    origin: string,
+    logOn: () => Promise<BrowserSession | undefined>
+  ): Promise<BrowserSession | undefined> {
+    let pending = this.#pending.get(origin);
+    if (!pending) {
+      pending = logOn()
+        .then((session) => {
+          if (session) {
+            this.set(origin, session);
+          }
+          return session;
+        })
+        .finally(() => this.#pending.delete(origin));
+      this.#pending.set(origin, pending);
+    }
+    return pending;
+  }
 
   /** The live session of `origin`; an expired one counts as none. */
   get(origin: string): BrowserSession | undefined {

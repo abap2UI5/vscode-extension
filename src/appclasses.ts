@@ -11,8 +11,9 @@ import {
 } from "./appindex";
 import {
   abapSources,
+  classSources,
   invalidateAbapSource,
-  isAbapDocument,
+  isAbapClassDocument,
   onDidChangeAbapSources,
   readAbapSource,
   watchAbapSources,
@@ -126,7 +127,7 @@ function docEntry(doc: vscode.TextDocument): AppClassEntry {
 function openDocuments(into: Map<string, AppClassEntry>): Map<string, string> {
   const contributed = new Map<string, string>();
   for (const doc of vscode.workspace.textDocuments) {
-    if (!isAbapDocument(doc)) {
+    if (!isAbapClassDocument(doc)) {
       continue;
     }
     const entry = docEntry(doc);
@@ -170,7 +171,7 @@ async function rebuildOnce(): Promise<boolean> {
   let sources: Awaited<ReturnType<typeof abapSources>> = [];
   try {
     // every class: a subclass beyond a cap would be "not an app" (see UNCAPPED)
-    sources = await abapSources(UNCAPPED);
+    sources = classSources(await abapSources(UNCAPPED));
   } catch {
     // a workspace that cannot be globbed still has its open documents
   }
@@ -274,7 +275,7 @@ async function flushPendingFiles(): Promise<void> {
     return;
   }
   const open = new Set(
-    vscode.workspace.textDocuments.filter(isAbapDocument).map((d) => d.uri.toString())
+    vscode.workspace.textDocuments.filter(isAbapClassDocument).map((d) => d.uri.toString())
   );
   let moved = false;
   await Promise.all(
@@ -439,7 +440,7 @@ export function registerAppClasses(context: vscode.ExtensionContext): void {
     // place - or, for the first ABAP document the window shows, starts the
     // index (whose open-documents pass covers it)
     vscode.workspace.onDidSaveTextDocument((doc) => {
-      if (isAbapDocument(doc)) {
+      if (isAbapClassDocument(doc)) {
         invalidateAbapSource(doc.uri);
         if (started) {
           updateFromDocument(doc);
@@ -449,7 +450,7 @@ export function registerAppClasses(context: vscode.ExtensionContext): void {
       }
     }),
     vscode.workspace.onDidOpenTextDocument((doc) => {
-      if (isAbapDocument(doc)) {
+      if (isAbapClassDocument(doc)) {
         if (started) {
           updateFromDocument(doc);
         } else {
@@ -461,7 +462,7 @@ export function registerAppClasses(context: vscode.ExtensionContext): void {
     // entry goes at once; a file on disk keeps its entry (the index read it
     // from there), a class only its editor contributed goes with it
     vscode.workspace.onDidCloseTextDocument((doc) => {
-      if (isAbapDocument(doc)) {
+      if (isAbapClassDocument(doc)) {
         const memo = docNames.get(doc);
         if (memo && openByName.get(memo.entry.name) === doc) {
           openByName.delete(memo.entry.name);
@@ -486,7 +487,7 @@ export function registerAppClasses(context: vscode.ExtensionContext): void {
     vscode.workspace.onDidChangeWorkspaceFolders(() => schedule(true))
   );
   // an ABAP document already open at activation is the first one shown
-  if (vscode.workspace.textDocuments.some(isAbapDocument)) {
+  if (vscode.workspace.textDocuments.some(isAbapClassDocument)) {
     ensureStarted();
   }
 }

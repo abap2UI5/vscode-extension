@@ -237,6 +237,61 @@ export async function handleMcpBatch(
 }
 
 // ---------------------------------------------------------------------------
+// The answer on the wire
+// ---------------------------------------------------------------------------
+
+/** How often a pending answer shows a sign of life. Node's `fetch` gives up
+ *  on an answer whose headers, or next bytes, take 300 s. */
+export const KEEP_ALIVE_MS = 60_000;
+
+/** The slice of `http.ServerResponse` an answer is written with. */
+export interface AnswerStream {
+  headersSent: boolean;
+  writeHead(status: number, headers?: Record<string, string>): unknown;
+  write(chunk: string): unknown;
+  end(chunk?: string): unknown;
+}
+
+/**
+ * Writes the answer of `work` - 202 without a body when there is none.
+ *
+ * A tool may take longer than a client waits for the first byte: a first
+ * unit-test run clones and builds the framework (up to 30 minutes), a push
+ * of several classes asks the user about each. The client then reported a
+ * failed call while the run went on. So a pending answer starts with the
+ * headers and a blank per interval - whitespace in front of a JSON text is
+ * part of the grammar (RFC 8259), every parser skips it.
+ */
+export async function writeAnswer(
+  res: AnswerStream,
+  work: Promise<object | undefined>,
+  intervalMs = KEEP_ALIVE_MS
+): Promise<void> {
+  const json = { "content-type": "application/json" };
+  const timer = setInterval(() => {
+    if (!res.headersSent) {
+      res.writeHead(200, json);
+    }
+    res.write(" ");
+  }, intervalMs);
+  let answer: object | undefined;
+  try {
+    answer = await work;
+  } finally {
+    clearInterval(timer);
+  }
+  if (!res.headersSent) {
+    if (!answer) {
+      res.writeHead(202);
+      res.end();
+      return;
+    }
+    res.writeHead(200, json);
+  }
+  res.end(answer ? JSON.stringify(answer) : undefined);
+}
+
+// ---------------------------------------------------------------------------
 // The HTTP front door
 // ---------------------------------------------------------------------------
 

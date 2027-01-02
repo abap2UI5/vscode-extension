@@ -57,6 +57,9 @@ export interface ReportInput {
     logon?: Array<{ name: string; auth: string }>;
     /** The mechanism the running proxy logs on with. */
     proxyLogon?: string;
+    /** The hostnames this window knows - never shown, taken OUT of the
+     *  report wherever they stand without a url around them. */
+    hosts?: readonly string[];
   };
   /** Other extensions that matter here - the ADT ones above all. */
   relatedExtensions: string[];
@@ -176,6 +179,37 @@ export function redact(text: string): string {
         /(\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?\/)[0-9a-f]{32}\b/gi,
         "$1<token>"
       )
+  );
+}
+
+/**
+ * The known hostnames of a text, blanked where no url gives them away. An
+ * unnamed system is called by its host (`shortUrl`), so the log lines and the
+ * "active" cell carry it bare - and so does `getaddrinfo ENOTFOUND <host>`.
+ * A host without a dot (`dev`, `sap`) is taken out as a url writes it, in
+ * lower case: in any spelling it would take "no SAP system" and the system
+ * named DEV with it.
+ */
+export function redactHosts(text: string, hosts: readonly string[]): string {
+  const names = [...new Set(hosts.map((host) => host.toLowerCase()))]
+    .filter((host) => host && !/^(127\.0\.0\.1|localhost|\[::1\])$/.test(host))
+    .sort((a, b) => b.length - a.length);
+  const blank = (from: string, hostsIn: readonly string[], flags: string): string =>
+    hostsIn.length
+      ? from.replace(
+          new RegExp(
+            `(?<![\\w/-])(?<!\\w\\.)(?:${hostsIn
+              .map((host) => host.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+              .join("|")})(?![\\w-]|\\.\\w)`,
+            flags
+          ),
+          "<host>"
+        )
+      : from;
+  return blank(
+    blank(text, names.filter((host) => host.includes(".")), "gi"),
+    names.filter((host) => !host.includes(".")),
+    "g"
   );
 }
 
@@ -325,5 +359,5 @@ export function buildReport(input: ReportInput): string {
   out.push(...(input.recentLog.length ? input.recentLog : ["(nothing logged yet)"]));
   out.push("```");
 
-  return redact(out.join("\n")) + "\n";
+  return redactHosts(redact(out.join("\n")), input.systems.hosts ?? []) + "\n";
 }

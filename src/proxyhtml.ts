@@ -245,16 +245,45 @@ export function allowFraming(html: string): string {
   return html.replace(FRAME_OPTIONS_ATTR, '$1"allow"');
 }
 
-export function injectRuntimeHook(html: string): string {
-  const head = /<head[^>]*>/i.exec(html);
-  if (head) {
-    const at = head.index + head[0].length;
-    return html.slice(0, at) + RUNTIME_HOOK + html.slice(at);
+/** The page with its comments blanked, so every position stays. Walked rather
+ *  than matched: a pattern reads on to the end of the page again from every
+ *  `<!--` that is never closed. */
+function withoutComments(html: string): string {
+  let out = "";
+  let at = 0;
+  for (;;) {
+    const open = html.indexOf("<!--", at);
+    const close = open < 0 ? -1 : html.indexOf("-->", open + 4);
+    if (close < 0) {
+      return out + html.slice(at);
+    }
+    out += html.slice(at, open) + " ".repeat(close + 3 - open);
+    at = close + 3;
   }
-  const root = /<html[^>]*>/i.exec(html);
-  if (root) {
-    const at = root.index + root[0].length;
-    return html.slice(0, at) + RUNTIME_HOOK + html.slice(at);
+}
+
+/**
+ * The offset behind the first `tag…>` - or 0 when there is none. Found in two
+ * steps rather than by `/<head[^>]*>/`: that one reads on to the end of the
+ * page again from every `<head` no `>` follows, which on a document near
+ * `INJECT_MAX_BYTES` held the extension host for minutes.
+ */
+function tagEnd(html: string, tag: RegExp): number {
+  const open = html.search(tag);
+  return open < 0 ? 0 : html.indexOf(">", open) + 1;
+}
+
+export function injectRuntimeHook(html: string): string {
+  // Looked for outside comments and as whole tag names: a `<head>` inside a
+  // comment would take the hook with it, and in a page that leaves the
+  // optional tag out `<head` used to match `<header>` - far behind the
+  // bootstrap the hook has to precede.
+  const markup = withoutComments(html);
+  for (const tag of [/<head(?![\w:-])/i, /<html(?![\w:-])/i]) {
+    const at = tagEnd(markup, tag);
+    if (at > 0) {
+      return html.slice(0, at) + RUNTIME_HOOK + html.slice(at);
+    }
   }
   if (/^\s*(<!doctype|<)/i.test(html)) {
     return RUNTIME_HOOK + html;

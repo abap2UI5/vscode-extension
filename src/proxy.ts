@@ -15,7 +15,7 @@ import {
 } from "./certtrust";
 import { rebasedLocation } from "./urls";
 import { clientCertificateRefusal } from "./clientcert";
-import { BodyTap, RoundtripBuffer } from "./roundtrips";
+import { BodyTap, decodeContent, RoundtripBuffer } from "./roundtrips";
 import {
   AuthStrategy,
   BASIC_TEXTS,
@@ -400,19 +400,39 @@ export class SapProxy {
 
   /**
    * What a 401 from the system does to the breaker - the strategy's answer:
-   * `"rejected"` trips `authRejected`, `"expired"` trips `authExpired`. A
-   * proxy stopped while the request was under way has no strategy left; the
-   * answer then counts as rejected, as it always did. True when the logon
-   * EXPIRED (for the report).
+   * `"rejected"` trips `authRejected`, `"expired"` trips `authExpired`. Only
+   * for an answer to the CURRENT logon (`superseded`): a late one is about a
+   * logon nobody uses any more. True when the logon EXPIRED (for the report).
    */
-  private tripBy401(authenticate: string | undefined): boolean {
-    const verdict = this.auth ? this.auth.onUnauthorized({ authenticate }) : "rejected";
+  private tripBy401(
+    auth: AuthStrategy | undefined,
+    authenticate: string | undefined,
+    sent: http.OutgoingHttpHeader | undefined
+  ): boolean {
+    if (!auth || this.superseded(auth)) {
+      return false;
+    }
+    const verdict = auth.onUnauthorized({
+      authenticate,
+      ...(sent ? { sent: String(sent) } : {}),
+    });
     if (verdict === "rejected") {
       this.authRejected = true;
     } else if (verdict === "expired") {
       this.authExpired = true;
     }
     return verdict === "expired";
+  }
+
+  /**
+   * Whether the logon a request was sent with has been replaced since - by
+   * re-entered credentials, or by a switch of system. A page sends dozens of
+   * requests at once and a rejection may take seconds: one that arrived after
+   * the new logon was handed in stopped THAT one, and asked the user for
+   * the credentials they had just entered.
+   */
+  private superseded(auth: AuthStrategy | undefined): boolean {
+    return this.auth !== auth;
   }
 
   /** Whether a non-401 answer means the logon ran out (`classifyAnswer`) -
@@ -721,8 +741,8 @@ export class SapProxy {
         if (err instanceof InteractiveLogonRequired && !options.background) {
           if (this.auth === auth) {
             this.authExpired = true;
+            this.onResponse?.({ status: 401, path, expired: true, reason: err.message });
           }
-          this.onResponse?.({ status: 401, path, expired: true, reason: err.message });
         }
         throw err;
       }
@@ -740,6 +760,7 @@ export class SapProxy {
     const mod = isHttps ? https : http;
     const stance = this.tlsStance(target);
     const cookie = mergeCookies(undefined, auth.requestCookies?.());
+    const logon = auth.requestHeaders();
 
     return new Promise((resolve, reject) => {
       const req = mod.request(
@@ -750,7 +771,7 @@ export class SapProxy {
           method: "GET",
           path,
           headers: {
-            ...auth.requestHeaders(),
+            ...logon,
             ...(cookie ? { cookie } : {}),
             accept,
           },
@@ -774,8 +795,12 @@ export class SapProxy {
             const authenticate = headerValue(res.headers["www-authenticate"]);
             // a sliding session renews here too
             this.withoutOwnCookies(res.headers["set-cookie"], auth);
-            if ((status === 401 || status === 403) && !options.background) {
-              const expired = status === 401 && this.tripBy401(authenticate);
+            if (
+              (status === 401 || status === 403) &&
+              !options.background &&
+              !this.superseded(auth)
+            ) {
+              const expired = status === 401 && this.tripBy401(auth, authenticate, logon.authorization);
               this.onResponse?.({
                 status,
                 path,
@@ -795,7 +820,9 @@ export class SapProxy {
             ) {
               // a redirect to the identity provider or a logon form is no
               // answer to hand on as if it were the one asked for
-              this.onResponse?.({ status, path, expired: true });
+              if (!this.superseded(auth)) {
+                this.onResponse?.({ status, path, expired: true });
+              }
               reject(new Error((auth.texts ?? BASIC_TEXTS).expired.error));
               return;
             }
@@ -954,8 +981,22 @@ export class SapProxy {
     // The request body is not read before forward( ) attaches its listeners,
     // so it waits, buffered, while the strategy renews its logon.
     const token = this.token;
+    const arrivedAt = Date.now();
     auth.prepare().then(
       () => {
+        if (res.destroyed) {
+          // the client left meanwhile (a reload): its "close" is over, so
+          // nothing would cancel the forwarded request any more - it held a
+          // connection to the system until the forward timeout
+          this.onTraffic?.({
+            method: String(req.method ?? "GET"),
+            path,
+            status: 0,
+            durationMs: Date.now() - arrivedAt,
+            bytes: 0,
+          });
+          return;
+        }
         if (this.token !== token || this.auth !== auth) {
           // stopped or switched while preparing - nothing to forward with
           res.writeHead(502, { "content-type": "text/plain; charset=utf-8" });
@@ -976,8 +1017,8 @@ export class SapProxy {
         if (err instanceof InteractiveLogonRequired) {
           if (this.auth === auth) {
             this.authExpired = true;
+            this.onResponse?.({ status: 401, path, expired: true, reason: err.message });
           }
-          this.onResponse?.({ status: 401, path, expired: true, reason: err.message });
           this.answerLocally(req, res, path, (auth.texts ?? BASIC_TEXTS).expired.page);
           return;
         }
@@ -1073,7 +1114,13 @@ export class SapProxy {
       (/text\/html/i.test(String(req.headers.accept ?? "")) ||
         req.headers["sec-fetch-dest"] === "document" ||
         req.headers["sec-fetch-dest"] === "iframe");
-    if (expectsHtml) {
+    // HTML the app fetches itself (jQuery's dataType "html" sends the same
+    // `Accept`) is its data, no document: the hook inside a fragment ran once
+    // more when the app inserted it. A browser says which of the two it is;
+    // `Accept` decides only for a client that does not.
+    const dest = headerValue(req.headers["sec-fetch-dest"]);
+    const plantsHook = expectsHtml && (!dest || /^(document|iframe|frame)$/.test(dest));
+    if (plantsHook) {
       headers["accept-encoding"] = "identity";
     }
 
@@ -1116,7 +1163,9 @@ export class SapProxy {
         })
       ) {
         proxyRes.resume();
-        this.onResponse?.({ status, path: reportedPath, expired: true });
+        if (!this.superseded(auth)) {
+          this.onResponse?.({ status, path: reportedPath, expired: true });
+        }
         trafficLogged = true;
         this.answerLocally(req, res, reportedPath, (auth?.texts ?? BASIC_TEXTS).expired.page);
         return;
@@ -1128,10 +1177,23 @@ export class SapProxy {
         // anything. A 401 also stops the burst of retries (`authRejected`).
         const expired =
           status === 401 &&
-          this.tripBy401(headerValue(proxyRes.headers["www-authenticate"]));
+          this.tripBy401(
+            auth,
+            headerValue(proxyRes.headers["www-authenticate"]),
+            headers.authorization
+          );
+        const current = !this.superseded(auth);
+        // a compressed page is collected and undone at the end - read as it
+        // came, the "reason" in the log and in the message was its gzip bytes
+        const encoding = headerValue(proxyRes.headers["content-encoding"]);
+        const packed = encoding ? new BodyTap() : undefined;
         let sniff = "";
         const sniffDecoder = new StringDecoder("utf8");
         proxyRes.on("data", (chunk: Buffer) => {
+          if (packed) {
+            packed.push(chunk);
+            return;
+          }
           const wanted = REJECTION_SNIFF_BYTES - sniff.length;
           if (wanted > 0) {
             // sliced, and through a decoder: a chunk boundary inside a
@@ -1141,10 +1203,17 @@ export class SapProxy {
         });
         let reported = false;
         const reportRejection = () => {
-          if (reported) {
+          if (reported || !current) {
             return;
           }
           reported = true;
+          if (packed) {
+            const body = decodeContent(packed.take(), encoding ?? "");
+            sniff =
+              "bytes" in body
+                ? body.bytes.subarray(0, REJECTION_SNIFF_BYTES).toString("utf8")
+                : "";
+          }
           this.onResponse?.({
             status,
             path: reportedPath,
@@ -1275,7 +1344,7 @@ export class SapProxy {
       // body is streamed through untouched.
       const contentType = String(proxyRes.headers["content-type"] ?? "");
       const injectable =
-        expectsHtml &&
+        plantsHook &&
         /text\/html/i.test(contentType) &&
         !proxyRes.headers["content-encoding"] &&
         (proxyRes.statusCode ?? 0) !== 304;
@@ -1404,6 +1473,14 @@ export class SapProxy {
       socket.destroy();
       return;
     }
+    // Tracked from here on, not from the 101: an upgraded socket no longer
+    // belongs to the http server (see `tunnels`), and neither does one whose
+    // upgrade is still pending - `close( )` waits for it all the same, so a
+    // stop( ) during a pending upgrade, or during the renewal of the logon in
+    // front of it, used to hang on it.
+    this.tunnels.add(socket);
+    socket.on("close", () => this.tunnels.delete(socket));
+    socket.on("error", () => socket.destroy());
     const auth = this.auth;
     if (!auth?.prepare) {
       this.forwardUpgrade(req, socket, head, path);
@@ -1412,7 +1489,12 @@ export class SapProxy {
     const token = this.token;
     auth.prepare().then(
       () => {
-        if (this.token !== token || this.auth !== auth || this.breaker()) {
+        if (
+          socket.destroyed ||
+          this.token !== token ||
+          this.auth !== auth ||
+          this.breaker()
+        ) {
           socket.destroy();
           return;
         }
@@ -1445,13 +1527,6 @@ export class SapProxy {
     const headers = this.prepareForwardHeaders(req.headers, target, this.origin, {
       stripHopByHop: false,
     });
-
-    // Tracked from here on, not from the 101: an upgraded socket no longer
-    // belongs to the http server (see `tunnels`), and neither does one whose
-    // upgrade is still pending - `close( )` waits for it all the same, so a
-    // stop( ) during a pending upgrade used to hang on it forever.
-    this.tunnels.add(socket);
-    socket.on("close", () => this.tunnels.delete(socket));
 
     const stance = this.tlsStance(target);
     const proxyReq = mod.request({
@@ -1565,19 +1640,25 @@ export class SapProxy {
       const status = proxyRes.statusCode ?? 502;
       const expired =
         status === 401
-          ? this.tripBy401(headerValue(proxyRes.headers["www-authenticate"]))
+          ? this.tripBy401(
+            auth,
+            headerValue(proxyRes.headers["www-authenticate"]),
+            headers.authorization
+          )
           : this.expiredBy(auth, {
               status,
               location: headerValue(proxyRes.headers.location),
               contentType: headerValue(proxyRes.headers["content-type"]),
               expectsData: true,
             });
-      this.onResponse?.({
-        status,
-        path,
-        authenticate: headerValue(proxyRes.headers["www-authenticate"]),
-        ...(expired ? { expired } : {}),
-      });
+      if (!this.superseded(auth)) {
+        this.onResponse?.({
+          status,
+          path,
+          authenticate: headerValue(proxyRes.headers["www-authenticate"]),
+          ...(expired ? { expired } : {}),
+        });
+      }
       // Ended AND destroyed once the refusal is out: nothing reads this socket
       // any more, and a WebSocket client has its first frame ready to send -
       // unread bytes keep a half-open socket from ever closing, and

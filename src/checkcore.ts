@@ -163,46 +163,10 @@ export interface CheckerCommand {
   installed: boolean;
 }
 
-/**
- * A configured command line into program and arguments, honouring quotes.
- * Splitting on whitespace alone made every path with a space in it
- * unusable - `"C:\Program Files\nodejs\node.exe" cli.mjs` is the normal
- * shape of this setting on Windows, and it arrived as four broken pieces.
- */
-export function splitCommandLine(line: string): string[] {
-  const parts: string[] = [];
-  let current = "";
-  let quote: '"' | "'" | undefined;
-  let started = false;
-  for (const ch of line.trim()) {
-    if (quote) {
-      if (ch === quote) {
-        quote = undefined;
-      } else {
-        current += ch;
-      }
-      continue;
-    }
-    if (ch === '"' || ch === "'") {
-      quote = ch;
-      started = true; // `""` is an argument, empty as it is
-      continue;
-    }
-    if (/\s/.test(ch)) {
-      if (current || started) {
-        parts.push(current);
-        current = "";
-        started = false;
-      }
-      continue;
-    }
-    current += ch;
-  }
-  if (current || started) {
-    parts.push(current);
-  }
-  return parts;
-}
+// `splitCommandLine` lives in `commandline.ts` - a leaf the entry bundle can
+// take without the linter this module imports.
+export { splitCommandLine } from "./commandline";
+import { splitCommandLine } from "./commandline";
 
 /**
  * One argument as the platform's shell swallows it. On Windows the checker is
@@ -819,6 +783,10 @@ export interface BundleTrustInput {
   published?: string;
   /** The digest remembered for this url from an earlier verified install. */
   remembered?: string;
+  /** The digest this BUILD records for the per-commit bundle
+   *  (`linterRelease.bundleSha256`, reviewed in the bump's pull request and
+   *  shipped inside the extension). Never set for the rolling tag. */
+  pinned?: string;
   /** True for the ROLLING tag, which is republished on every linter merge -
    *  a changed digest there is expected, not an alarm. */
   rolling: boolean;
@@ -827,13 +795,13 @@ export interface BundleTrustInput {
 export type BundleTrustDecision =
   | {
       accept: true;
-      reason: "published-match" | "first-install" | "unchanged" | "rolling-moved";
+      reason: "pinned-match" | "published-match" | "first-install" | "unchanged" | "rolling-moved";
       /** What the log says about the decision. */
       log: string;
     }
   | {
       accept: false;
-      reason: "published-mismatch" | "immutable-moved";
+      reason: "pinned-mismatch" | "published-mismatch" | "immutable-moved";
       /** Why nothing was installed - shown to the user. */
       message: string;
     };
@@ -848,8 +816,13 @@ const shortDigest = (hex: string): string => hex.slice(0, 12);
  * every machine that installs the gate. Pinning the URL to a per-commit tag
  * pins WHICH asset, not WHAT IS IN IT.
  *
- * Two checks:
+ * Three checks:
  *
+ * 0. The digest the build itself carries, for the per-commit url. It came
+ *    into the repository with the linter bump, was reviewed there, and
+ *    ships inside the extension - so it does not sit beside the bundle, and
+ *    replacing the release asset does not move it. With it a FIRST install
+ *    is checked too; it is the strongest word and is asked first.
  * 1. Trust-on-first-use, per url. A per-commit tag is supposed to be
  *    IMMUTABLE, so the same url answering with different bytes than last time
  *    is precisely the signal worth stopping on - it cannot happen by accident,
@@ -860,8 +833,9 @@ const shortDigest = (hex: string): string => hex.slice(0, 12);
  *    by design, it is the only check there is. (It does not publish one
  *    today; this closes the gap the moment it does, with no release here.)
  *
- * Neither protects a first install against a bundle that was already
- * tampered with; say so rather than implying otherwise.
+ * Without the build's digest (the rolling tag, a dev build, a record that
+ * lags) neither of the last two protects a first install against a bundle
+ * that was already tampered with; say so rather than implying otherwise.
  *
  * The decision is a pure function because it IS the security policy - the
  * download, the global state and the progress notification around it are
@@ -869,7 +843,25 @@ const shortDigest = (hex: string): string => hex.slice(0, 12);
  * nothing tests.
  */
 export function bundleTrust(input: BundleTrustInput): BundleTrustDecision {
-  const { actual, published, remembered, rolling } = input;
+  const { actual, published, remembered, rolling, pinned } = input;
+  if (!rolling && pinned) {
+    if (pinned !== actual) {
+      return {
+        accept: false,
+        reason: "pinned-mismatch",
+        message:
+          "bundle is not the one this version of the extension was built against: " +
+          `expected sha256 ${shortDigest(pinned)}…, the download hashes to ${shortDigest(actual)}…. ` +
+          "That URL names one immutable linter commit, so its content should never differ. " +
+          "Nothing was installed.",
+      };
+    }
+    return {
+      accept: true,
+      reason: "pinned-match",
+      log: `render-gate: bundle sha256 ${shortDigest(actual)}… is the one this build records`,
+    };
+  }
   /* The immutable url's remembered digest is checked FIRST. The `.sha256`
    * sibling is fetched from the same release as the bundle, so whoever can
    * replace the one asset can replace the other, and a published checksum

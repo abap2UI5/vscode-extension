@@ -142,7 +142,10 @@ export function registerAppView(context: vscode.ExtensionContext): void {
         }
       },
     },
-    vscode.window.createTreeView("abap2ui5.workspaceApps", { treeDataProvider: provider }),
+    // ONE list, in the abap2UI5 activity bar. There used to be two views on
+    // this provider - "abap2UI5 Apps" in the Explorer and "Workspace Apps"
+    // in the activity bar - showing the same classes, and only the former
+    // had the run / preview / check menus.
     vscode.window.createTreeView("abap2ui5.apps", { treeDataProvider: provider }),
     // every change of the index: a rebuild in the background (a subclass of
     // a base class it did not know before is an app now), a saved class

@@ -1,5 +1,5 @@
 /*
- * Renders the settings reference in README.md from the one authoritative
+ * Renders the settings reference in docs/settings.md from the one authoritative
  * source - `contributes.configuration` in package.json.
  *
  * Same lifecycle as the snapshot generators in this directory, minus the
@@ -15,7 +15,10 @@ import { fileURLToPath } from "url";
 import { invokedDirectly, parseArgs } from "./lib/snapshot.mjs";
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
-const README = path.join(ROOT, "README.md");
+/** Where the reference lives: a page of its own, so the README (the
+ *  Marketplace page) stays short. */
+export const TARGET = "docs/settings.md";
+const README = path.join(ROOT, ...TARGET.split("/"));
 
 export const BEGIN_MARK = "<!-- BEGIN GENERATED SETTINGS (npm run settings) -->";
 export const END_MARK = "<!-- END GENERATED SETTINGS -->";
@@ -49,14 +52,31 @@ export function defaultOf(property) {
     : "";
 }
 
-/** The generated section body: one table row per setting, in manifest order
- *  (the manifest groups related settings already). */
+/** The settings sections of a manifest, in the order the Settings editor
+ *  shows them (`order`, then declaration). `contributes.configuration` is
+ *  one object or an array of titled sections - `src/manifestsettings.ts` is
+ *  the same rule for the extension and its tests. */
+export function settingsSections(manifest) {
+  const configuration = manifest.contributes?.configuration;
+  const sections = Array.isArray(configuration) ? configuration : configuration ? [configuration] : [];
+  return sections
+    .map((section, index) => ({ section, index }))
+    .sort((a, b) => (a.section.order ?? 0) - (b.section.order ?? 0) || a.index - b.index)
+    .map(({ section }) => section);
+}
+
+/** The generated section body: one table row per setting, under its
+ *  section's title, in the order the Settings editor shows them. */
 export function renderSettings(manifest) {
-  const properties = manifest.contributes?.configuration?.properties ?? {};
-  const rows = Object.entries(properties).map(
-    ([id, property]) =>
-      `| \`${id}\` | ${defaultOf(property)} | ${summaryOf(property)} |`
-  );
+  const sections = settingsSections(manifest);
+  const titled = sections.length > 1;
+  const rows = sections.flatMap((section) => [
+    ...(titled ? [`| **${section.title ?? ""}** | | |`] : []),
+    ...Object.entries(section.properties ?? {}).map(
+      ([id, property]) =>
+        `| \`${id}\` | ${defaultOf(property)} | ${summaryOf(property)} |`
+    ),
+  ]);
   return [
     "| Setting | Default | Description |",
     "| --- | --- | --- |",
@@ -71,7 +91,7 @@ export function updatedReadme(readme, section) {
   const end = readme.indexOf(END_MARK);
   if (begin < 0 || end < 0 || end < begin) {
     throw new Error(
-      `README.md is missing the ${BEGIN_MARK} / ${END_MARK} markers`
+      `${TARGET} is missing the ${BEGIN_MARK} / ${END_MARK} markers`
     );
   }
   return (
@@ -100,21 +120,21 @@ function main() {
   if (check) {
     if (readme !== next) {
       console.error(
-        "generate-settings: STALE - the settings reference in README.md no " +
+        "generate-settings: STALE - the settings reference in " + TARGET + " no " +
           "longer matches contributes.configuration. " +
-          "Run `npm run settings` and commit the README."
+          "Run `npm run settings` and commit the page."
       );
       process.exit(1);
     }
-    console.log("generate-settings: README.md is up to date");
+    console.log(`generate-settings: ${TARGET} is up to date`);
     return;
   }
   if (readme === next) {
-    console.log("generate-settings: README.md already up to date");
+    console.log(`generate-settings: ${TARGET} already up to date`);
     return;
   }
   fs.writeFileSync(README, eol === "\n" ? next : next.replace(/\n/g, eol));
-  console.log("generate-settings: wrote the settings reference into README.md");
+  console.log(`generate-settings: wrote the settings reference into ${TARGET}`);
 }
 
 if (invokedDirectly(import.meta.url)) {

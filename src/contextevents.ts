@@ -144,12 +144,15 @@ export interface BindableAttribute {
  */
 export function bindableAttributes(source: string): BindableAttribute[] {
   const code = blankNonCode(source);
-  const start = /^\s*PUBLIC\s+SECTION\s*\./im.exec(code);
+  // `[^\S\r\n]*`, not `\s*`: a comment block is blank lines in `code`, and
+  // `^\s*` runs to the end of them again from every single one - 2,000
+  // commented-out lines cost 100 ms per regex, on the completion path
+  const start = /^[^\S\r\n]*PUBLIC\s+SECTION\s*\./im.exec(code);
   if (!start) {
     return [];
   }
   const from = start.index + start[0].length;
-  const end = /^\s*(?:PROTECTED\s+SECTION|PRIVATE\s+SECTION|ENDCLASS)\s*\./im.exec(
+  const end = /^[^\S\r\n]*(?:PROTECTED\s+SECTION|PRIVATE\s+SECTION|ENDCLASS)\s*\./im.exec(
     code.slice(from)
   );
   const section = source.slice(from, end ? from + end.index : source.length);

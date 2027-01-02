@@ -27,6 +27,9 @@ Module._load = function (request: string, ...rest: unknown[]) {
 };
 
 const {
+  chosenSystem,
+  completeCredentials,
+  effectiveSystems,
   enteredUser,
   keysFor,
   legacyAdoption,
@@ -94,6 +97,52 @@ test("two profiles configured with one name are numbered, not merged", () => {
     ["https://a/{class}", "https://b/{class}", "https://c/{class}", "https://d/{class}"]
   );
   assert.deepEqual(withUniqueNames([]), []);
+  // a configured "DEV (2)" keeps its name - the numbering goes around it
+  const names = (...given: string[]) =>
+    withUniqueNames(given.map((name, i) => ({ name, template: `https://${i}/{class}` }))).map((s) => s.name);
+  assert.deepEqual(names("DEV", "DEV (2)", "DEV"), ["DEV", "DEV (2)", "DEV (3)"]);
+  assert.deepEqual(names("DEV", "DEV", "DEV (2)"), ["DEV", "DEV (3)", "DEV (2)"]);
+});
+
+test("the single launch URL takes the role and the logon of its host from the list", () => {
+  // the setting has no fields: a workspace's launchUrlTemplate naming another
+  // client of a production host came first, unmarked and with a password prompt
+  const on = (client: number) => `https://prd.example:44300/x?app_start={class}&sap-client=${client}`;
+  const prd = { name: "PRD", template: on(100), role: "production" as const, auth: "certificate" as const };
+  const single = { name: "prd.example", template: on(200) };
+  const [first, second] = effectiveSystems([prd], single, []);
+  assert.deepEqual(first, { ...single, role: "production", auth: "certificate" });
+  assert.deepEqual(second, prd);
+  // from a shadowed scope, as before
+  assert.equal(effectiveSystems([], single, [prd])[0].role, "production");
+  // another host keeps what it says: nothing
+  const other = { name: "dev", template: "https://dev.example/{class}" };
+  assert.deepEqual(effectiveSystems([prd], other, [])[0], other);
+  // within the list, two clients of one host still say it themselves
+  const dev = { name: "DEV", template: on(300) };
+  assert.deepEqual(effectiveSystems([prd, dev], undefined, [])[1], dev);
+  // the same URL in both is one system, the list's
+  assert.deepEqual(effectiveSystems([prd], { name: "x", template: on(100) }, []), [prd]);
+});
+
+test("the chosen system stays chosen when it is renamed or renumbered", () => {
+  const prd = { name: "PRD", template: "https://prd/{class}" };
+  const qas = { name: "QAS", template: "https://qas/{class}" };
+  assert.equal(chosenSystem([prd, qas], "QAS", qas.template), qas);
+  const renamed = { ...qas, name: "QAS 750" };
+  assert.equal(chosenSystem([prd, renamed], "QAS", qas.template), renamed);
+  // its URL was edited in the settings: the name still says which one it is
+  const moved = { ...qas, template: "https://qas2/{class}" };
+  assert.equal(chosenSystem([prd, moved], "QAS", qas.template), moved);
+  // gone, never chosen, or chosen before the URL was remembered: the first
+  assert.equal(chosenSystem([prd], "QAS", qas.template), prd);
+  assert.equal(chosenSystem([prd, qas], undefined, undefined), prd);
+  assert.equal(chosenSystem([prd, renamed], "QAS", undefined), prd);
+  assert.equal(chosenSystem([], "QAS", qas.template), undefined);
+  // two entries of one name, swapped in the settings: the number moved on
+  const first = { ...qas, name: "DEV" };
+  const second = { ...prd, name: "DEV (2)" };
+  assert.equal(chosenSystem([first, second], "DEV (2)", qas.template), first);
 });
 
 test("a newly added system is numbered past the names already taken", () => {
@@ -119,6 +168,28 @@ test("the SAP user is stored trimmed, and a blank answer is a cancel", () => {
   assert.equal(enteredUser("   "), undefined);
   assert.equal(enteredUser(""), undefined);
   assert.equal(enteredUser(undefined), undefined);
+});
+
+test("a user whose password prompt was cancelled is offered for editing again", async () => {
+  const secrets: { user?: string; pass?: string } = {};
+  const offered: Array<string | undefined> = [];
+  const logon = (user: string | undefined, pass: string | undefined) =>
+    completeCredentials(secrets, {
+      user: async (current) => {
+        offered.push(current);
+        return user;
+      },
+      pass: async () => pass,
+      store: async (half, value) => void (secrets[half] = value),
+    });
+  // mistyped, noticed at the password prompt, cancelled
+  assert.equal(await logon("MUELER", undefined), undefined);
+  assert.deepEqual(await logon("MUELLER", "secret"), { user: "MUELLER", pass: "secret" });
+  assert.deepEqual(secrets, { user: "MUELLER", pass: "secret" });
+  assert.deepEqual(offered, [undefined, "MUELER"]);
+  // complete: nothing is asked
+  assert.deepEqual(await logon(undefined, undefined), { user: "MUELLER", pass: "secret" });
+  assert.equal(offered.length, 2);
 });
 
 test("editing a launch URL replaces that profile in place, matched by URL", () => {

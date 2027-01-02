@@ -266,18 +266,28 @@ test("a session: launch, breakpoints, a stop, the stack, the variables, a step, 
   assert.equal(set.body.value, "7");
   assert.deepEqual(h.host.sent.filter((m) => m.cmd === "set").at(-1)!.args, { index: 1, path: "lv_x", value: "7" });
 
+  // a row past the first block can be changed as well
+  const row = await h.request("setVariable", { variablesReference: locals[0].variablesReference, name: "75", value: "new" });
+  assert.equal(row.success, true, row.message);
+  assert.deepEqual(h.host.sent.filter((m) => m.cmd === "set").at(-1)!.args, { index: 1, path: "lt[75]", value: "new" });
+
   // a step: the host is told "over", the stop is gone
   await h.request("next", { threadId: 1 });
   assert.deepEqual(h.host.sent.filter((m) => m.cmd === "resume").at(-1)!.args, { how: "over" });
   assert.equal(h.session.isPaused, false);
   assert.equal(((await h.request("stackTrace", { threadId: 1 })).body.stackFrames as unknown[]).length, 0);
 
-  // the end: no breakpoint and no exception stop left in the host
+  // the end: nothing is left in the host that could stop the app
   h.session.hostEvent({ type: "debug", event: "paused", reason: "raise", file: "zcl_app.clas.abap", line: 20, frames: [] });
   assert.equal((h.events("stopped").at(-1)!.body as Record<string, unknown>).reason, "exception");
   await h.request("disconnect");
-  const tail = h.host.sent.slice(-3).map((m) => [m.cmd, m.args]);
-  assert.deepEqual(tail, [["breakpoints", { list: [] }], ["options", { raise: false }], ["resume", { how: "run" }]]);
+  const tail = h.host.sent.slice(-4).map((m) => [m.cmd, m.args]);
+  assert.deepEqual(tail, [
+    ["breakpoints", { list: [] }],
+    ["options", { raise: false, statements: false, suspend: true }],
+    ["unpause", {}],
+    ["resume", { how: "run" }],
+  ]);
   assert.deepEqual(h.calls, ["launch", "show", "end"]);
 });
 
@@ -298,6 +308,28 @@ test("a rebuild re-verifies the breakpoints against the new host; a final stop t
   assert.equal(h.events("terminated").length, 1);
   const late = await h.request("pause");
   assert.equal(late.success, false);
+});
+
+test("a session stopped while the backend starts does not take the host that gets ready later", async () => {
+  const out: DapMessage[] = [];
+  const host = new FakeHost();
+  let ready: () => void = () => undefined;
+  const session: LocalDebugSession = new LocalDebugSession((m) => out.push(m), {
+    launch: async () => {
+      await new Promise<void>((resolve) => (ready = resolve));
+      await session.attach(host, INFO);
+    },
+    configurationDone: async () => undefined,
+    end: () => undefined,
+  });
+  host.session = session;
+  const launched = session.handle({ seq: 1, type: "request", command: "launch", arguments: {} });
+  await session.handle({ seq: 2, type: "request", command: "disconnect", arguments: {} });
+  ready();
+  await launched;
+  assert.deepEqual(host.sent, []);
+  assert.equal(out.filter((m) => m.event === "initialized").length, 0);
+  assert.equal((out.find((m) => m.request_seq === 1) as Record<string, unknown>).success, false);
 });
 
 test("a launch that fails is the launch's error, shown to the user", async () => {

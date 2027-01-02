@@ -4,12 +4,15 @@ import * as fs from "fs";
 import * as http from "http";
 import * as os from "os";
 import * as path from "path";
+import { spawn } from "child_process";
 import { inspect } from "util";
 import { SapProxy } from "../proxy";
 import { SERVER_DIRS } from "../repolayout";
 import { LocalDebugSession, type DapMessage } from "../localdebug";
 import {
   decideStart,
+  isInsideFolder,
+  isServedFrom,
   FAILED_PREFIX,
   LAUNCHER_FILE,
   launcherEnv,
@@ -446,6 +449,72 @@ test("the launcher: token required, loopback only, reached through the proxy", a
   }
 });
 
+test("a launcher whose extension host is gone while it builds ends, and the build's children with it", { timeout: 30_000 }, async () => {
+  const dir = scratch();
+  const mcp = path.join(dir, "mcp");
+  const project = path.join(dir, "src");
+  stubMcpServer(mcp);
+  write(path.join(project, "zcl_a.clas.abap"), "x");
+  // mcp-server starts npm in a process group of its own and keeps the list
+  write(
+    path.join(mcp, "lib", "spawn.mjs"),
+    `import { spawn } from "child_process";
+     const live = new Set();
+     export const start = () => {
+       const c = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { detached: process.platform !== "win32", stdio: "ignore" });
+       live.add(c);
+       return c.pid;
+     };
+     export function killChildren() { for (const c of live) c.kill("SIGKILL"); }`
+  );
+  write(
+    path.join(mcp, "lib", "npm-backend.mjs"),
+    `import { start } from "./spawn.mjs";
+     export function buildNpm({ onLine }) { onLine("npm install: " + start()); return new Promise(() => {}); }`
+  );
+  const command: LocalHostCommand = { ...stubCommand(LAUNCHER), env: { ABAP2UI5_LOCAL_MCP: mcp } };
+  const child = spawn(process.execPath, [LAUNCHER], {
+    cwd: dir,
+    env: launcherEnv({ base: process.env, command, token: newToken(), source: project, workspace: path.join(dir, "ws") }),
+  });
+  let installer = 0;
+  const alive = (pid: number) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  try {
+    const exited = new Promise((resolve) => child.on("exit", resolve));
+    let log = "";
+    await new Promise<void>((resolve) =>
+      child.stderr.on("data", (c) => {
+        log += String(c);
+        const m = /npm install: (\d+)\n/.exec(log);
+        if (m) {
+          installer = Number(m[1]);
+          resolve();
+        }
+      })
+    );
+    child.stdin.end();
+    const ended = await Promise.race([exited.then(() => true), new Promise((r) => setTimeout(() => r(false), 5000))]);
+    assert.equal(ended, true, "the launcher builds on for nobody");
+    for (let i = 0; i < 50 && alive(installer); i++) {
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    assert.equal(alive(installer), false);
+  } finally {
+    child.kill("SIGKILL");
+    if (installer && alive(installer)) {
+      process.kill(installer, "SIGKILL");
+    }
+    fs.rmSync(dir, RM_OPTIONS);
+  }
+});
+
 test("the launcher refuses an mcp-server without the library, and a run without a token", async () => {
   const dir = scratch();
   const project = path.join(dir, "src");
@@ -774,4 +843,33 @@ test("real local backend with the debugger: a breakpoint through the adapter sto
     await proxy.stop();
     fs.rmSync(dir, RM_OPTIONS);
   }
+});
+
+// ---------------------------------------------------------------------------
+// What the shown app was served from - outlives the host
+// ---------------------------------------------------------------------------
+
+test("a local app stays a local app after its host is gone", () => {
+  // the view module keeps this record when a rebuild fails; tied to the
+  // running host, one build error ended rebuild-on-save until the next F9
+  const served = { origin: "http://127.0.0.1:40123", port: 40123, folder: path.join(os.tmpdir(), "repo", "src") };
+  assert.equal(isServedFrom("http://127.0.0.1:40123/?app_start=ZCL_APP", served), true);
+  // another port is another host; a port that merely starts the same is too
+  assert.equal(isServedFrom("http://127.0.0.1:4012/?app_start=ZCL_APP", served), false);
+  assert.equal(isServedFrom("http://127.0.0.1:401234/?app_start=ZCL_APP", served), false);
+  assert.equal(isServedFrom("https://dev:44300/sap/bc/z2ui5?app_start=ZCL_APP", served), false);
+  // nothing shown, or a final stop cleared the record
+  assert.equal(isServedFrom(undefined, served), false);
+  assert.equal(isServedFrom("http://127.0.0.1:40123/?app_start=ZCL_APP", undefined), false);
+});
+
+test("inside the built folder is decided by path segments, not by a prefix", () => {
+  const src = path.join(os.tmpdir(), "repo", "src");
+  assert.equal(isInsideFolder(src, path.join(src, "zcl_app.clas.abap")), true);
+  assert.equal(isInsideFolder(src, path.join(src, "sub", "zcl_app.clas.abap")), true);
+  // a sibling whose name starts the same - F9 used to save its dirty files
+  assert.equal(isInsideFolder(src, path.join(os.tmpdir(), "repo", "src2", "zcl_app.clas.abap")), false);
+  assert.equal(isInsideFolder(src, path.join(os.tmpdir(), "repo", "src_old", "x.abap")), false);
+  assert.equal(isInsideFolder(src, path.join(os.tmpdir(), "repo", "README.md")), false);
+  assert.equal(isInsideFolder(src, src), false);
 });

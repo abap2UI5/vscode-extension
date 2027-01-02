@@ -27,7 +27,7 @@ import { findChromium } from "./screenshot";
 import { renderGateBrowsers } from "./rendergate";
 import { CONFIG_SECTION } from "./settings";
 import * as path from "path";
-import { ensureCredentials, ensureSystem, rememberOrigin, SystemProfile } from "./systems";
+import { ensureCredentials, ensureSystem, needsNoLogon, rememberOrigin, SystemProfile } from "./systems";
 import { originOf } from "./urls";
 import type { Session } from "./session";
 
@@ -94,13 +94,23 @@ async function ensureBrowserSession(
   return logOnInBrowserFor(context, system, origin, options.log);
 }
 
-/** Opens the browser for `origin` and keeps what it hands over. Undefined
- *  when the user cancelled or no browser could be found (both told). */
-async function logOnInBrowserFor(
+/** Opens the browser for `origin` - or joins the logon already open for it -
+ *  and keeps what it hands over. Undefined when the user cancelled or no
+ *  browser could be found (both told). */
+function logOnInBrowserFor(
   context: vscode.ExtensionContext,
   system: SystemProfile,
   origin: string,
   log: (message: string) => void = () => undefined
+): Promise<BrowserSession | undefined> {
+  return browserSessions.logOn(origin, () => openBrowserFor(context, system, origin, log));
+}
+
+async function openBrowserFor(
+  context: vscode.ExtensionContext,
+  system: SystemProfile,
+  origin: string,
+  log: (message: string) => void
 ): Promise<BrowserSession | undefined> {
   const configured = vscode.workspace
     .getConfiguration(CONFIG_SECTION)
@@ -148,7 +158,6 @@ async function logOnInBrowserFor(
       }
     );
     const session = new BrowserSession(cookies);
-    browserSessions.set(origin, session);
     log(`logon: browser logon for ${host} kept in memory (${session.describe()})`);
     return session;
   } catch (err) {
@@ -170,7 +179,7 @@ export async function logOnInBrowser(
   restart: (system: SystemProfile, origin: string) => Promise<void>
 ): Promise<void> {
   const system = await ensureSystem(session.ctx);
-  if (!system) {
+  if (!system || needsNoLogon(system)) {
     return;
   }
   const origin = originOf(session.urlFor(system, "PROBE"));
@@ -314,7 +323,7 @@ export async function chooseClientCertificate(
   restart: (system: SystemProfile, origin: string) => Promise<void>
 ): Promise<void> {
   const system = await ensureSystem(session.ctx);
-  if (!system) {
+  if (!system || needsNoLogon(system)) {
     return;
   }
   const origin = originOf(session.urlFor(system, "PROBE"));

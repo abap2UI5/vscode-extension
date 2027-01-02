@@ -245,10 +245,11 @@ export class Session implements vscode.Disposable {
   }
 
   rememberApp(className: string): Thenable<void> {
-    return this.ctx.workspaceState.update(
-      RECENT_STATE,
-      nextRecentApps(this.recentApps(), className, RECENT_MAX)
-    );
+    return this.ctx.workspaceState
+      .update(RECENT_STATE, nextRecentApps(this.recentApps(), className, RECENT_MAX))
+      // the Development tree lists the recent apps: the launch refreshed it
+      // BEFORE this write, so the app just started was missing from the list
+      .then(() => this.developmentChanged.fire());
   }
 
   rememberSource(editor: vscode.TextEditor): void {

@@ -10,6 +10,7 @@ import {
   DocumentFindings,
   invokeChatTool,
   ReconstructedView,
+  relativeTargets,
   ToolFinding,
   Unavailable,
 } from "./chattools";
@@ -40,8 +41,27 @@ function toUri(target: string): vscode.Uri {
 }
 
 /** The document a tool call is about: the named one, else the active one. */
-function targetUri(target: string | undefined): vscode.Uri | undefined {
-  return target ? toUri(target) : vscode.window.activeTextEditor?.document.uri;
+async function targetUri(target: string | undefined): Promise<vscode.Uri | Unavailable> {
+  if (!target) {
+    return vscode.window.activeTextEditor?.document.uri ?? { unavailable: NO_EDITOR };
+  }
+  const folders = vscode.workspace.workspaceFolders ?? [];
+  const candidates = relativeTargets(target, folders.map((folder) => folder.name));
+  if (!candidates) {
+    return toUri(target);
+  }
+  for (const { folder, segments } of candidates) {
+    const uri = vscode.Uri.joinPath(folders[folder].uri, ...segments);
+    try {
+      await vscode.workspace.fs.stat(uri);
+      return uri;
+    } catch {
+      // not in this folder
+    }
+  }
+  return {
+    unavailable: `${target} is not a file of the workspace - pass the document's URI or its absolute path.`,
+  };
 }
 
 function nameOf(uri: vscode.Uri): string {
@@ -74,9 +94,9 @@ function publishedFindings(uri: vscode.Uri): ToolFinding[] {
 }
 
 async function findings(target: string | undefined): Promise<DocumentFindings | Unavailable> {
-  const uri = targetUri(target);
-  if (!uri) {
-    return { unavailable: NO_EDITOR };
+  const uri = await targetUri(target);
+  if ("unavailable" in uri) {
+    return uri;
   }
   return { document: nameOf(uri), findings: publishedFindings(uri) };
 }
@@ -84,9 +104,9 @@ async function findings(target: string | undefined): Promise<DocumentFindings | 
 async function reconstructedView(
   target: string | undefined
 ): Promise<ReconstructedView | Unavailable> {
-  const uri = targetUri(target);
-  if (!uri) {
-    return { unavailable: NO_EDITOR };
+  const uri = await targetUri(target);
+  if ("unavailable" in uri) {
+    return uri;
   }
   const key = uri.toString();
   let doc = vscode.workspace.textDocuments.find((open) => open.uri.toString() === key);

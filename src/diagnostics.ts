@@ -1,6 +1,7 @@
 import * as vscode from "vscode";
 import { PropertyFinding } from "@abap2ui5/linter/properties";
 import { describe, RENDER_RULE, RULES } from "@abap2ui5/linter/findings";
+import type { PublishedFindings } from "./checkschedule";
 import { diagnosticSeverityKey, FindingSeverity } from "./checkcore";
 import { renderErrorOffset } from "./renderloc";
 import { UNREAD_CODE, UNREAD_SOURCE, unreadMessage, unreadSpan, UnreadSpot } from "./unread";
@@ -295,4 +296,48 @@ export function showProblemsMessage(message: string, warn: boolean): void {
       void vscode.commands.executeCommand("workbench.actions.view.problems");
     }
   });
+}
+
+/**
+ * A document was closed: takes its findings away, unless a workspace check
+ * put them there and they still describe the file (`PublishedFindings`). A
+ * document also closes because its file was deleted or renamed - nothing is
+ * left to fix then, so a kept entry is dropped once the file turns out gone.
+ */
+export function dropFindingsOnClose(
+  doc: vscode.TextDocument,
+  diagnostics: vscode.DiagnosticCollection,
+  published: PublishedFindings
+): void {
+  if (!published.keepsOnClose(doc.uri.toString(), doc)) {
+    diagnostics.delete(doc.uri);
+    return;
+  }
+  vscode.workspace.fs.stat(doc.uri).then(undefined, () => diagnostics.delete(doc.uri));
+}
+
+/**
+ * A file - or the folder above it - was deleted or renamed in the editor: the
+ * findings a workspace check put on its old path go with it. No document
+ * closes for a file that was not open, so nothing else removed them before
+ * the next workspace check, and the Problems panel led to files that are gone.
+ */
+export function dropFindingsOfGoneFiles(
+  diagnostics: vscode.DiagnosticCollection
+): vscode.Disposable {
+  const drop = (gone: readonly vscode.Uri[]) => {
+    const paths = gone.map((uri) => uri.toString());
+    const stale: vscode.Uri[] = [];
+    diagnostics.forEach((uri) => {
+      const key = uri.toString();
+      if (paths.some((p) => key === p || key.startsWith(`${p}/`))) {
+        stale.push(uri);
+      }
+    });
+    stale.forEach((uri) => diagnostics.delete(uri));
+  };
+  return vscode.Disposable.from(
+    vscode.workspace.onDidDeleteFiles((e) => drop(e.files)),
+    vscode.workspace.onDidRenameFiles((e) => drop(e.files.map((f) => f.oldUri)))
+  );
 }

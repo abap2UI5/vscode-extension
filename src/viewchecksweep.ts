@@ -1,8 +1,9 @@
 import * as vscode from "vscode";
 import * as path from "path";
-import { checkSettings } from "./checktarget";
+import { checkSettings, checkTargetGeneration } from "./checktarget";
 import { CONFIG_SECTION } from "./settings";
 import type { UnreadSpot } from "./unread";
+import { RENDER_RULE } from "@abap2ui5/linter/findings";
 import { PropertyFinding } from "@abap2ui5/linter/properties";
 import { GateResult, runGate, VIEW_XML_RE } from "./gate";
 import { labelOf, noWorkspaceFolders } from "./abapsources";
@@ -21,13 +22,28 @@ import {
   toDiagnosticsPlaced,
   unreadDiagnostics,
 } from "./diagnostics";
-import { classIndexStamp, workspaceClassIndex } from "./classindexfeed";
+import {
+  classIndexStamp,
+  isClassIndexReady,
+  onDidChangeClassIndex,
+  workspaceClassIndex,
+} from "./classindexfeed";
 import { plural } from "./text";
-import { sweepEntryOf, sweepInBatches, textFingerprint } from "./checkschedule";
-import { baselineWriteRefusal, rebuildBaseline } from "./baselinefile";
-import { applyBaselineTo, clearBaselineCache, resolveOptions } from "./lintconfig";
+import { sweepEntryOf, sweepInBatches, textFingerprint, untilReady } from "./checkschedule";
+import { baselineWriteRefusal, belongsInBaseline, rebuildBaseline } from "./baselinefile";
+import {
+  applyBaselineTo,
+  clearBaselineCache,
+  defaultBaselineOf,
+  resolveOptions,
+} from "./lintconfig";
 import { baselineRootOfConfig, discoveryDirOf, isCheckable } from "./viewcheckoptions";
-import { dropCachesIfConfigChanged, sweepCache } from "./viewcheckcaches";
+import {
+  dropCachesIfConfigChanged,
+  keptRender,
+  publishedFindings,
+  sweepCache,
+} from "./viewcheckcaches";
 
 /*
  * viewchecksweep - the view check over the WHOLE workspace: the sweep itself
@@ -110,6 +126,14 @@ async function sweepWorkspace(
   options: { baseline: boolean },
   log: (m: string) => void
 ): Promise<SweepResult> {
+  // the verdict on a class depends on the others - the first ask starts the
+  // scan, and no file is gated before it is in
+  workspaceClassIndex();
+  await untilReady(
+    isClassIndexReady,
+    onDidChangeClassIndex,
+    (stop) => token.onCancellationRequested(stop)
+  );
   /*
    * The workspace's files, plus the checkable documents this window has open
    * that are not among them. Without the second half a sweep run against a
@@ -262,7 +286,7 @@ async function sweepWorkspace(
     // a document with no path on disk has no directory to discover a config
     // from - the workspace's own config governs it, as it does on the live path
     const opts = resolveOptions(discoveryDirOf(uri), sweepSettings);
-    dropCachesIfConfigChanged();
+    dropCachesIfConfigChanged(checkTargetGeneration());
     /* Only what the CLI's walk would reach, judged from the directory it
      * walks: the governing config's, or the workspace folder when the
      * settings govern. A file under a dot-directory or one a config
@@ -410,8 +434,14 @@ export async function checkWorkspace(
               untouched.add(file.uri.toString());
               continue;
             }
-            diags = toDiagnostics(doc, file.findings, []);
+            // the render gate's verdict on this very text stays (it is not
+            // re-run here; the waiver was applied when it was published)
+            const shown = keptRender(file.uri.toString(), file.version)
+              ? diagnostics.get(file.uri)?.filter((d) => d.code === RENDER_RULE) ?? []
+              : [];
+            diags = [...toDiagnostics(doc, file.findings, []), ...shown];
             unread = showUnread ? unreadDiagnostics(doc, file.unread) : [];
+            publishedFindings.published(file.uri.toString(), file.version);
           } else {
             if (file.findings.length && file.placed) {
               diags = toDiagnosticsPlaced(file.findings, file.placed);
@@ -427,6 +457,10 @@ export async function checkWorkspace(
         // What the sweep did not find is no longer a problem: a file that was
         // fixed, reverted or deleted since the last run kept its diagnostics
         // forever, because only the files it DID report were written.
+        publishedFindings.sweptFiles(
+          [...published].filter((key) => key.startsWith("file:")),
+          !swept.cancelled
+        );
         if (!swept.cancelled) {
           const stale: vscode.Uri[] = [];
           diagnostics.forEach((uri) => {
@@ -638,31 +672,34 @@ export async function updateBaseline(
     return;
   }
   const rootOptions = resolveOptions(folder.uri.fsPath, checkSettings());
-  const baselineFile = rootOptions.baseline;
-  if (!baselineFile) {
-    // the config path is known here, so the message can open the file the
-    // line has to be added to
-    const openConfig = rootOptions.configFile ? "Open abap2ui5lint.jsonc" : undefined;
+  const configFile = rootOptions.configFile;
+  if (!configFile) {
+    vscode.window.showWarningMessage(
+      "abap2UI5: this repository has no abap2ui5lint.jsonc. Create one in its root " +
+        "first - the baseline belongs to that config and lies next to it."
+    );
+    return;
+  }
+  if (rootOptions.error) {
+    // its baseline is not known, and the findings would be the settings' own
+    const openConfig = "Open abap2ui5lint.jsonc";
     void vscode.window
       .showWarningMessage(
-        'abap2UI5: this repository names no baseline. Add "baseline": ' +
-          '"abap2ui5lint-baseline.json" to abap2ui5lint.jsonc first - the file ' +
-          "is only honoured by the CLI when the config points at it.",
-        ...(openConfig ? [openConfig] : [])
+        `abap2UI5: ${path.basename(configFile)} could not be read ` +
+          `(${rootOptions.error}) - fix it before rebuilding the baseline.`,
+        openConfig
       )
       .then((pick) => {
-        if (pick && rootOptions.configFile) {
-          void vscode.window.showTextDocument(
-            vscode.Uri.file(rootOptions.configFile)
-          );
+        if (pick) {
+          void vscode.window.showTextDocument(vscode.Uri.file(configFile));
         }
       });
     return;
   }
+  // named by the config, or the default the CLI writes and reads
+  const baselineFile = rootOptions.baseline ?? defaultBaselineOf(configFile);
   // refused before the sweep, not after it: rebuildBaseline asks again
-  const baselineRoot = rootOptions.configFile
-    ? baselineRootOfConfig(rootOptions.configFile)
-    : undefined;
+  const baselineRoot = baselineRootOfConfig(configFile);
   const refusal = baselineWriteRefusal(baselineFile, baselineRoot);
   if (refusal) {
     vscode.window.showWarningMessage(`abap2UI5: ${refusal}`);
@@ -713,32 +750,18 @@ export async function updateBaseline(
        * writing them would hand somebody a baseline that breaks the build it
        * was written to unblock.
        */
-      const root = path.dirname(baselineFile);
-      const inRepo = (uri: vscode.Uri): boolean => {
-        if (uri.scheme !== "file") {
-          return false;
-        }
-        const rel = path.relative(root, uri.fsPath);
-        return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
-      };
-      // the CLI walks from the config's directory, and prunes what its
-      // `ignore` names - a file it never collects cannot be a baseline entry
-      const configDir = rootOptions.configFile
-        ? path.dirname(rootOptions.configFile)
-        : folder.uri.fsPath;
       const mine = swept.files.filter(
         (file) =>
-          inRepo(file.uri) &&
-          file.configFile === rootOptions.configFile &&
-          cliCollects(path.relative(configDir, file.uri.fsPath), {
-            ignore: rootOptions.ignore,
-            root: configDir,
-          })
+          file.uri.scheme === "file" &&
+          belongsInBaseline(
+            { path: file.uri.fsPath, configFile: file.configFile },
+            { configFile, ignore: rootOptions.ignore }
+          )
       );
       const foreign = swept.files.length - mine.length;
       if (foreign) {
         log(
-          `view-check: baseline - ${foreign} file(s) outside ${root}, with no ` +
+          `view-check: baseline - ${foreign} file(s) outside ${path.dirname(configFile)}, with no ` +
             "file on disk, or governed by another config were not written into it"
         );
       }
@@ -749,7 +772,8 @@ export async function updateBaseline(
             file: file.uri.fsPath,
             findings: file.findings,
           })),
-          baselineRoot
+          baselineRoot,
+          [folder.uri.fsPath]
         );
         // the file just changed; its memo is keyed on an mtime that may not
         // have moved yet

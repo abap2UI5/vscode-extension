@@ -47,7 +47,7 @@ import { URL } from "url";
 import { createRequire } from "module";
 import * as path from "path";
 import type { AppClient, AppLocation, AppTransport } from "./vendor/agent/appclient";
-import type { AgentSnapshot } from "./vendor/agent/snapshot";
+import type { AgentSnapshot, SnapshotAction } from "./vendor/agent/snapshot";
 
 /**
  * The vendored client is NOT in this bundle: `esbuild.js` builds
@@ -132,6 +132,14 @@ export interface ConfirmRequest {
 const CONFIRM_VALUE_MAX = 120;
 const CONFIRM_LINES_MAX = 12;
 
+/** The answer to values for a session whose event is being confirmed or
+ *  sent: the client sends every pending edit with the next event, so they
+ *  would go out with one the user was asked about without them. */
+export const HELD_REFUSAL =
+  "the values were not taken: an event of this session is still waiting for the user's answer " +
+  "or for the system's, and the user was shown what it sends. Wait for that app_act's answer, " +
+  "then send the values with the `session` it names. Nothing was sent.";
+
 /** The answer to an `app_act` that still sends `window`: abap2UI5 removed
  *  windowed tables (`window_bind_tab`) after 1.152.0, and the vendored
  *  client with them. Nothing is sent. */
@@ -197,6 +205,57 @@ export function confirmDetail(request: Omit<ConfirmRequest, "signal">): string {
   return lines.join("\n");
 }
 
+/** The action an `app_act` fires: the client's `findAction` over the same
+ *  screen - an id first, then the enabled ones of that event name, and of
+ *  those the row's when a `row` is given and the screen's when none is. The
+ *  first of the name was taken here, and a screen with a DELETE per row and
+ *  one for everything asked about the button that was not pressed. */
+function actionFor(
+  screen: AgentSnapshot,
+  event: string,
+  row: number | undefined
+): SnapshotAction | undefined {
+  const byId = screen.actions.find((a) => a.id === event);
+  if (byId) {
+    return byId;
+  }
+  const named = screen.actions.filter((a) => a.event === event);
+  const enabled = named.filter((a) => a.enabled);
+  const pool = enabled.length ? enabled : named;
+  return pool.find((a) => (a.scope === "row") === (row !== undefined)) ?? pool[0];
+}
+
+const CELL_RE = /^(.*)\/(\d+)\/([A-Za-z_][\w-]*)$/;
+
+/** The model path behind a `values` key (a field's id, path or name, a
+ *  table cell by the table's id or path) - the client's `resolveTarget`.
+ *  The key itself when it names nothing: the client refuses it. */
+function pathOfKey(screen: AgentSnapshot, key: string): string {
+  const field =
+    screen.fields.find((f) => f.id === key) ??
+    screen.fields.find((f) => f.path === key) ??
+    screen.fields.find((f) => f.name.toUpperCase() === key.toUpperCase());
+  if (field) {
+    return field.path;
+  }
+  const cell = CELL_RE.exec(key);
+  const table = cell && screen.tables.find((t) => t.path === cell[1] || t.id === cell[1]);
+  return table ? `${table.path}/${Number(cell[2])}/${cell[3]}` : key;
+}
+
+/** What a pending edit holds - a field's value or a table cell's. A cell
+ *  past the rows of the snapshot is only known to be edited. */
+function pendingValue(screen: AgentSnapshot, path: string): unknown {
+  const field = screen.fields.find((f) => f.path === path);
+  if (field) {
+    return field.value;
+  }
+  const cell = CELL_RE.exec(path);
+  const rows = cell && screen.tables.find((t) => t.path === cell[1])?.rows;
+  const row = rows ? rows[Number(cell[2])] : undefined;
+  return cell && row && cell[3] in row ? row[cell[3]] : "(edited)";
+}
+
 // ---------------------------------------------------------------------------
 // Argument checks - mcp-server's, so a refusal reads the same on both servers
 // ---------------------------------------------------------------------------
@@ -222,6 +281,28 @@ export function boundedInt(
     );
   }
   return Math.min(max, Math.max(min, Math.trunc(n)));
+}
+
+/** The vendored client's rule for `row` (`rowArgument` in appclient.js): a
+ *  non-negative integer, or a string of decimal digits. It was read with
+ *  `Number( )` here, so "" and [] became row 0 and true row 1 - an event on
+ *  a row nobody named. */
+export function rowIndexOf(row: unknown): number | undefined {
+  if (row === undefined || row === null) {
+    return undefined;
+  }
+  const n =
+    typeof row === "number"
+      ? row
+      : typeof row === "string" && /^[0-9]+$/.test(row.trim())
+        ? Number(row)
+        : NaN;
+  if (!Number.isInteger(n) || n < 0) {
+    throw new Error(
+      `\`row\` is a row index (0-based) - a non-negative integer, not ${JSON.stringify(row)}`
+    );
+  }
+  return n;
 }
 
 /** mcp-server's customer-namespace rule (lib/runtime.mjs `classNameOf`),
@@ -488,6 +569,51 @@ export function productionRefusal(systemName: string, tool: string): string {
     "was sent to it. The app tools start and operate apps on development systems only; " +
     "do not retry, and do not ask the user to change the profile for you."
   );
+}
+
+/**
+ * What `run_app_on_system` decides before it loads anything: the class is a
+ * customer-namespace name, and the system is not production - asked before
+ * the connect flow AND after it, because the flow's picker can change the
+ * active system (the same two places app_start asks).
+ *
+ * The tool is always on and takes no confirmation - it renders one
+ * screenshot - but loading an app runs its start code on the system as the
+ * stored user. "Nothing may act on a production system on the user's
+ * behalf" (systemprofile.ts) holds for it as for app_start; it used to
+ * start any class on a production system without a word.
+ */
+export async function runAppTarget(
+  rawClass: unknown,
+  deps: {
+    activeSystem?(): AgentSystem | undefined;
+    connect(): Promise<{ sapClient?: string } | undefined>;
+    log(message: string): void;
+  }
+): Promise<{ className: string } | { refusal: string }> {
+  const TOOL = "run_app_on_system";
+  let className: string;
+  try {
+    className = classNameOf(rawClass).toUpperCase();
+  } catch (err) {
+    return { refusal: err instanceof Error ? err.message : String(err) };
+  }
+  const refused = (system: AgentSystem | undefined): string | undefined => {
+    if (system?.role !== "production") {
+      return undefined;
+    }
+    deps.log(`agent: ${TOOL} refused - '${system.name}' is a production system`);
+    return productionRefusal(system.name, TOOL);
+  };
+  const before = refused(deps.activeSystem?.());
+  if (before) {
+    return { refusal: before };
+  }
+  if (!(await deps.connect())) {
+    return { refusal: "the user cancelled the system/credential picker" };
+  }
+  const after = refused(deps.activeSystem?.());
+  return after ? { refusal: after } : { className };
 }
 
 export interface AgentAppsDeps {
@@ -860,6 +986,36 @@ export function createAgentAppTools(deps: AgentAppsDeps): McpTool[] {
     return turn;
   };
 
+  /** session -> its events between the question and the system's answer. */
+  const firing = new Map<string, number>();
+
+  /**
+   * Runs an act that fires an event, with the session's values held from
+   * before its question until its answer. The client keeps values without an
+   * event as pending edits and sends ALL of them with the next event - so an
+   * agent's second call, in the same batch or while the dialog was open, put
+   * values into an event the user had been asked about without them.
+   */
+  const holding = async (
+    session: string,
+    act: () => Promise<McpToolResult>
+  ): Promise<McpToolResult> => {
+    if (!deps.confirmActions()) {
+      return act();
+    }
+    firing.set(session, (firing.get(session) ?? 0) + 1);
+    try {
+      return await act();
+    } finally {
+      const left = (firing.get(session) ?? 1) - 1;
+      if (left > 0) {
+        firing.set(session, left);
+      } else {
+        firing.delete(session);
+      }
+    }
+  };
+
   const valuesOf = (values: unknown): Record<string, unknown> =>
     values && typeof values === "object" && !Array.isArray(values)
       ? { ...(values as Record<string, unknown>) }
@@ -890,7 +1046,8 @@ export function createAgentAppTools(deps: AgentAppsDeps): McpTool[] {
       // the screen as an act without an event reads it - NOT describe( ),
       // which is the resync of a session that is out of sync: asking the
       // question must not clear the client's refusal of the event
-      screen = await client.act(args.session, {});
+      // with every row it lists, for the value of an edited cell
+      screen = await client.act(args.session, { maxRows: 200 });
     } catch (err) {
       if (err instanceof agentClient().AgentError) {
         return textResult(err.message, true);
@@ -899,15 +1056,16 @@ export function createAgentAppTools(deps: AgentAppsDeps): McpTool[] {
     }
     const values: Record<string, unknown> = {};
     for (const pending of screen.pending ?? []) {
-      const field = screen.fields.find(
-        (f) => f.path === pending || f.id === pending || f.name === pending
-      );
-      values[pending] = field ? field.value : "(edited)";
+      values[pending] = pendingValue(screen, pending);
     }
-    Object.assign(values, valuesOf(args.values));
+    for (const [key, value] of Object.entries(valuesOf(args.values))) {
+      // it replaces the pending edit of the same path, which is not sent
+      delete values[pathOfKey(screen, key)];
+      values[key] = value;
+    }
     const className = String(screen.app ?? "").toUpperCase();
     const event = String(args.event);
-    const action = screen.actions.find((a) => a.id === event || a.event === event);
+    const action = actionFor(screen, event, row);
     return confirmed({
       kind: "event",
       system: systemName,
@@ -920,7 +1078,29 @@ export function createAgentAppTools(deps: AgentAppsDeps): McpTool[] {
     });
   };
 
-  return [
+  /**
+   * The refusal of an argument an acting tool does not declare, or
+   * undefined. Dropped without a word, `value` for `values` fired the event
+   * without the values - done, as far as the agent could tell.
+   */
+  const unknownArgument = (
+    tool: string,
+    args: Record<string, unknown>
+  ): McpToolResult | undefined => {
+    const schema = tools.find((t) => t.name === tool)?.inputSchema as
+      | { properties: Record<string, unknown> }
+      | undefined;
+    const known = Object.keys(schema?.properties ?? {});
+    const unknown = Object.keys(args).find((key) => !known.includes(key));
+    return unknown === undefined
+      ? undefined
+      : textResult(
+          `${tool} has no argument '${unknown}' - it takes ${known.join(", ")}. Nothing was sent.`,
+          true
+        );
+  };
+
+  const tools: McpTool[] = [
     {
       name: "app_list",
       description:
@@ -1016,6 +1196,10 @@ export function createAgentAppTools(deps: AgentAppsDeps): McpTool[] {
       handler: async (args) => {
         if (!deps.enabled()) {
           return disabled();
+        }
+        const unknown = unknownArgument("app_start", args);
+        if (unknown) {
+          return unknown;
         }
         const cls = classNameOf(args.app);
         const maxRows = boundedInt(args.max_rows, {
@@ -1157,14 +1341,17 @@ export function createAgentAppTools(deps: AgentAppsDeps): McpTool[] {
         if (args.window !== undefined && args.window !== null) {
           return textResult(WINDOW_REFUSAL, true);
         }
+        const unknown = unknownArgument("app_act", args);
+        if (unknown) {
+          return unknown;
+        }
         const maxRows = boundedInt(args.max_rows, {
           name: "max_rows",
           dflt: undefined,
           min: 0,
           max: 200,
         });
-        const row =
-          args.row === undefined || args.row === null ? undefined : Number(args.row);
+        const row = rowIndexOf(args.row);
         const session = String(args.session ?? "");
         // as the client decides it: without an event the values stay pending
         const fires = args.event !== undefined && args.event !== null && args.event !== "";
@@ -1177,72 +1364,79 @@ export function createAgentAppTools(deps: AgentAppsDeps): McpTool[] {
           deps.log(`agent: app_act refused - '${current.name}' is a production system`);
           return textResult(productionRefusal(current.name, "app_act"), true);
         }
-        if (systemName) {
-          const active = deps.activeSystem();
-          if (!active || active.name !== systemName) {
-            return textResult(
-              `session '${session}' runs on system '${systemName}', but the active system is ` +
-                `${active ? `'${active.name}'` : "none"} - the app tools act on the active system ` +
-                'only; the user switches back with "abap2UI5: Select System" (the session is kept)',
-              true
+        if (!fires && firing.has(session) && Object.keys(valuesOf(args.values)).length) {
+          return textResult(HELD_REFUSAL, true);
+        }
+        const act = async (): Promise<McpToolResult> => {
+          if (systemName) {
+            const active = deps.activeSystem();
+            if (!active || active.name !== systemName) {
+              return textResult(
+                `session '${session}' runs on system '${systemName}', but the active system is ` +
+                  `${active ? `'${active.name}'` : "none"} - the app tools act on the active system ` +
+                  'only; the user switches back with "abap2UI5: Select System" (the session is kept)',
+                true
+              );
+            }
+            if (fires) {
+              const refusal = await confirmedEvent(clientFor(active), systemName, args, row);
+              if (refusal) {
+                return refusal;
+              }
+            }
+            // connect only when the proxy does not already forward there (see
+            // `served`)
+            if (!served(active)) {
+              const connection = await deps.connect();
+              if (!connection) {
+                return textResult("the user cancelled the system/credential picker", true);
+              }
+            }
+            return actAnswer(
+              session,
+              snapshotAnswer(
+                () =>
+                  clientFor(active).act(args.session, {
+                    values: args.values,
+                    event: args.event,
+                    args: args.args,
+                    row,
+                    maxRows,
+                  }),
+                systemName
+              )
             );
           }
+          // unknown here: the client refuses it in its own words, sending nothing
+          // - and a session only the client still knows is asked about first
+          const client = clientOfSession(session);
           if (fires) {
-            const refusal = await confirmedEvent(clientFor(active), systemName, args, row);
+            const refusal = await confirmedEvent(
+              client,
+              deps.activeSystem()?.name ?? "",
+              args,
+              row
+            );
             if (refusal) {
               return refusal;
             }
           }
-          // connect only when the proxy does not already forward there (see
-          // `served`)
-          if (!served(active)) {
-            const connection = await deps.connect();
-            if (!connection) {
-              return textResult("the user cancelled the system/credential picker", true);
-            }
-          }
           return actAnswer(
             session,
-            snapshotAnswer(
-              () =>
-                clientFor(active).act(args.session, {
-                  values: args.values,
-                  event: args.event,
-                  args: args.args,
-                  row,
-                  maxRows,
-                }),
-              systemName
+            snapshotAnswer(() =>
+              client.act(args.session, {
+                values: args.values,
+                event: args.event,
+                args: args.args,
+                row,
+                maxRows,
+              })
             )
           );
-        }
-        // unknown here: the client refuses it in its own words, sending nothing
-        // - and a session only the client still knows is asked about first
-        const client = clientOfSession(session);
-        if (fires) {
-          const refusal = await confirmedEvent(
-            client,
-            deps.activeSystem()?.name ?? "",
-            args,
-            row
-          );
-          if (refusal) {
-            return refusal;
-          }
-        }
-        return actAnswer(
-          session,
-          snapshotAnswer(() =>
-            client.act(args.session, {
-              values: args.values,
-              event: args.event,
-              args: args.args,
-              row,
-              maxRows,
-            })
-          )
-        );
+        };
+        return fires ? holding(session, act) : act();
       },
     },
   ];
+  return tools;
 }

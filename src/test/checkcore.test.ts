@@ -1,3 +1,4 @@
+import { settingsOf } from "../manifestsettings";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "fs";
@@ -258,7 +259,7 @@ test("the render gate's switch and the TLS stance are not a repository's to set"
     pkg.capabilities.untrustedWorkspaces.restrictedConfigurations;
   assert.ok(restricted.includes("abap2ui5.viewCheck.render"));
   assert.ok(restricted.includes("abap2ui5.allowUnauthorizedCerts"));
-  const certs = pkg.contributes.configuration.properties["abap2ui5.allowUnauthorizedCerts"];
+  const certs = settingsOf<{ scope?: string; default?: unknown }>(pkg)["abap2ui5.allowUnauthorizedCerts"];
   assert.equal(certs.scope, "machine", "a cloned repository must not switch TLS verification off");
   assert.equal(certs.default, false, "verification is on unless the user turns it off");
 });

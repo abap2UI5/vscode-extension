@@ -181,6 +181,45 @@ test("a published mismatch is refused for the rolling bundle too", () => {
 });
 
 // ---------------------------------------------------------------------------
+// 2b. The digest the build carries - the per-commit bundle, first install too
+// ---------------------------------------------------------------------------
+
+test("the build's digest checks a first install of the per-commit bundle", () => {
+  const match = bundleTrust({ url: PINNED, actual: A, pinned: A, rolling: false });
+  assert.ok(match.accept);
+  assert.equal(match.reason, "pinned-match");
+  assert.match(match.log, /the one this build records/);
+
+  // the case nothing caught before: nothing remembered, nothing published
+  const tampered = bundleTrust({ url: PINNED, actual: B, pinned: A, rolling: false });
+  assert.ok(!tampered.accept);
+  assert.equal(tampered.reason, "pinned-mismatch");
+  assert.match(tampered.message, /Nothing was installed/);
+  assert.match(tampered.message, /aaaaaaaaaaaa/);
+  assert.match(tampered.message, /bbbbbbbbbbbb/);
+});
+
+test("the build's digest is the strongest word - a checksum beside the bundle does not override it", () => {
+  // the asset AND its .sha256 sibling replaced by the same hands, on a
+  // machine that even remembers the replaced bytes from an earlier install
+  const replaced = bundleTrust({ url: PINNED, actual: B, published: B, remembered: B, pinned: A, rolling: false });
+  assert.ok(!replaced.accept);
+  assert.equal(replaced.reason, "pinned-mismatch");
+  // ...and the recorded bundle installs although this machine once held other bytes
+  const recorded = bundleTrust({ url: PINNED, actual: A, remembered: B, pinned: A, rolling: false });
+  assert.ok(recorded.accept);
+  assert.equal(recorded.reason, "pinned-match");
+});
+
+test("the build's digest says nothing about the rolling tag", () => {
+  // rendergate.ts never hands it over for the rolling url; if it ever did,
+  // a tag that moves by design must not be held to one commit's bundle
+  const decision = bundleTrust({ url: ROLLING, actual: B, pinned: A, rolling: true });
+  assert.ok(decision.accept);
+  assert.equal(decision.reason, "first-install");
+});
+
+// ---------------------------------------------------------------------------
 // 3. What the policy does NOT promise
 // ---------------------------------------------------------------------------
 

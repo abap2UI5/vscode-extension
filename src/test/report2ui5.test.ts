@@ -634,7 +634,7 @@ test("every bump workflow hands the shared one BUMP_PR_TOKEN by name - never eve
   // declared, so a caller can pass it, and optional: without it the PR falls back to github.token
   assert.match(shared, /workflow_call:[\s\S]*\n    secrets:\n      BUMP_PR_TOKEN:\n[\s\S]*?required: false/);
   const callers = fs.readdirSync(dir).filter((f) => /^bump-.+\.yml$/.test(f) && f !== "bump-snapshot.yml");
-  assert.ok(callers.length >= 7, callers.join(", "));
+  assert.ok(callers.length >= 6, callers.join(", "));
   for (const f of callers) {
     const wf = fs.readFileSync(path.join(dir, f), "utf8").replace(/\r\n/g, "\n");
     assert.match(wf, /uses: \.\/\.github\/workflows\/bump-snapshot\.yml/, f);

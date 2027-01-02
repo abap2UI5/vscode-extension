@@ -2,6 +2,7 @@ import * as vscode from "vscode";
 import * as path from "path";
 import type { PropertyFinding } from "@abap2ui5/linter/properties";
 import { DIAG_SOURCE, RULES_PAGE, ruleOf } from "./diagnostics";
+import { XML_PREVIEW_SCHEME } from "./xmlpreview";
 
 import { labelOf } from "./abapsources";
 import { plural } from "./text";
@@ -155,6 +156,13 @@ class FindingsTree implements vscode.TreeDataProvider<Node> {
 function collect(): RuleEntry[] {
   const out: RuleEntry[] = [];
   for (const [uri, diagnostics] of vscode.languages.getDiagnostics()) {
+    // "Show Reconstructed XML View" mirrors the class's findings onto its
+    // own document: a second VIEW of them, not more findings. Counted, every
+    // finding stood in the tree twice and the badge doubled while the
+    // preview was open.
+    if (uri.scheme === XML_PREVIEW_SCHEME) {
+      continue;
+    }
     for (const diagnostic of diagnostics) {
       const rule = diagnostic.source === DIAG_SOURCE ? ruleOf(diagnostic) : undefined;
       if (!rule) {

@@ -1,11 +1,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import * as http from "node:http";
+import type { AddressInfo } from "node:net";
 import {
   handleMcpBatch,
   handleMcpMessage,
   McpTool,
   schemaProblem,
+  KEEP_ALIVE_MS,
   textResult,
+  writeAnswer,
 } from "../mcprpc";
 
 const INFO = { name: "abap2UI5 System", version: "1.0.0" };
@@ -284,4 +288,53 @@ test("a protocol revision we do not implement is not claimed back", async () => 
     INFO
   )) as { result: { protocolVersion: string } };
   assert.equal(res.result.protocolVersion, "2025-06-18");
+});
+
+/** One request to a server that answers with `writeAnswer`. */
+async function answerOf(
+  work: Promise<object | undefined>,
+  intervalMs: number,
+  onFirstByte: () => void = () => undefined
+): Promise<{ status?: number; type?: string; body: string }> {
+  const server = http.createServer((_req, res) => void writeAnswer(res, work, intervalMs));
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    return await new Promise((resolve, reject) => {
+      http
+        .get({ host: "127.0.0.1", port: (server.address() as AddressInfo).port }, (res) => {
+          let body = "";
+          res.on("data", (chunk) => {
+            body += chunk;
+            onFirstByte();
+          });
+          res.on("end", () =>
+            resolve({ status: res.statusCode, type: res.headers["content-type"], body })
+          );
+        })
+        .on("error", reject);
+    });
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+}
+
+test("a long tool call shows a sign of life before its answer - a client gives up on silence", async () => {
+  let finish: (answer: object) => void = () => undefined;
+  const work = new Promise<object>((resolve) => (finish = resolve));
+  // the work ends only once the client has read something: no first byte
+  // before the answer, and this test never ends
+  const answer = await answerOf(work, 5, () => finish({ jsonrpc: "2.0", id: 1, result: {} }));
+  assert.equal(answer.status, 200);
+  assert.equal(answer.type, "application/json");
+  assert.match(answer.body, /^ +\{/);
+  assert.deepEqual(JSON.parse(answer.body), { jsonrpc: "2.0", id: 1, result: {} });
+  assert.ok(KEEP_ALIVE_MS < 300_000, "below the 300 s node's fetch waits");
+});
+
+test("an answer in time is written as it always was; nothing to answer is a 202", async () => {
+  const fast = await answerOf(Promise.resolve({ id: 1 }), 60_000);
+  assert.deepEqual(fast, { status: 200, type: "application/json", body: '{"id":1}' });
+  const none = await answerOf(Promise.resolve(undefined), 60_000);
+  assert.deepEqual(none, { status: 202, type: undefined, body: "" });
 });

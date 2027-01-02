@@ -1,5 +1,5 @@
 import * as vscode from "vscode";
-import { classNameOf } from "./abap";
+import { classNameOf, isClassInclude } from "./abap";
 import { isAppSource } from "./appclasses";
 import { originOf, proxiedUrl, sapClientOf, shortUrl, withParams } from "./urls";
 import { suggestSystemUi5 } from "./ui5detect";
@@ -134,6 +134,8 @@ export async function runApp(
     if (
       !editor ||
       editor.document.languageId !== "abap" ||
+      // a test double in a class's include is no app a system can launch
+      isClassInclude(editor.document.uri.path) ||
       !isAppSource(editor.document.getText())
     ) {
       await vscode.commands.executeCommand("editor.debug.action.toggleBreakpoint");

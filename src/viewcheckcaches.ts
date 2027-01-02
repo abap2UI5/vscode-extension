@@ -1,7 +1,6 @@
-import { checkTargetGeneration } from "./checktarget";
-import { GateResult } from "./gate";
-import { PlacedFindings } from "./diagnostics";
-import { GateMemo, SweepEntry } from "./checkschedule";
+import type { GateResult } from "./gate";
+import type { PlacedFindings } from "./diagnostics";
+import { GateMemo, PublishedFindings, SweepEntry } from "./checkschedule";
 import { configGeneration } from "./lintconfig";
 
 /*
@@ -13,6 +12,10 @@ import { configGeneration } from "./lintconfig";
  * `dropCachesIfConfigChanged` drops them together, and the generations they
  * were filled under are assigned here and nowhere else - the other modules
  * import `cachedUnderConfig` as a read-only live binding.
+ *
+ * `vscode`-free: the active system's generation is handed in by the caller
+ * (`checkTargetGeneration` lives with the settings reader in checktarget.ts,
+ * which is plumbing), so the rule that empties the caches is a unit test.
  */
 
 /**
@@ -39,17 +42,20 @@ export const memos = new GateMemo<{ gate: GateResult; baselined: number }>();
 export let cachedUnderConfig = configGeneration();
 
 /** The same for the active system: what its profile contributes to the
- *  options (`checkTargetGeneration`). */
-let cachedUnderTarget = checkTargetGeneration();
+ *  options (`checkTargetGeneration` in checktarget.ts). Unset until the
+ *  first call - which then drops two empty caches. */
+let cachedUnderTarget: number | undefined;
 
-/** Drops both result caches when a config changed under them - called right
- *  after options were resolved, which is when a changed chain is noticed. */
-export function dropCachesIfConfigChanged(): void {
+/**
+ * Drops both result caches when a config or the check target changed under
+ * them - called right after options were resolved, which is when a changed
+ * chain is noticed. `targetGeneration` is `checkTargetGeneration()`.
+ */
+export function dropCachesIfConfigChanged(targetGeneration: number): void {
   const now = configGeneration();
-  const target = checkTargetGeneration();
-  if (now !== cachedUnderConfig || target !== cachedUnderTarget) {
+  if (now !== cachedUnderConfig || targetGeneration !== cachedUnderTarget) {
     cachedUnderConfig = now;
-    cachedUnderTarget = target;
+    cachedUnderTarget = targetGeneration;
     memos.clear();
     sweepCache.clear();
   }
@@ -64,4 +70,87 @@ export const sweepCache = new Map<string, SweepEntry<PlacedFindings>>();
 
 export function clearSweepCache(): void {
   sweepCache.clear();
+}
+
+/**
+ * What the render gate last said about a document, per version. The gate
+ * runs on save only - and every other check of the same text (the class
+ * index moving 300 ms after that save, a baselined finding, a switch of
+ * system, the workspace check) published its findings with NO render
+ * errors, so a view that fails `XMLView.create` looked clean again without
+ * anything having changed. Kept raw: the repository's waiver
+ * (`rules['render-error']`) is applied when the answer is used, so an edited
+ * config is honoured.
+ */
+export interface KeptRender {
+  version: number;
+  errors: string[];
+  /** The render ran and reported no error - what a stale waiver is judged on. */
+  clean: boolean;
+}
+
+const renders = new Map<string, KeptRender>();
+
+/** A render run under way: the run's generation, the version it reads, and
+ *  whether somebody asked for the result out loud. */
+interface RenderInFlight {
+  generation: number;
+  version: number;
+  announce: boolean;
+}
+
+const rendersInFlight = new Map<string, RenderInFlight>();
+
+export function keepRender(key: string, render: KeptRender): void {
+  renders.set(key, render);
+}
+
+/** The render verdict for exactly this version of the document, if any. */
+export function keptRender(key: string, version: number): KeptRender | undefined {
+  const kept = renders.get(key);
+  return kept?.version === version ? kept : undefined;
+}
+
+export function renderStarted(
+  key: string,
+  generation: number,
+  version: number,
+  announce: boolean
+): void {
+  rendersInFlight.set(key, { generation, version, announce });
+}
+
+/** Ends the run of `generation` - a newer run's entry stays. */
+export function renderEnded(key: string, generation: number): void {
+  if (rendersInFlight.get(key)?.generation === generation) {
+    rendersInFlight.delete(key);
+  }
+}
+
+/**
+ * The request a check starts with. One that finds a render of the SAME text
+ * under way supersedes that run, whose answer is then thrown away - so it
+ * takes over what the run was asked for: it has to render itself, or the
+ * save's render verdict never arrives, and to say the result when the run
+ * was the "Check Views" command, which otherwise ended without a word.
+ */
+export function takingOverRender<R extends { render: boolean; announce: boolean }>(
+  key: string,
+  version: number,
+  asked: R
+): R {
+  const running = rendersInFlight.get(key);
+  return running?.version === version
+    ? { ...asked, render: true, announce: asked.announce || running.announce }
+    : asked;
+}
+
+/** What closing a document may take away - see `PublishedFindings`. */
+export const publishedFindings = new PublishedFindings();
+
+/** A closed document: its versions restart at 1 when it is opened again. */
+export function forgetDocument(key: string): void {
+  renders.delete(key);
+  rendersInFlight.delete(key);
+  publishedFindings.forget(key);
 }

@@ -136,6 +136,16 @@ function indentOf(text: string): string {
   return /^([ \t]+)"/m.exec(text)?.[1] ?? "  ";
 }
 
+/** `text` (written with "\n") in the line endings of `existing` - a merge
+ *  into a CRLF file must not turn every line of it into a change. */
+const inEolOf = (existing: string, text: string): string =>
+  existing.includes("\r\n") ? text.replace(/\r?\n/g, "\r\n") : text;
+
+/** A file read as UTF-8 that is not: Latin-1 decodes to replacement
+ *  characters, UTF-16 to those or to NULs. Written back, its characters
+ *  would be gone - the one way a merge can destroy what it only adds to. */
+const notUtf8 = (text: string): boolean => /[\uFFFD\0]/.test(text);
+
 const stripBom = (text: string): string => text.replace(/^﻿/, "");
 
 export interface KeptEntry {
@@ -201,7 +211,7 @@ export function mergePackageJson(
   }
   const eol = existingText.endsWith("\n") || !existingText.length ? "\n" : "";
   return {
-    text: JSON.stringify(pkg, null, indentOf(existingText)) + eol,
+    text: inEolOf(existingText, JSON.stringify(pkg, null, indentOf(existingText)) + eol),
     added,
     kept,
   };
@@ -261,7 +271,7 @@ export function mergeLines(
   if (text.length) {
     text += "\n";
   }
-  return { text: `${text}${out.join("\n")}\n`, added };
+  return { text: inEolOf(existingText, `${text}${out.join("\n")}\n`), added };
 }
 
 /** The npm package name a project without a package.json gets: its folder's,
@@ -410,6 +420,13 @@ export async function planAgentSetup(
     }
 
     const existing = await probe.readText(rel);
+    if (notUtf8(existing)) {
+      actions.push({ path: rel, kind: "skip", detail: "not UTF-8 text - left as it is" });
+      warnings.push(
+        `${rel} is not UTF-8 text, so nothing was added to it - save it as UTF-8 and run again`
+      );
+      continue;
+    }
     if (merge?.how === "json") {
       const keys = merge.keys ?? [];
       let result: ReturnType<typeof mergePackageJson>;

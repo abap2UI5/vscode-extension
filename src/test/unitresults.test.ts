@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "fs";
 import * as path from "path";
+import { inspect } from "util";
 import { failureMessage, outcomesFor, parseUnitReport, type KnownTest } from "../unitresults";
 
 /*
@@ -286,4 +287,34 @@ test("an error without the assert's fields is shown as it is", () => {
     message: "TypeError: x is not a function\n    at y",
   });
   assert.deepEqual(failureMessage("  "), { message: "(the runner reported no error text)" });
+});
+
+test("compared texts with line breaks and quotes are read whole, as Node prints them", () => {
+  // the shape of the assert's error object, printed by Node itself
+  class String {
+    constructor(public value: string) {}
+  }
+  const printed = (actual: string, expected: string): string =>
+    inspect(
+      Object.assign(new Error("assert"), {
+        actual: new String(actual),
+        expected: new String(expected),
+        msg: new String(`the "view" isn't as expected`),
+      })
+    );
+  const view = (title: string): string =>
+    '<mvc:View xmlns="sap.m" displayBlock="true">\n' +
+    `\t<Page title="{path:'/TITLE'}" showHeader="true">\n` +
+    `\t\t<Text text="${title}"/>\n\t</Page>\n</mvc:View>`;
+  for (const [actual, expected] of [
+    ["a\nb", "a\nc"],
+    [`<Text text="{path:'/X'}"/>`, `<Text text="{path:'/Y'}"/>`],
+    [view("one"), view("two")],
+    ["C:\\new \u001b[0m ` ' \"", "C:\\new"],
+  ]) {
+    const read = failureMessage(printed(actual, expected));
+    assert.equal(read.actual, actual);
+    assert.equal(read.expected, expected);
+    assert.ok(read.message.startsWith(`the "view" isn't as expected\n`), read.message);
+  }
 });

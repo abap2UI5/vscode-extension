@@ -224,6 +224,85 @@ ENDCLASS.`;
   );
 });
 
+test("a use that only looks like a component, a column or a type is renamed too", () => {
+  const withUse = (use: string) => `CLASS zcl_app DEFINITION PUBLIC.
+  PUBLIC SECTION.
+    DATA mv_x TYPE string.
+ENDCLASS.
+CLASS zcl_app IMPLEMENTATION.
+  METHOD main.
+    ${use}
+  ENDMETHOD.
+ENDCLASS.`;
+  for (const use of [
+    "READ TABLE mt_tab TRANSPORTING NO FIELDS WITH KEY matnr = mv_x.",
+    "LOOP AT mt_tab TRANSPORTING NO FIELDS WHERE matnr = mv_x.",
+    "MODIFY mt_tab FROM ls TRANSPORTING a WHERE b = mv_x.",
+    "SELECT * FROM (mv_x) INTO TABLE @mt_tab.",
+    "SELECT (mv_x) FROM t INTO TABLE @mt_tab.",
+    "SELECT a FROM t WHERE (mv_x) INTO TABLE @mt_tab.",
+    "SELECT a FROM t ORDER BY (mv_x) INTO TABLE @mt_tab.",
+    "SELECT a FROM t WHERE b = @( to_upper( mv_x ) ) INTO TABLE @mt_tab.",
+    "MESSAGE lv_text TYPE mv_x.",
+    "MESSAGE ID lv_id TYPE mv_x NUMBER lv_no.",
+    "RAISE EXCEPTION TYPE zcx MESSAGE ID lv_id TYPE mv_x NUMBER lv_no.",
+    "DESCRIBE FIELD a TYPE mv_x.",
+  ]) {
+    assert.equal(attributeSpans(withUse(use), "mv_x").length, 2, use);
+  }
+  for (const use of [
+    "MODIFY mt_tab FROM ls TRANSPORTING mv_x.",
+    "READ TABLE mt_tab TRANSPORTING NO FIELDS WITH KEY mv_x = lv_a.",
+    "SELECT MAX( mv_x ) FROM t INTO @lv_a.",
+    "SELECT a FROM t WHERE ( mv_x = @lv_a ) INTO TABLE @mt_tab.",
+    "RAISE EXCEPTION TYPE mv_x.",
+  ]) {
+    assert.equal(attributeSpans(withUse(use), "mv_x").length, 1, use);
+  }
+});
+
+test("an attribute declared behind END OF, in the same statement, is no component", () => {
+  const source = `CLASS zcl_app DEFINITION PUBLIC.
+  PUBLIC SECTION.
+    DATA: BEGIN OF ms_a.
+    INCLUDE TYPE ty_b.
+    DATA: inner TYPE string, END OF ms_a,
+      mv_x TYPE string.
+ENDCLASS.
+CLASS zcl_app IMPLEMENTATION.
+  METHOD main.
+    mv_x = ms_a-inner.
+  ENDMETHOD.
+ENDCLASS.`;
+  assert.equal(attributeSpans(source, "mv_x").length, 2);
+  assert.deepEqual(attributeSpans(source, "inner"), []);
+  assert.equal(attributeSpans(source, "ms_a").length, 3, "BEGIN OF, END OF and the use");
+});
+
+test("a parameter of another class's method of that name hides nothing", () => {
+  const source = (own: string) => `CLASS lcl DEFINITION.
+  PUBLIC SECTION.
+    METHODS set IMPORTING mv_x TYPE string.
+ENDCLASS.
+CLASS lcl IMPLEMENTATION.
+  METHOD set.
+    a = mv_x.
+  ENDMETHOD.
+ENDCLASS.
+CLASS zcl_app DEFINITION PUBLIC INHERITING FROM lcl.
+  PUBLIC SECTION.
+    DATA mv_x TYPE string.
+    METHODS set${own}.
+ENDCLASS.
+CLASS zcl_app IMPLEMENTATION.
+  METHOD set.
+    CLEAR mv_x.
+  ENDMETHOD.
+ENDCLASS.`;
+  assert.equal(attributeSpans(source(""), "mv_x").length, 2);
+  assert.equal(attributeSpans(source(" REDEFINITION"), "mv_x").length, 1);
+});
+
 test("only a name the class declares is a rename target", () => {
   // a binding path into a nested structure, or a word that merely looks like
   // an attribute, must not offer a rename that would replace half a view
@@ -842,4 +921,163 @@ test("anything that F2 would not rename has no references here", () => {
     assert.deepEqual(wireReferences(WIRED, offset, true), [], lineOf(offset));
     assert.deepEqual(wireReferences(WIRED, offset, false), [], lineOf(offset));
   }
+});
+
+/** What a rename of `name` takes along, as `<line text>|<from here on>` of
+ *  each identifier - readable where offsets are not. */
+function renamed(source: string, name: string): string[] {
+  return attributeSpans(source, name).map((s) => {
+    const from = source.lastIndexOf("\n", s.start) + 1;
+    const to = source.indexOf("\n", s.start);
+    return `${source.slice(from, s.start).trim()}|${source.slice(s.start, to)}`;
+  });
+}
+
+function classWith(declarations: string, body: string, methods = ""): string {
+  return `CLASS zcl_app DEFINITION PUBLIC.
+  PUBLIC SECTION.
+    INTERFACES z2ui5_if_app.
+${declarations}
+${methods}
+ENDCLASS.
+CLASS zcl_app IMPLEMENTATION.
+  METHOD z2ui5_if_app~main.
+${body}
+  ENDMETHOD.
+ENDCLASS.
+`;
+}
+
+test("the type an attribute is named after is not the attribute", () => {
+  // `DATA matnr TYPE matnr.` became `DATA material TYPE material.`
+  const source = classWith(
+    "    DATA matnr TYPE matnr.\n    DATA mt_matnr TYPE STANDARD TABLE OF matnr WITH EMPTY KEY.\n    DATA mv_like LIKE matnr.",
+    "    matnr = CONV matnr( `1` ).\n    DATA(lr) = NEW matnr( matnr )."
+  );
+  assert.deepEqual(renamed(source, "matnr"), [
+    "DATA|matnr TYPE matnr.",
+    "DATA mv_like LIKE|matnr.",
+    "|matnr = CONV matnr( `1` ).",
+    "DATA(lr) = NEW matnr(|matnr ).",
+  ]);
+});
+
+test("a parameter or component named in front of a = is not the attribute", () => {
+  const source = classWith(
+    "    DATA name TYPE string.",
+    `    DATA(a1) = lo->read( name = name ).
+    DATA(a2) = VALUE ty_row( id = 1 name = name ).
+    mt = VALUE #( ( id = 1 name = name ) ( name = \`x\` ) ).
+    mt = VALUE #( FOR r IN mt WHERE ( name = name ) ( r ) ).
+    DATA(a3) = mt[ name = name ].
+    CREATE OBJECT lo EXPORTING name = name.
+    LOOP AT mt INTO ls WHERE name = name.
+    READ TABLE mt WITH KEY name = name INTO ls.
+    SORT mt BY name.
+    SELECT name FROM ztab WHERE name = @name INTO TABLE @mt.`
+  );
+  assert.deepEqual(renamed(source, "name").slice(1), [
+    "DATA(a1) = lo->read( name =|name ).",
+    "DATA(a2) = VALUE ty_row( id = 1 name =|name ).",
+    "mt = VALUE #( ( id = 1 name =|name ) ( name = `x` ) ).",
+    "mt = VALUE #( FOR r IN mt WHERE ( name =|name ) ( r ) ).",
+    "DATA(a3) = mt[ name =|name ].",
+    "CREATE OBJECT lo EXPORTING name =|name.",
+    "LOOP AT mt INTO ls WHERE name =|name.",
+    "READ TABLE mt WITH KEY name =|name INTO ls.",
+    "SELECT name FROM ztab WHERE name = @|name INTO TABLE @mt.",
+  ]);
+});
+
+test("an assignment and a condition are still the attribute's", () => {
+  const source = classWith(
+    "    DATA name TYPE string.",
+    `    name = \`x\`.
+    IF name = \`x\` OR ( name = \`y\` AND name IS NOT INITIAL ).
+    DATA(b1) = xsdbool( name = \`x\` ).
+    DATA(b2) = COND #( WHEN name = \`x\` OR ( name = \`y\` ) THEN name ).
+    client->message_toast_display( |{ name }| ).
+    client->_bind( val = name ).
+    mt = VALUE #( ( id = xsdbool( name = \`x\` ) ) ).`
+  );
+  const count = [...source.matchAll(/\bname\b/g)].length;
+  assert.equal(renamed(source, "name").length, count, "every one of them is the attribute");
+});
+
+test("a method's own parameter or variable of that name is left alone", () => {
+  const source =
+    classWith(
+      "    DATA name TYPE string.",
+      "    set_name( name = name ).",
+      "    METHODS: set_name IMPORTING !name TYPE string,\n      read LIKE name."
+    ).replace(
+      "  ENDMETHOD.\nENDCLASS.\n",
+      `  ENDMETHOD.
+  METHOD set_name.
+    me->name = name.
+  ENDMETHOD.
+  METHOD local.
+    DATA(name) = me->name.
+    WRITE name.
+  ENDMETHOD.
+  METHOD plain.
+    CLEAR name.
+  ENDMETHOD.
+ENDCLASS.
+`
+    );
+  assert.deepEqual(renamed(source, "name"), [
+    "DATA|name TYPE string.",
+    "read LIKE|name.",
+    "set_name( name =|name ).",
+    "me->|name = name.",
+    "DATA(name) = me->|name.",
+    "CLEAR|name.",
+  ]);
+  // and the cursor on the parameter is on no attribute
+  assert.equal(attributeAt(source, source.indexOf("!name") + 2), undefined);
+});
+
+test("a structure declared over several statements keeps its fields", () => {
+  const source = classWith(
+    `    TYPES BEGIN OF ty_row.
+    TYPES name TYPE string.
+    TYPES END OF ty_row.
+    TYPES: BEGIN OF ty_wide, id TYPE i.
+    INCLUDE TYPE ty_row.
+    TYPES: title TYPE string, END OF ty_wide.
+    DATA name TYPE string.
+    DATA title TYPE string.
+    DATA BEGIN OF ms_data.
+    DATA only_here TYPE string.
+    DATA END OF ms_data.`,
+    "    name = title."
+  );
+  assert.deepEqual(renamed(source, "name"), ["DATA|name TYPE string.", "|name = title."]);
+  assert.deepEqual(renamed(source, "title"), ["DATA|title TYPE string.", "name =|title."]);
+  assert.deepEqual(renamed(source, "only_here"), [], "a field is no attribute");
+});
+
+test("a wire whose id is no literal does not take the next argument for it", () => {
+  // the id comes from a variable or a template: the first LITERAL behind the
+  // action is then its method, and F2 and the completion called that an id
+  const dynamic = (id: string) =>
+    classWith(
+      "    DATA mv_id TYPE string.",
+      `    client->follow_up_action( client->_event_client(
+        action = client->cs_event-control_by_id
+        t_arg  = VALUE #( ( ${id} ) ( \`setBusy\` ) ( \`true\` ) ) ) ).`
+    );
+  assert.deepEqual(idLiterals(dynamic("mv_id")), []);
+  assert.deepEqual(idLiterals(dynamic("|row_{ mv_id }|")), []);
+  assert.deepEqual(idLiterals(dynamic("`TABLE`")).map((l) => l.name), ["TABLE"]);
+});
+
+test("an event that is called like an action arms nothing behind it", () => {
+  const source = classWith(
+    "",
+    `    view->tag( n = \`Button\` )->a( n = \`press\` v = client->_event( \`SET_FOCUS\` )
+        )->a( n = \`text\` v = \`Focus\` ).`
+  );
+  assert.deepEqual(idLiterals(source), []);
 });

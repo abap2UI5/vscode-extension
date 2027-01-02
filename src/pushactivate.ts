@@ -57,9 +57,14 @@ import { reportLogonFailure, strategyForSystem } from "./logonprompt";
 const SERVER_SCHEME = "abap2ui5-server";
 const REQUEST_TIMEOUT_MS = 120_000;
 
-/** The texts the diff editor's server side is served from. */
+/** The texts the diff editor's server side is served from. NOT dropped when
+ *  the document closes: VS Code closes a virtual document it kept hidden for
+ *  a few minutes and asks the provider again when the tab is returned to -
+ *  a forgotten text showed the whole class as "local only" in a diff that
+ *  was still open (modelview.ts met the same). The newest ones are kept. */
 let diffId = 0;
 const serverTexts = new Map<string, string>();
+const MAX_SERVER_TEXTS = 40;
 
 let diagnostics: vscode.DiagnosticCollection | undefined;
 let flow: PushFlow | undefined;
@@ -239,6 +244,10 @@ function hostFor(session: Session): PushFlowHost {
       }
       return { sources, dirty };
     },
+    activeSystemKey: () => {
+      const profile = activeSystem(session.ctx);
+      return profile && `${profile.name}|${profile.template}`;
+    },
     system: async (caller) => {
       if (caller === "user") {
         const profile = await ensureSystem(session.ctx);
@@ -312,7 +321,10 @@ function hostFor(session: Session): PushFlowHost {
           detail:
             `The source of ${className} on ${where} is replaced by the local files ` +
             `(${fileCount} of them) and activated, under your user. ` +
-            `After a successful activation with a known timestamp, this window remembers your choice for this class and system.`,
+            `After a successful activation with a known timestamp, this window remembers your choice for this class and system. ` +
+            // docs/verification.md: the write path is built from the ADT
+            // protocol's description, not yet confirmed release by release
+            `Push and Activate is a preview feature: compare first when in doubt.`,
         },
         PUSH,
         COMPARE
@@ -379,6 +391,10 @@ function hostFor(session: Session): PushFlowHost {
       const publish = (text: string) => {
         const key = String(++diffId);
         serverTexts.set(key, text);
+        for (const old of serverTexts.keys()) {
+          if (serverTexts.size <= MAX_SERVER_TEXTS) break;
+          serverTexts.delete(old);
+        }
         return vscode.Uri.from({ scheme: SERVER_SCHEME, path: `/${key}.abap` });
       };
       while (true) {
@@ -441,7 +457,7 @@ function showOutcome(session: Session, outcome: PushOutcome, caller: PushCaller)
       `push: ${className} written (${written})${transport}${by}, activation failed - ${errors} error(s)` +
         (result.activation.inactive.length ? `, inactive: ${result.activation.inactive.join(", ")}` : "")
     );
-    if (session.currentTarget?.className === className) {
+    if (session.currentTarget?.className === className && session.currentTarget.system === system.name) {
       postToShownApp(session, staleMessage("Not activated - see the Problems view"));
     }
     if (tell) {
@@ -505,9 +521,6 @@ export function registerPushActivate(context: vscode.ExtensionContext, session: 
   diagnostics = vscode.languages.createDiagnosticCollection("abap2ui5-activation");
   context.subscriptions.push(
     diagnostics,
-    vscode.workspace.onDidCloseTextDocument(doc => {
-      if (doc.uri.scheme === SERVER_SCHEME) serverTexts.delete(doc.uri.path.slice(1, -5));
-    }),
     vscode.commands.registerCommand("abap2ui5.compareServer", async () => {
       const uri = vscode.window.activeTextEditor?.document.uri;
       if (uri?.scheme !== "file") return vscode.window.showWarningMessage("Open an ABAP class on disk to compare.");

@@ -90,6 +90,26 @@ test("a value knows both the control and the member it belongs to", () => {
   assert.equal(context?.member, "type");
 });
 
+test("a result of COND / SWITCH is a value position, its condition is not", () => {
+  const valueAt = (value: string) => {
+    const context = abapAt(
+      HEAD + "    )->tag( `Button` )->a( n = `type` v = " + value + " )."
+    );
+    return context && [context.kind, context.control, context.member, context.prefix];
+  };
+  const type = (prefix: string) => ["value", "sap.m.Button", "type", prefix];
+  assert.deepEqual(valueAt("COND #( WHEN a = b THEN `Em‸` ELSE `Default` )"), type("Em"));
+  assert.deepEqual(valueAt("COND string( WHEN a = `x` THEN `Default` ELSE `‸` )"), type(""));
+  assert.deepEqual(valueAt("SWITCH #( lv WHEN `x`\n THEN `‸` )"), type(""));
+  assert.deepEqual(
+    valueAt("COND #( WHEN a = b THEN COND #( WHEN c = d THEN `‸` ) )"),
+    type("")
+  );
+  assert.equal(valueAt("COND #( WHEN a = `‸` THEN `Default` )"), undefined);
+  assert.equal(valueAt("lv && COND #( WHEN a = b THEN `‸` )"), undefined);
+  assert.equal(valueAt("lo->get( `‸` )"), undefined);
+});
+
 test("an a( ) after end( ) belongs to the closed container, not the last tag", () => {
   // the builder (and the linter's reconstruction) pops on end( ): what
   // follows is an attribute of the container - reading it lexically offered
@@ -175,6 +195,29 @@ test("raw XML: the tag name, an attribute and a value", () => {
   assert.equal(value?.kind, "value");
   assert.equal(value?.control, "sap.m.Button");
   assert.equal(value?.member, "type");
+});
+
+test("raw XML: a name being typed in front of a tag leaves that tag alone", () => {
+  for (const [marked, prefix] of [
+    ['<Page xmlns="sap.m"><‸</Page>', ""],
+    ['<Page xmlns="sap.m"><Bu‸</Page>', "Bu"],
+    ['<Page xmlns="sap.m"><Bu‸<Text/></Page>', "Bu"],
+  ]) {
+    const { source } = at(marked);
+    const context = xmlAt(marked);
+    assert.equal(context?.kind, "control");
+    assert.equal(source.slice(context!.start, context!.end), prefix);
+  }
+});
+
+test("raw XML: a value without its closing quote ends on its own line", () => {
+  const marked = '<Button xmlns="sap.m" type="Em‸\n  text="Save"/>';
+  const context = xmlAt(marked);
+  assert.equal(context?.member, "type");
+  assert.equal(at(marked).source.slice(context!.start, context!.end), "Em");
+  // one that is closed on a later line still is a value position
+  const multi = xmlAt('<Button xmlns="sap.m" text="a‸\n  b" type="x"/>');
+  assert.equal(multi?.member, "text");
 });
 
 test("raw XML: between two tags there is nothing to offer", () => {
@@ -322,6 +365,83 @@ test("an aggregation bound via client->_bind( ) still names its path", () => {
       "    )->tag( n = `Text` )->a( n = `text` v = `{‸` )"
   );
   assert.deepEqual(context?.aggregations, ["/MT_TRAVELS"]);
+});
+
+test("an aggregation bound in any spelling the corpus uses names its path", () => {
+  const rowsOf = (items: string) =>
+    bindingAt(
+      HEAD +
+        `    )->ele( \`List\` )->a( n = \`items\` v = ${items}\n` +
+        "    )->tag( `Text` )->a( n = `text` v = `{‸` )"
+    )?.aggregations;
+  for (const items of [
+    "client->_bind( val = travels omit_initial = abap_true )",
+    "client->_bind( val = travels omit_initial_paths = VALUE #( ( `A` ) ) )",
+    "me->client->_bind( me->travels )",
+    "mo_client->_bind( travels )",
+    "|{ client->_bind( travels ) }|",
+    "|\\{/TRAVELS\\}|",
+    "|\\{path: '/TRAVELS'\\}|",
+    "|\\{path: '{ client->_bind_path( travels ) }', templateShareable: false\\}|",
+    "`{path:'` && client->_bind( val = travels path = abap_true ) && `', sorter: {path: 'X'} }`",
+  ]) {
+    assert.deepEqual(rowsOf(items), ["/TRAVELS"], items);
+  }
+});
+
+test("an aggregation whose path cannot be read still hands a row down", () => {
+  // the inner list's rows are unknown - not those of the list around it
+  const nested = (items: string) =>
+    bindingAt(
+      HEAD +
+        "    )->ele( `List` )->a( n = `items` v = `{/TRAVELS}`\n" +
+        `    )->ele( \`List\` )->a( n = \`items\` v = ${items}\n` +
+        "    )->tag( `Text` )->a( n = `text` v = `{‸` )"
+    )?.aggregations;
+  assert.deepEqual(nested("lv_items"), ["/TRAVELS", "?"]);
+  assert.deepEqual(
+    nested("client->_bind( val = travels custom_mapper = lo_mapper )"),
+    ["/TRAVELS", "?"]
+  );
+  // a named model's rows leave the default model's context alone
+  assert.deepEqual(nested("`{other>/ROWS}`"), ["/TRAVELS"]);
+});
+
+test("an element binding is a level of the context, the control's own included", () => {
+  const rowsOf = (chain: string) => bindingAt(HEAD + chain)?.aggregations;
+  const panel = "    )->ele( `Panel` )->a( n = `binding` v = ";
+  assert.deepEqual(
+    rowsOf(panel + "`{/SEL}`\n    )->tag( `Text` )->a( n = `text` v = `{‸` )"),
+    ["/SEL"]
+  );
+  assert.deepEqual(
+    rowsOf(
+      panel +
+        "`{/SEL}`\n    )->ele( `List` )->a( n = `items` v = `{STOPS}`\n" +
+        "    )->tag( `Text` )->a( n = `text` v = `{‸` )"
+    ),
+    ["/SEL", "STOPS"]
+  );
+  // on the control itself, in front of the cursor or behind it
+  const text = "    )->tag( `Text` )->a( n = `text` v = `{‸}` )->a( n = `binding` v = `{/SEL}` ).";
+  assert.deepEqual(rowsOf(text), ["/SEL"]);
+  // the binding does not resolve against itself, and nothing leaks behind it
+  assert.deepEqual(rowsOf(panel + "`{‸` )"), []);
+  assert.deepEqual(
+    rowsOf(
+      panel + "`{/SEL}`\n    )->end( )->tag( `Text` )->a( n = `text` v = `{‸` )"
+    ),
+    []
+  );
+  // a row of a table is bound, which one is not followed
+  assert.deepEqual(
+    rowsOf(
+      panel +
+        "|\\{{ client->_bind( val = t path = abap_true ) }/0\\}|\n" +
+        "    )->tag( `Text` )->a( n = `text` v = `{‸` )"
+    ),
+    ["?"]
+  );
 });
 
 test("a structure component bound via _bind flattens like the framework does", () => {
@@ -966,6 +1086,38 @@ test("the outline agrees with the linter's reconstruction of the starter class",
   assert.deepEqual(labelTree(viewOutline(source)), linterTree(docs[0].children));
 });
 
+test("a view helper starts on the root, not inside the method above it", () => {
+  const { viewOutline } = require("../context") as typeof import("../context");
+  const helpers =
+    "METHOD render_header.\n" +
+    "  io_page->ele( `headerContent` )->ele( `Toolbar`\n" +
+    "      )->tag( `Button` )->a( n = `text` v = `New` ).\n" +
+    "ENDMETHOD.\n" +
+    "METHOD render_table.\n";
+  assert.deepEqual(
+    labelTree(
+      viewOutline(helpers + "  io_page->ele( `List` )->tag( `StandardListItem` ).\nENDMETHOD.\n")
+    ),
+    [
+      { headerContent: [{ Toolbar: [{ Button: [] }] }] },
+      { List: [{ StandardListItem: [] }] },
+    ]
+  );
+  // what `io_page` points at is not in this method: no control, rather than
+  // the Button the method above ended on
+  assert.equal(abapAt(helpers + "  io_page->a( n = `‸` ).\n"), undefined);
+  // a parameter named like the variable it is passed still resolves
+  assert.equal(
+    abapAt(
+      "METHOD main.\n  DATA(view) = z2ui5_cl_ui5_view_builder=>factory( ).\n" +
+        "  DATA(page) = view->ele( `Shell` )->ele( `Page` ).\n" +
+        "  render( page ).\nENDMETHOD.\n" +
+        "METHOD render.\n  page->a( n = `‸` ).\nENDMETHOD.\n"
+    )?.control,
+    "sap.m.Page"
+  );
+});
+
 test("a member written on the handle belongs to the handle's element", () => {
   // right after the capture, Page has no children yet: page->a( ) is Page's
   const head = STARTER.slice(0, STARTER.indexOf("page->tag( `Input`"));
@@ -1144,4 +1296,19 @@ test("bindableAttributes lists the PUBLIC instance DATA and nothing else", () =>
     { name: "ms_head", table: false },
   ]);
   assert.deepEqual(bindableAttributes("REPORT z.\n"), [], "no PUBLIC SECTION, nothing");
+});
+
+test("bindableAttributes: a long commented-out block costs one pass, not one per line", () => {
+  const { bindableAttributes } = require("../context") as typeof import("../context");
+  // every comment line is a blank line in the blanked source, and `^\s*` ran
+  // to the end of the block from each: seconds for 10,000 lines
+  const block = "* lv_x = do_something( iv_a = 1 ).\n".repeat(10_000);
+  const source =
+    block +
+    "CLASS zcl_a DEFINITION PUBLIC.\n  PUBLIC SECTION.\n    DATA mv_a TYPE string.\n" +
+    block +
+    "  PRIVATE SECTION.\n    DATA mv_b TYPE string.\nENDCLASS.\n";
+  const started = Date.now();
+  assert.deepEqual(bindableAttributes(source), [{ name: "mv_a", table: false }]);
+  assert.ok(Date.now() - started < 2000, `took ${Date.now() - started} ms`);
 });

@@ -2,7 +2,7 @@
 
 Status: **decided** (section 6); T06c started with the interface and the certificate;
 OAuth with a service key (3.3) and the browser logon (3.1) are implemented too. It
-answers T06a in `ROADMAP.md`: which mechanisms, in which order, how each gets,
+answers T06a in `docs/dev/roadmap-2026.md`: which mechanisms, in which order, how each gets,
 stores, renews and sends its secret, and what `AuthStrategy` (T06b) must gain
 for T06c. No SAP system was available: every unconfirmed statement about the
 SAP side is marked *(verify)*. Statements about this repository are from the

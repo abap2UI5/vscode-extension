@@ -72,11 +72,22 @@ export function parseOpenUri(uri: string): OpenRequest {
   if (typeof url !== "string") {
     return url;
   }
-  const name = params.get("name") ?? decodeURIComponent(new URL(url).pathname.split("/").pop() ?? "");
+  const name = params.get("name") ?? fileNameOf(url);
   if (!CLASS_FILE.test(name)) {
     return { kind: "error", message: `${name || "The URL"} does not name a class file, like zcl_my_app.clas.abap.` };
   }
   return { kind: "url", name: name.toLowerCase(), url };
+}
+
+/** The last path segment of `url`, decoded - as written when its escapes
+ *  decode to nothing (`%zz`), which no class file name matches. */
+function fileNameOf(url: string): string {
+  const segment = new URL(url).pathname.split("/").pop() ?? "";
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
 }
 
 /** The URL a class may be downloaded from, or why not. */

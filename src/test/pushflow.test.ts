@@ -82,6 +82,7 @@ function harness(over: Partial<PushFlowHost> = {}, sys = system()) {
     trusted: () => true,
     readClass: async () => ({ sources: { main: LOCAL_MAIN }, dirty: [] }),
     system: async () => ({ name: "DEV", launchUrlFor: (c) => `https://dev.example:44300/sap/bc/z2ui5?app_start=${c}&sap-client=100` }),
+    activeSystemKey: () => "DEV",
     isProduction: () => false,
     connect: async () => {
       note("connect");
@@ -148,6 +149,19 @@ test("an agent's call is refused while an editor of the class holds unsaved chan
   assert.equal(o.kind, "refused");
   assert.match((o as { reason: string }).reason, /unsaved changes.*src\/zcl_demo_app\.clas\.abap, src\/zcl_demo_app\.clas\.locals_imp\.abap/);
   assert.deepEqual(h.asked, [], "no connect, no question");
+});
+
+test("a file that is not UTF-8 is refused - its umlauts would reach the system as U+FFFD", async () => {
+  // what both reads of the host make of a Windows-1252 file
+  const text = new TextDecoder("utf-8").decode(Buffer.from("* Gr\u00f6\u00dfe\n", "latin1"));
+  const h = harness({ readClass: async () => ({ sources: { main: LOCAL_MAIN, implementations: text }, dirty: [] }) });
+  for (const caller of ["user", "agent"] as const) {
+    const outcome = await h.flow.push(MAIN_FILE, caller);
+    assert.equal(outcome.kind, "refused");
+    assert.match("reason" in outcome ? outcome.reason : "", /src\/zcl_demo_app\.clas\.locals_imp\.abap holds characters.*UTF-8/);
+  }
+  assert.deepEqual(h.kinds(), []);
+  assert.deepEqual(h.sys.calls, []);
 });
 
 test("a production system is refused before the connection and any question - its origin is enough", async () => {
@@ -359,6 +373,81 @@ test("agent calls run one at a time: the second question waits for the first ans
   const other = `${WS}/src/zcl_other.clas.abap`;
   await Promise.all([h.flow.push(MAIN_FILE, "agent"), h.flow.push(other, "agent").catch(() => undefined)]);
   assert.equal(maxOpen, 1);
+});
+
+test("a second push of a class waits for the first and sends what the file holds by then", async () => {
+  // the system's lock: whoever comes second is refused, as a real one does
+  let locked = false;
+  let source = SERVER_MAIN;
+  let local = LOCAL_MAIN;
+  const sys = system({
+    [`GET ${META}/source/main`]: () => answer(200, source),
+    [`POST ${META}?LOCK`]: () => {
+      if (locked) return answer(403, fixture("lock-held.xml"));
+      locked = true;
+      return answer(200, fixture("lock-local.xml"));
+    },
+    [`PUT ${META}/source/main`]: () => {
+      source = local;
+      return answer(200);
+    },
+    [`POST ${META}?UNLOCK`]: () => {
+      locked = false;
+      return answer(200);
+    },
+  });
+  // every answer takes a while, so two pushes overlap
+  const h = harness({
+    readClass: async () => ({ sources: { main: local }, dirty: [] }),
+    request: async (url, init) => {
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      return sys.request(url, init);
+    },
+  }, sys);
+  const first = h.flow.push(MAIN_FILE, "user");
+  const second = h.flow.push(MAIN_FILE.replace(".clas.abap", ".clas.locals_imp.abap"), "user");
+  await new Promise((resolve) => setTimeout(resolve, 3));
+  local = LOCAL_MAIN.replace("* changed", "* changed again");
+  assert.equal(sent(await first).record.outcome, "activated");
+  assert.equal(sent(await second).record.outcome, "activated");
+  assert.match(source, /changed again/);
+  assert.equal(locked, false);
+  assert.deepEqual(h.flow.activations.list().map((r) => r.outcome), ["activated"]);
+});
+
+test("a waiting push never goes to a system chosen in between", async () => {
+  // both systems had their first push, so neither asks a question any more
+  for (const caller of ["user", "agent"] as const) {
+    let active = "DEV";
+    const sys = system();
+    const h = harness({
+      // every answer takes a while, so the second push has to wait
+      request: async (url, init) => {
+        await new Promise((resolve) => setTimeout(resolve, 1));
+        return sys.request(url, init);
+      },
+      activeSystemKey: () => active,
+      confirmActions: () => false,
+      system: async () => ({
+        name: active,
+        launchUrlFor: (c) => `https://${active.toLowerCase()}.example/sap/bc/z2ui5?app_start=${c}`,
+      }),
+    });
+    sent(await h.flow.push(MAIN_FILE, caller));
+    active = "QAS";
+    sent(await h.flow.push(MAIN_FILE, caller));
+    active = "DEV";
+    const first = h.flow.push(MAIN_FILE, caller);
+    const second = h.flow.push(MAIN_FILE, caller);
+    await new Promise((resolve) => setImmediate(resolve));
+    const before = h.flow.activations.list().find((r) => r.system === "QAS");
+    active = "QAS";
+    sent(await first);
+    const refused = await second;
+    assert.equal(refused.kind, "refused");
+    assert.match((refused as { reason: string }).reason, /active system changed/);
+    assert.deepEqual(h.flow.activations.list().find((r) => r.system === "QAS"), before);
+  }
 });
 
 test("the activation log keeps the last outcome per system and class, newest first", () => {

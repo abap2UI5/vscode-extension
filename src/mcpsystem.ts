@@ -9,6 +9,7 @@ import {
   handleMcpBatch,
   McpTool,
   textResult,
+  writeAnswer,
 } from "./mcprpc";
 import { searchClassRefs, searchClasses } from "./appsearch";
 import {
@@ -18,6 +19,7 @@ import {
   createAgentAppTools,
   ENABLE_APP_TOOLS_KEY,
   PROBE_CLASS,
+  runAppTarget,
   type AgentSystem,
   type ConfirmAnswer,
   type ConfirmRequest,
@@ -206,7 +208,8 @@ function buildTools(deps: SystemMcpDeps): McpTool[] {
             .join("\n") +
             "\n\n* = active system" +
             (systems.some((s) => s.role === "production")
-              ? "\n[production] = app_start and app_act are refused there"
+              ? "\n[production] = nothing is started, operated or pushed there: " +
+                "run_app_on_system, app_start, app_act and push_and_activate are refused"
               : "")
         );
       },
@@ -222,7 +225,7 @@ function buildTools(deps: SystemMcpDeps): McpTool[] {
         properties: {
           query: {
             type: "string",
-            description: "Part of the class name, e.g. 'z2ui5' or 'zcl_travel'.",
+            description: "Start of the class name, e.g. 'z2ui5' or 'zcl_travel'; `*` stands for any characters ('*travel').",
           },
         },
         required: ["query"],
@@ -262,8 +265,10 @@ function buildTools(deps: SystemMcpDeps): McpTool[] {
         "Runs an abap2UI5 app class on the active SAP system (through the " +
         "extension's auth proxy) in headless Chromium and returns a " +
         "screenshot of what it renders. The real-system counterpart of the " +
-        "abap2UI5 server's sandbox `run_app`. The optional `viewport` " +
-        "renders at a device width (desktop is the default).",
+        "abap2UI5 server's sandbox `run_app`. Loading the app runs its " +
+        "start code on the system, so it is refused on a system marked as " +
+        "production. The optional `viewport` renders at a device width " +
+        "(desktop is the default).",
       inputSchema: {
         type: "object",
         properties: {
@@ -287,18 +292,18 @@ function buildTools(deps: SystemMcpDeps): McpTool[] {
         required: ["class"],
       },
       handler: async (args) => {
-        const className = String(args.class).trim().toUpperCase();
-        if (!className) {
-          return textResult("class is required", true);
+        // the class name's shape and the production refusal - before and
+        // after the connect flow (runAppTarget)
+        const target = await runAppTarget(args.class, {
+          activeSystem: deps.activeSystem?.bind(deps),
+          connect,
+          log: deps.log,
+        });
+        if ("refusal" in target) {
+          return textResult(target.refusal, true);
         }
+        const className = target.className;
         const theme = String(args.theme ?? "").trim();
-        const connection = await connect();
-        if (!connection) {
-          return textResult(
-            "the user cancelled the system/credential picker",
-            true
-          );
-        }
         let url = deps.frameUrlFor(className);
         if (!url) {
           return textResult("could not build a launch URL - is a system configured?", true);
@@ -580,13 +585,12 @@ export function createSystemMcpServer(
     const messages = Array.isArray(parsed) ? parsed : [parsed];
     // one message per answer, and one failing message answered on its own -
     // never the whole request (see handleMcpBatch)
-    const answers = await handleMcpBatch(messages, tools, info, deps.log);
-    if (!answers.length) {
-      res.writeHead(202).end();
-      return;
-    }
-    res.writeHead(200, { "content-type": "application/json" });
-    res.end(JSON.stringify(Array.isArray(parsed) ? answers : answers[0]));
+    await writeAnswer(
+      res,
+      handleMcpBatch(messages, tools, info, deps.log).then((answers) =>
+        !answers.length ? undefined : Array.isArray(parsed) ? answers : answers[0]
+      )
+    );
   };
 
   let disposed = false;

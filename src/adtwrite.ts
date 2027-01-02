@@ -295,12 +295,18 @@ export async function readServerSource(
 export async function pushClass(req: PushRequest, deps: AdtWriteDeps): Promise<PushResult> {
   const written: ClassPart[] = [];
   const created: ClassPart[] = [];
+  const lock = { left: false };
   let result: PushResult;
   try {
-    result = await performPush(req, deps, written, created);
+    result = await performPush(req, deps, written, created, lock);
   } catch (error) {
-    if (!written.length && !created.length) throw error;
+    if (!written.length && !created.length && !lock.left) throw error;
     result = { outcome: "failed", reason: String(error) };
+  }
+  if (lock.left && (result.outcome === "failed" || result.outcome === "refused")) {
+    result.reason +=
+      ` The lock on ${req.className} could not be released - the system keeps it until your ` +
+      "session there ends (transaction SM12 shows it).";
   }
   if ((result.outcome === "failed" || result.outcome === "refused") && (written.length || created.length)) {
     const pending = CLASS_PARTS.filter(part => req.sources[part] !== undefined && !written.includes(part));
@@ -316,7 +322,7 @@ export async function pushClass(req: PushRequest, deps: AdtWriteDeps): Promise<P
   return result;
 }
 
-async function performPush(req: PushRequest, deps: AdtWriteDeps, written: ClassPart[], created: ClassPart[]): Promise<PushResult> {
+async function performPush(req: PushRequest, deps: AdtWriteDeps, written: ClassPart[], created: ClassPart[], lockState: { left: boolean }): Promise<PushResult> {
   const { className } = req;
   const log = deps.log ?? (() => undefined);
   const session = new AdtSession(deps, req.sapClient);
@@ -451,20 +457,25 @@ async function performPush(req: PushRequest, deps: AdtWriteDeps, written: ClassP
       }
     } finally {
       // 6. unlock - whatever happened above
+      let released = false;
       try {
         const res = await session.send("POST", classPath(className), {
           _action: "UNLOCK",
           lockHandle: lock.lockHandle,
         }, { stateful: true });
-        log(ok(res) ? `push: ${className} unlocked` : `push: unlocking ${className} answered ${res.status}`);
+        released = ok(res);
+        log(released ? `push: ${className} unlocked` : `push: unlocking ${className} answered ${res.status}`);
       } catch (err) {
         log(`push: unlocking ${className} failed - ${err instanceof Error ? err.message : String(err)}`);
       }
       try {
-        await session.send("GET", "/sap/bc/adt/compatibility/graph", {}, { stateful: false });
+        // the end of the session releases its locks, too
+        const res = await session.send("GET", "/sap/bc/adt/compatibility/graph", {}, { stateful: false });
+        released ||= ok(res);
       } catch {
         // best effort: the server ends an idle stateful session on its own
       }
+      lockState.left = !released;
     }
   }
 

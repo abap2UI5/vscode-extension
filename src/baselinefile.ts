@@ -1,7 +1,8 @@
 import * as fs from "fs";
 import * as path from "path";
 import { PropertyFinding } from "@abap2ui5/linter/properties";
-import { baselineBase, findingKey, migrateKey } from "@abap2ui5/linter/baseline";
+import { baselineBase, findingKey, migrateKey, updateBaseline } from "@abap2ui5/linter/baseline";
+import { cliCollects } from "./checkcore";
 
 /*
  * Reading and appending to the repo's abap2ui5lint baseline file.
@@ -20,6 +21,9 @@ const NOTE =
 interface Baseline {
   note?: string;
   findings?: Record<string, number>;
+  /** The entries marked as the linter's mistake rather than debt: key -> why
+   *  the code is correct (`--report-false-positives` writes issues from it). */
+  falsePositives?: Record<string, string>;
 }
 
 /**
@@ -37,18 +41,36 @@ export function readBaseline(baselineFile: string): Baseline {
   } catch {
     return {};
   }
+  // a byte-order mark (Notepad, PowerShell) is no JSON - `loadBaseline` in
+  // the linter drops it too, so such a file works in CI
+  text = text.replace(/^\uFEFF/, "");
   if (!text.trim()) {
     return {};
   }
-  try {
-    return JSON.parse(text) as Baseline;
-  } catch (err) {
-    throw new Error(
-      `not a valid baseline file (${String(err)}) - fix or delete it, ` +
+  const invalid = (why: string) =>
+    new Error(
+      `not a valid baseline file (${why}) - fix or delete it, ` +
         "adding to it now would discard every entry it already carries"
     );
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch (err) {
+    throw invalid(String(err));
   }
+  // valid JSON and no baseline: written over, whatever it held was gone
+  if (!isObject(parsed)) {
+    throw invalid("expected a JSON object");
+  }
+  const baseline = parsed as Baseline;
+  if (baseline.findings !== undefined && !isObject(baseline.findings)) {
+    throw invalid("'findings' must be an object");
+  }
+  return baseline;
 }
+
+const isObject = (value: unknown): value is object =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** Resolve the nearest existing ancestor too. On macOS a new nested
  * directory under /var otherwise compares against its /private/var root. */
@@ -125,19 +147,39 @@ function assertWritable(baselineFile: string, root: string | undefined): void {
 
 /** The one way a baseline is written: keys sorted for a stable diff, the
  *  stored note preserved, one trailing newline - shared by the append and
- *  the rebuild so the file format cannot fork. */
+ *  the rebuild so the file format cannot fork. The `falsePositives` marks of
+ *  `stored` stay for every key that is still an entry, as `--update-baseline`
+ *  keeps them: the reason is somebody's own text, and it used to be gone
+ *  after the first finding added from the editor. */
 function writeBaseline(
   baselineFile: string,
-  note: string | undefined,
+  stored: Baseline,
   findings: Record<string, number>
 ): { entries: number; findings: number } {
   const sorted: Record<string, number> = {};
   for (const k of Object.keys(findings).sort()) {
     sorted[k] = findings[k];
   }
+  const marks: Record<string, string> = {};
+  for (const [k, reason] of Object.entries(stored.falsePositives ?? {}).sort()) {
+    const key = migrateKey(k);
+    if (Object.hasOwn(sorted, key)) {
+      marks[key] = reason;
+    }
+  }
+  // the config may name a folder that is not there yet - the CLI creates it
+  fs.mkdirSync(path.dirname(baselineFile), { recursive: true });
   fs.writeFileSync(
     baselineFile,
-    `${JSON.stringify({ note: note ?? NOTE, findings: sorted }, null, 2)}\n`
+    `${JSON.stringify(
+      {
+        note: stored.note ?? NOTE,
+        findings: sorted,
+        ...(Object.keys(marks).length ? { falsePositives: marks } : {}),
+      },
+      null,
+      2
+    )}\n`
   );
   return {
     entries: Object.keys(sorted).length,
@@ -188,21 +230,27 @@ export function baselineKeys(
  * would be a file nobody can keep green. What it costs is that every waiver
  * here is a waiver of something that exists today, which is exactly the
  * promise a baseline makes.
+ *
+ * Replaced is what was LOOKED AT: the files handed in and everything under
+ * `walked`, the folder the sweep covered. An entry of an existing file
+ * elsewhere stays (the linter's own `updateBaseline`) - with only a subfolder
+ * of the repository open, the rebuild used to drop every other entry.
  */
 export function rebuildBaseline(
   baselineFile: string,
   files: ReadonlyArray<{ file: string; findings: readonly PropertyFinding[] }>,
-  root: string | undefined
+  root: string | undefined,
+  walked: readonly string[] = []
 ): { entries: number; findings: number } {
   assertWritable(baselineFile, root);
   const raw = readBaseline(baselineFile);
-  const counted: Record<string, number> = {};
-  for (const { file, findings } of files) {
-    for (const key of baselineKeys(baselineFile, file, findings)) {
-      counted[key] = (counted[key] ?? 0) + 1;
-    }
-  }
-  return writeBaseline(baselineFile, raw.note, counted);
+  const counted = updateBaseline(
+    new Map(Object.entries(raw.findings ?? {})),
+    files.map(({ file, findings }) => ({ file, findings: [...findings] })),
+    baselineBase(baselineFile),
+    { scope: [...walked] }
+  );
+  return writeBaseline(baselineFile, raw, Object.fromEntries(counted));
 }
 
 /**
@@ -246,7 +294,29 @@ export function addAllToBaseline(
     }
   }
   if (added.length) {
-    writeBaseline(baselineFile, raw.note, findings);
+    writeBaseline(baselineFile, raw, findings);
   }
   return added;
+}
+
+/**
+ * Does a swept file belong into the baseline of `governing` - would the CLI,
+ * run over that config's directory, collect it and read this baseline for it?
+ * Not a document without a file, not one another config governs, not one the
+ * walk never reaches: an entry for any of those is STALE in CI.
+ *
+ * Judged from the CONFIG's directory. It used to be the baseline file's own:
+ * with `"baseline": "lint/baseline.json"` every source lay "outside", and
+ * the rebuild wrote an empty baseline over the one that was there. A key may
+ * start with `../` - the CLI writes them so.
+ */
+export function belongsInBaseline(
+  file: { path: string; configFile: string | undefined },
+  governing: { configFile: string; ignore?: readonly string[] }
+): boolean {
+  const root = path.dirname(governing.configFile);
+  return (
+    file.configFile === governing.configFile &&
+    cliCollects(path.relative(root, file.path), { ignore: governing.ignore, root })
+  );
 }

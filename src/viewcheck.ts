@@ -1,6 +1,6 @@
 import * as vscode from "vscode";
 import { CONFIG_SECTION } from "./settings";
-import { onDidChangeCheckTarget } from "./checktarget";
+import { checkTargetGeneration, lintConfigChanged, onDidChangeCheckTarget } from "./checktarget";
 import * as path from "path";
 import { PropertyFinding } from "@abap2ui5/linter/properties";
 import { clearRenderGateFailure, renderGateState } from "./rendergate";
@@ -8,7 +8,13 @@ import { snapshotError, snapshotUi5Version } from "./snapshot";
 import { configRelative, GateResult, runGate, VIEW_XML_RE } from "./gate";
 import { labelOf } from "./abapsources";
 import { FindingSeverity, renderGateNote, settleRenderErrors } from "./checkcore";
-import { showProblemsMessage, toDiagnostics, unreadDiagnostics } from "./diagnostics";
+import {
+  dropFindingsOfGoneFiles,
+  dropFindingsOnClose,
+  showProblemsMessage,
+  toDiagnostics,
+  unreadDiagnostics,
+} from "./diagnostics";
 import { onDidChangeClassIndex, registerClassIndex } from "./classindexfeed";
 import { plural } from "./text";
 import { recheckSchedule } from "./checkschedule";
@@ -33,8 +39,15 @@ import {
   cachedUnderConfig,
   clearSweepCache,
   dropCachesIfConfigChanged,
+  forgetDocument,
+  keepRender,
+  keptRender,
   memos,
+  publishedFindings,
+  renderEnded,
+  renderStarted,
   sweepCache,
+  takingOverRender,
 } from "./viewcheckcaches";
 import {
   checkWorkspace,
@@ -127,7 +140,7 @@ export function findingsNow(doc: vscode.TextDocument): PropertyFinding[] {
   const key = doc.uri.toString();
   // a change some other check's option lookup noticed - cheap, unlike
   // resolving the options on every code-action request
-  dropCachesIfConfigChanged();
+  dropCachesIfConfigChanged(checkTargetGeneration());
   const memo = memos.get(key, doc.version, cachedUnderConfig);
   if (memo) {
     return memo.gate.findings;
@@ -140,7 +153,7 @@ export function findingsNow(doc: vscode.TextDocument): PropertyFinding[] {
   const options = optionsFor(doc);
   // the options may have noticed a changed config - under the generation
   // the gate actually runs
-  dropCachesIfConfigChanged();
+  dropCachesIfConfigChanged(checkTargetGeneration());
   return memos.once(key, doc.version, cachedUnderConfig, () => gateDocument(doc, options)).gate
     .findings;
 }
@@ -207,9 +220,11 @@ async function checkDocument(
   doc: vscode.TextDocument,
   diagnostics: vscode.DiagnosticCollection,
   log: (m: string) => void,
-  request: CheckRequest
+  asked: CheckRequest
 ): Promise<void> {
   const key = doc.uri.toString();
+  // this run may supersede a render of the same text
+  const request = takingOverRender(key, doc.version, asked);
   const gen = ++nextGeneration;
   generations.set(key, gen);
   // The buffer counts as much as a newer run does: findings carry offsets into
@@ -247,7 +262,7 @@ async function checkDocument(
   const name = labelOf(doc.uri);
   // the options just resolved may have noticed a changed config: the memo
   // is read under the generation the gate would run under
-  dropCachesIfConfigChanged();
+  dropCachesIfConfigChanged(checkTargetGeneration());
   // The same pipeline `findingsNow` runs, through the same memo: the lens
   // and code-action refetch usually asked for this version before the live
   // check's debounce ended, and the gate then ran twice over the identical
@@ -285,6 +300,7 @@ async function checkDocument(
     } else {
       diagnostics.delete(doc.uri);
     }
+    publishedFindings.published(key, startVersion);
     log(
       `view-check: ${name} [${doc.uri.scheme}] - nothing checkable ` +
         `(${gate.nothingChecked})`
@@ -302,11 +318,27 @@ async function checkDocument(
   let renderSeverity: FindingSeverity | undefined;
   /** The repo config says `render: false` - the gate was not started. */
   let renderOff = false;
-  if (
-    request.render &&
-    config().get<boolean>("viewCheck.render", false) &&
-    gate.renderable
-  ) {
+  const rendersViews = config().get<boolean>("viewCheck.render", false) && gate.renderable;
+  /** The waiver over the REAL file - see the comment at the render run. */
+  const settle = (errors: string[], clean: boolean) => {
+    const file = doc.uri.fsPath || name;
+    return settleRenderErrors(
+      errors,
+      options.rules,
+      [file, configRelative(file, options.configFile)],
+      clean
+    );
+  };
+  if (!request.render && rendersViews && options.render !== false && vscode.workspace.isTrusted) {
+    // not a save: what the gate said about exactly this text still holds
+    const kept = keptRender(key, startVersion);
+    if (kept) {
+      const settled = settle(kept.errors, kept.clean);
+      renderErrors = settled.renderErrors;
+      renderSeverity = settled.severity;
+    }
+  }
+  if (request.render && rendersViews) {
     /* One state, one note. The render half can be missing, busy installing,
      * dead on a timeout or unreadable, and every one of those used to end in
      * an empty `renderErrors` array indistinguishable from a clean render -
@@ -334,21 +366,27 @@ async function checkDocument(
     } else if (state.kind === "busy") {
       helperNote = renderGateNote("skipped-busy");
     } else {
-      const render = await runRenderGate(doc, log, superseded);
+      renderStarted(key, gen, startVersion, request.announce);
+      let render: Awaited<ReturnType<typeof runRenderGate>>;
+      try {
+        render = await runRenderGate(doc, log, superseded);
+      } finally {
+        renderEnded(key, gen);
+      }
       if (superseded()) {
         return; // the document moved on while Chromium was busy
       }
+      const clean = render.outcome === "ok" && !render.result?.skippedRender;
+      keepRender(key, {
+        version: startVersion,
+        errors: render.result?.renderErrors ?? [],
+        clean,
+      });
       /* `rules['render-error']` over the REAL file. The CLI applies the entry
        * itself, but it ran on a scratch copy under os.tmpdir(), so an
        * `exclude` written for `src/02/zcl_app.clas.abap` matched the scratch
        * path never - the repository's waiver held in CI and not here. */
-      const file = doc.uri.fsPath || name;
-      const settledRender = settleRenderErrors(
-        render.result?.renderErrors ?? [],
-        options.rules,
-        [file, configRelative(file, options.configFile)],
-        render.outcome === "ok" && !render.result?.skippedRender
-      );
+      const settledRender = settle(render.result?.renderErrors ?? [], clean);
       renderErrors = settledRender.renderErrors;
       renderSeverity = settledRender.severity;
       if (settledRender.waived) {
@@ -374,6 +412,7 @@ async function checkDocument(
 
   const diags = toDiagnostics(doc, gate.findings, renderErrors, renderSeverity);
   diagnostics.set(doc.uri, [...diags, ...unread]);
+  publishedFindings.published(key, startVersion);
   const unreadNote = unread.length
     ? ` (${plural(unread.length, "value")} the view checker could not read - not judged)`
     : "";
@@ -474,6 +513,7 @@ export function registerViewCheck(
     clearConfigCache();
     clearSweepCache();
     clearCheckable();
+    lintConfigChanged();
     lastVersionLine = "";
     // the memoised findings behind the lightbulb and the "fix all" lens were
     // computed under the old config - the version they are keyed on does not
@@ -581,9 +621,12 @@ export function registerViewCheck(
       }
     }),
 
+    dropFindingsOfGoneFiles(diagnostics),
+
     vscode.workspace.onDidCloseTextDocument((doc) => {
       cancelScheduled(doc.uri);
-      diagnostics.delete(doc.uri);
+      dropFindingsOnClose(doc, diagnostics, publishedFindings);
+      forgetDocument(doc.uri.toString());
       // Nothing compares against this entry any more: cancelScheduled has
       // just made every in-flight run for the document stale, and the
       // generation it was given cannot be handed out again.

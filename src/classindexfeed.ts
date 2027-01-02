@@ -3,7 +3,8 @@ import { ClassIndex, ClassIndexStore } from "./classindex";
 import { ClassIndexSync } from "./classindexsync";
 import {
   abapSources,
-  isAbapDocument,
+  classSources,
+  isAbapClassDocument,
   onDidChangeAbapSources,
   watchAbapSources,
   UNCAPPED,
@@ -27,7 +28,7 @@ const sync = new ClassIndexSync(new ClassIndexStore(), {
   scan: async () =>
     // every class: the gate's verdicts are only as good as the index, and a
     // capped one is partial (see UNCAPPED)
-    (await abapSources(UNCAPPED)).map((source) => ({
+    classSources(await abapSources(UNCAPPED)).map((source) => ({
       key: source.uri.toString(),
       text: source.text,
       fromEditor: source.fromEditor,
@@ -46,6 +47,11 @@ export const onDidChangeClassIndex = changed.event;
  *  call starts, is still out. */
 export function workspaceClassIndex(): ClassIndex | undefined {
   return sync.index();
+}
+
+/** Has the first scan finished? `onDidChangeClassIndex` fires when it does. */
+export function isClassIndexReady(): boolean {
+  return sync.isReady;
 }
 
 /** What a check of the file behind `uriKey` reads out of the index - for a
@@ -69,17 +75,17 @@ export function registerClassIndex(context: vscode.ExtensionContext): void {
     // only; the folders themselves changing is a rescan
     onDidChangeAbapSources((uri) => void sync.fileChanged(uri?.toString())),
     vscode.workspace.onDidSaveTextDocument((doc) => {
-      if (isAbapDocument(doc)) {
+      if (isAbapClassDocument(doc)) {
         sync.saved(doc.uri.toString(), doc.getText());
       }
     }),
     vscode.workspace.onDidOpenTextDocument((doc) => {
-      if (isAbapDocument(doc)) {
+      if (isAbapClassDocument(doc)) {
         sync.opened(doc.uri.toString(), doc.getText());
       }
     }),
     vscode.workspace.onDidCloseTextDocument((doc) => {
-      if (isAbapDocument(doc)) {
+      if (isAbapClassDocument(doc)) {
         sync.closed(doc.uri.toString());
       }
     })

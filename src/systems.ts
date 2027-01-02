@@ -1,7 +1,7 @@
 import * as vscode from "vscode";
 import { CONFIG_SECTION } from "./settings";
 import { isUsableTemplate, originOf, shortUrl } from "./urls";
-import { ProfileFields, profileFieldsOf, tightenAuth, tightenRoles } from "./systemprofile";
+import { ProfileFields, profileFieldsOf, tightenAuth, tightenRoles, writeScopeOf } from "./systemprofile";
 import { CLIENT_CERTIFICATES_KEY, withChoice } from "./clientcert";
 import { secretKeysFor } from "./logon";
 import { browserSessions } from "./browserlogon";
@@ -24,6 +24,8 @@ import { browserSessions } from "./browserlogon";
 const TEMPLATE_KEY = "launchUrlTemplate";
 const SYSTEMS_KEY = "systems";
 const ACTIVE_KEY = "abap2ui5.activeSystem";
+/** The active system's launch URL beside its name - see `chosenSystem`. */
+const ACTIVE_TEMPLATE_KEY = "abap2ui5.activeSystemTemplate";
 
 /** The pre-0.14 secret keys - one user, one password, no origin. They are
  *  migrated to the origin-scoped ones on first use, so an existing install
@@ -123,14 +125,28 @@ function singleSystem(): SystemProfile | undefined {
 /** Every profile that can be launched: the list, plus the single setting when
  *  it names a system the list does not already contain. */
 export function allSystems(): SystemProfile[] {
-  const list = systems();
-  const single = singleSystem();
-  const all =
+  return effectiveSystems(systems(), singleSystem(), shadowedSystems());
+}
+
+/**
+ * The list and the single setting as one list of profiles. The single setting
+ * has no fields of its own, so it takes the role and the logon mechanism of
+ * the host from the list as well as from the shadowed scopes: a workspace's
+ * `launchUrlTemplate` comes first, and naming another client of a production
+ * system there made the active system one that nothing protects.
+ */
+export function effectiveSystems(
+  list: readonly SystemProfile[],
+  single: SystemProfile | undefined,
+  shadowed: readonly SystemProfile[]
+): SystemProfile[] {
+  const tighten = (all: readonly SystemProfile[], by: readonly SystemProfile[]) =>
+    tightenAuth(tightenRoles(all, by), by);
+  const first =
     single && !list.some((s) => s.template === single.template)
-      ? [single, ...list]
-      : list;
-  const shadowed = shadowedSystems();
-  return withUniqueNames(tightenAuth(tightenRoles(all, shadowed), shadowed));
+      ? tighten([single], [...list, ...shadowed])
+      : [];
+  return withUniqueNames([...first, ...tighten(list, shadowed)]);
 }
 
 /** The profiles of the settings scopes the effective `systems` value
@@ -154,11 +170,18 @@ function shadowedSystems(): SystemProfile[] {
  * twin. Rather than refuse the configuration, the later one is numbered.
  */
 export function withUniqueNames(all: SystemProfile[]): SystemProfile[] {
-  const seen = new Map<string, number>();
+  // the names as configured count as taken from the start: numbered without
+  // a look at them, the second "DEV" became the twin of a real "DEV (2)"
+  const taken = new Set(all.map((system) => system.name));
+  const seen = new Set<string>();
   return all.map((system) => {
-    const taken = seen.get(system.name) ?? 0;
-    seen.set(system.name, taken + 1);
-    return taken ? { ...system, name: `${system.name} (${taken + 1})` } : system;
+    if (!seen.has(system.name)) {
+      seen.add(system.name);
+      return system;
+    }
+    const name = uniqueName(system.name, [...taken]);
+    taken.add(name);
+    return { ...system, name };
   });
 }
 
@@ -174,6 +197,23 @@ export function uniqueName(name: string, taken: readonly string[]): string {
   return unique;
 }
 
+/**
+ * The built-in local profile has nothing to log on to and no
+ * `abap2ui5.systems` entry an `auth` could be set in: the logon commands
+ * said to edit one, and opened their pickers for `127.0.0.1`. Says so and
+ * answers true when `system` is that profile.
+ */
+export function needsNoLogon(system: SystemProfile): boolean {
+  if (!system.local) {
+    return false;
+  }
+  void vscode.window.showInformationMessage(
+    `abap2UI5: ${system.name} runs on your machine and needs no logon. ` +
+      'Pick a system with "abap2UI5: Select System" first.'
+  );
+  return true;
+}
+
 /** The system F9 launches against. */
 export function activeSystem(
   context: vscode.ExtensionContext
@@ -182,8 +222,31 @@ export function activeSystem(
   if (chosen === LOCAL_ACTIVE) {
     return localSystem();
   }
-  const all = allSystems();
-  return all.find((s) => s.name === chosen) ?? all[0];
+  return chosenSystem(
+    allSystems(),
+    chosen,
+    context.workspaceState.get<string>(ACTIVE_TEMPLATE_KEY)
+  );
+}
+
+/**
+ * The system that was chosen, in the list as it is now: by its launch URL,
+ * else by its name (the URL was edited). Entries that share a name are
+ * numbered by their order, so the name alone may be another one's by now. A system renamed in the settings - or renumbered, "DEV (2)"
+ * once the first "DEV" is gone - used to count as not chosen at all, and the
+ * next F9 went to the first system of the list without a word.
+ */
+export function chosenSystem(
+  all: readonly SystemProfile[],
+  name: string | undefined,
+  template: string | undefined
+): SystemProfile | undefined {
+  return (
+    all.find((s) => s.name === name && s.template === template) ??
+    (template ? all.find((s) => s.template === template) : undefined) ??
+    all.find((s) => s.name === name) ??
+    all[0]
+  );
 }
 
 export async function setActive(
@@ -191,6 +254,10 @@ export async function setActive(
   system: SystemProfile
 ): Promise<void> {
   await context.workspaceState.update(ACTIVE_KEY, system.local ? LOCAL_ACTIVE : system.name);
+  await context.workspaceState.update(
+    ACTIVE_TEMPLATE_KEY,
+    system.local ? undefined : system.template
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -244,6 +311,13 @@ export function replaceTemplateIn(
   return next;
 }
 
+/** The settings scope a write to `key` has to go to - see `writeScopeOf`. */
+function targetOf(key: string): vscode.ConfigurationTarget {
+  return writeScopeOf(config().inspect<unknown>(key), vscode.workspace.isTrusted) === "workspace"
+    ? vscode.ConfigurationTarget.Workspace
+    : vscode.ConfigurationTarget.Global;
+}
+
 /** Stores a launch URL. Editing (`replacing` = the edited system's current
  *  URL) changes that profile in place, wherever it lives - the list or the
  *  single setting. A new URL goes into the profile list when one is already
@@ -259,11 +333,11 @@ export async function storeTemplate(
   if (replacing !== undefined) {
     const edited = replaceTemplateIn(list, replacing, template);
     if (edited) {
-      await cfg.update(SYSTEMS_KEY, edited, vscode.ConfigurationTarget.Global);
+      await cfg.update(SYSTEMS_KEY, edited, targetOf(SYSTEMS_KEY));
       return;
     }
     if (textOf(cfg.get<unknown>(TEMPLATE_KEY, "")) === replacing) {
-      await cfg.update(TEMPLATE_KEY, template, vscode.ConfigurationTarget.Global);
+      await cfg.update(TEMPLATE_KEY, template, targetOf(TEMPLATE_KEY));
       return;
     }
   }
@@ -271,11 +345,11 @@ export async function storeTemplate(
     await cfg.update(
       SYSTEMS_KEY,
       [...list, { name, url: template }],
-      vscode.ConfigurationTarget.Global
+      targetOf(SYSTEMS_KEY)
     );
     return;
   }
-  await cfg.update(TEMPLATE_KEY, template, vscode.ConfigurationTarget.Global);
+  await cfg.update(TEMPLATE_KEY, template, targetOf(TEMPLATE_KEY));
 }
 
 /** Makes the system with this URL the active one - after an edit that may
@@ -393,8 +467,19 @@ export async function pickSystem(
       }
     }
     existing.push({ name: unique, url: template });
-    await cfg.update(SYSTEMS_KEY, existing, vscode.ConfigurationTarget.Global);
-    const added = { name: unique, template };
+    // where the list lives (targetOf): written to the user settings while a
+    // workspace defines the list, the new system was not in effect - F9 went
+    // to the first system of the workspace's list while the message named
+    // the new one - and the user's own list was replaced by a copy
+    await cfg.update(SYSTEMS_KEY, existing, targetOf(SYSTEMS_KEY));
+    const added = allSystems().find((system) => system.name === unique);
+    if (!added) {
+      void vscode.window.showWarningMessage(
+        `abap2UI5: ${unique} was saved, but it is not among the systems in effect - ` +
+          "another settings scope defines abap2ui5.systems."
+      );
+      return undefined;
+    }
     await setActive(context, added);
     return added;
   }
@@ -498,35 +583,64 @@ export async function ensureCredentials(
     }
   }
 
-  if (!user) {
-    user = enteredUser(
-      await vscode.window.showInputBox({
-        title: `abap2UI5: SAP User for ${originOf(origin) ?? origin}`,
-        prompt: "User for logging on to the SAP system (same as in ADT)",
-        ignoreFocusOut: true,
-      })
-    );
-    if (!user) {
+  return completeCredentials(
+    { user, pass },
+    {
+      user: (current) =>
+        vscode.window.showInputBox({
+          title: `abap2UI5: SAP User for ${originOf(origin) ?? origin}`,
+          prompt: "User for logging on to the SAP system (same as in ADT)",
+          value: current,
+          ignoreFocusOut: true,
+        }),
+      pass: () =>
+        vscode.window.showInputBox({
+          title: `abap2UI5: SAP Password for ${originOf(origin) ?? origin}`,
+          prompt: "Password (stored securely in the VS Code SecretStorage)",
+          password: true,
+          ignoreFocusOut: true,
+        }),
+      store: async (half, value) => {
+        await secrets.store(keys[half], value);
+        await rememberOrigin(context, origin);
+      },
+    }
+  );
+}
+
+/**
+ * Asks for what is missing of a logon, and stores each answer. A user stored
+ * without a password is one whose password prompt was cancelled - maybe
+ * because the user name was mistyped - so it is offered for editing again:
+ * only the password used to be asked for from then on, and the typo stayed
+ * until the credentials were cleared. Undefined when a prompt was cancelled.
+ */
+export async function completeCredentials(
+  stored: { user?: string; pass?: string },
+  ask: {
+    user(current: string | undefined): Thenable<string | undefined>;
+    pass(): Thenable<string | undefined>;
+    store(half: "user" | "pass", value: string): Promise<void>;
+  }
+): Promise<Credentials | undefined> {
+  let { user, pass } = stored;
+  if (!user || !pass) {
+    const entered = enteredUser(await ask.user(user));
+    if (!entered) {
       return undefined;
     }
-    await secrets.store(keys.user, user);
-    await rememberOrigin(context, origin);
+    if (entered !== user) {
+      await ask.store("user", entered);
+    }
+    user = entered;
   }
-
   if (!pass) {
-    pass = await vscode.window.showInputBox({
-      title: `abap2UI5: SAP Password for ${originOf(origin) ?? origin}`,
-      prompt: "Password (stored securely in the VS Code SecretStorage)",
-      password: true,
-      ignoreFocusOut: true,
-    });
+    pass = await ask.pass();
     if (!pass) {
       return undefined;
     }
-    await secrets.store(keys.pass, pass);
-    await rememberOrigin(context, origin);
+    await ask.store("pass", pass);
   }
-
   return { user, pass };
 }
 

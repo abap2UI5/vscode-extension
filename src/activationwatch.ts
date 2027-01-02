@@ -210,6 +210,9 @@ export class ActivationWatch {
         return; // preview gone or showing another app
       }
       let state: AdtClassState | undefined;
+      // the system that is asked - another one may be running by the time it
+      // answers, and the refusal below is not that one's
+      const origin = source.systemOrigin;
       try {
         state = await source.fetchClassState(className, sapClient);
       } catch (err) {
@@ -221,12 +224,23 @@ export class ActivationWatch {
           // credentials in the proxy are (currently) wrong, which the user
           // fixes by re-entering them. Latching it disabled reload-on-
           // activation for the rest of the window - the extension's flagship
-          // loop, silently gone after one mistyped password. 403/404 are the
-          // permanent ones: ADT not exposed, or not authorized for this user.
+          // loop, silently gone after one mistyped password. 403 is a
+          // permanent one: ADT not exposed, or not authorized for this user.
           err.status !== 401
         ) {
+          if (err.status === 404) {
+            // The address is the class's own: 404 is what a system with a
+            // working ADT says about a class it does not have yet (a new one,
+            // shown before it was created there). Remembered for the system,
+            // it switched the reload off for every other class too, and for
+            // this one once it existed. The next save asks again.
+            log(
+              `activation watch: ADT answered 404 for ${className} - stopping ` +
+                "until the next save (not created on the system yet?)"
+            );
+            return;
+          }
           // Not authorized / not exposed: it will not start answering later.
-          const origin = source.systemOrigin;
           if (origin) {
             this.adtUnavailable.add(origin);
           }

@@ -130,6 +130,34 @@ test("the strategy: cookies only, a sliding session, expiry marks the shared ses
   assert.equal(sessions.get(ORIGIN), undefined);
 });
 
+test("one browser per origin at a time: a second F9 joins the logon that is open", async () => {
+  const sessions = new BrowserSessions();
+  let opened = 0;
+  let finish: (session: BrowserSession | undefined) => void = () => undefined;
+  const open = () => {
+    opened++;
+    return new Promise<BrowserSession | undefined>((resolve) => (finish = resolve));
+  };
+  const first = sessions.logOn("https://a", open);
+  const second = sessions.logOn("https://a", open);
+  assert.equal(opened, 1);
+  const session = new BrowserSession({ MYSAPSSO2: "t" });
+  finish(session);
+  assert.equal(await first, session);
+  assert.equal(await second, session);
+  assert.equal(sessions.get("https://a"), session);
+  // cancelled or failed: both callers are told, and the next one opens again
+  const cancelled = sessions.logOn("https://b", open);
+  finish(undefined);
+  assert.equal(await cancelled, undefined);
+  assert.equal(sessions.get("https://b"), undefined);
+  await assert.rejects(sessions.logOn("https://b", () => Promise.reject(new Error("no"))), /no/);
+  const again = sessions.logOn("https://b", open);
+  assert.equal(opened, 3);
+  finish(session);
+  await again;
+});
+
 test("the MCP refusal names F9 and the command; the messages name the browser", () => {
   const refusal = browserLogonNeeded("sap.example:44300");
   assert.ok(refusal instanceof InteractiveLogonRequired);

@@ -501,8 +501,9 @@ async function refresh(
       }
     }
     // a failed re-render keeps the last good pictures and says what went
-    // wrong above them; a first render that fails has none to keep
-    if (shots.length && (!live || !errors.length || !shown.shots.length)) {
+    // wrong above them; a first render that fails has none to keep, and one
+    // that came with errors itself is not better than a newer one that does
+    if (shots.length && (!live || !errors.length || !shown.shots.length || shown.errors.length)) {
       shown = { shots, errors };
       paintedVersion = version;
       if (live) slot = 1 - slot;
@@ -613,7 +614,10 @@ function openPanel(doc: vscode.TextDocument): void {
   // the tab says WHICH view it shows - two classes previewed in turn are
   // otherwise indistinguishable until the panel is read
   panel.title = `Preview: ${titleOf(doc)}`;
-  panel.reveal(vscode.ViewColumn.Beside, true);
+  // no column: a panel that exists stays where the user put it. `Beside` is
+  // relative to the ACTIVE group, so a second preview command moved the
+  // panel out of its column (it is created Beside above - once).
+  panel.reveal(undefined, true);
 }
 
 export async function previewExample(name: string, xml: string): Promise<void> {

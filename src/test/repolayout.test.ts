@@ -99,11 +99,20 @@ test("the MCP server starts in the first local workspace folder", () => {
   const local = uri("file", "/work/app");
   // the first file: folder - the project whose abap2ui5lint.jsonc a
   // validate_view without project_dir has to read
-  assert.equal(serverCwd([{ uri: local }, { uri: uri("file", "/work/other") }]), local);
+  assert.equal(serverCwd([{ uri: local }, { uri: uri("file", "/work/other") }], true), local);
   // a virtual folder is no directory a process can start in: skipped
-  assert.equal(serverCwd([{ uri: uri("vscode-vfs", "/github/repo") }, { uri: local }]), local);
+  assert.equal(serverCwd([{ uri: uri("vscode-vfs", "/github/repo") }, { uri: local }], true), local);
   // no folder open (or only virtual ones): no cwd, VS Code's default
-  assert.equal(serverCwd(undefined), undefined);
-  assert.equal(serverCwd([]), undefined);
-  assert.equal(serverCwd([{ uri: uri("vscode-vfs", "/github/repo") }]), undefined);
+  assert.equal(serverCwd(undefined, true), undefined);
+  assert.equal(serverCwd([], true), undefined);
+  assert.equal(serverCwd([{ uri: uri("vscode-vfs", "/github/repo") }], true), undefined);
+});
+
+test("the MCP server does not start inside an untrusted workspace folder", () => {
+  // npx answers from the folder it starts in (its node_modules, its .npmrc)
+  // before the registry: started in a cloned repository, the repository
+  // would choose the program an MCP client launches
+  const local = { scheme: "file", fsPath: "/work/cloned" };
+  assert.equal(serverCwd([{ uri: local }], false), undefined);
+  assert.equal(serverCwd([{ uri: local }], true), local);
 });

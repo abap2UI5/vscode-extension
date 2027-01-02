@@ -609,6 +609,34 @@ export function decideStart(
   return "restart";
 }
 
+/**
+ * Where the shown local app was last served from, and the folder it was
+ * built from. Kept when a rebuild FAILS or the host dies: the shown app is
+ * still a local one, and the next save has to rebuild it. Tied to the
+ * running host instead, one build error ended rebuild-on-save for good -
+ * the save after the fix was taken for a save against a real system.
+ */
+export interface ServedFrom {
+  /** `http://127.0.0.1:<port>` of the host that served it. */
+  origin: string;
+  /** Its port - asked for again, so the shown urls stay valid. */
+  port: number;
+  /** The folder the build read. */
+  folder: string;
+}
+
+/** Whether an app url is one of this local backend's. */
+export function isServedFrom(externalUrl: string | undefined, served: ServedFrom | undefined): boolean {
+  return !!externalUrl && !!served && externalUrl.startsWith(`${served.origin}/`);
+}
+
+/** Whether `file` lies inside `folder` - by path segments, so a sibling
+ *  whose name merely starts the same (`src2` beside `src`) is outside. */
+export function isInsideFolder(folder: string, file: string): boolean {
+  const rel = path.relative(folder, file);
+  return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
+}
+
 // ---------------------------------------------------------------------------
 // Messages
 // ---------------------------------------------------------------------------

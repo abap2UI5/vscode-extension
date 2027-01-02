@@ -1,5 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { prepareAbap } from "@abap2ui5/linter/reconstruct";
+import type { ViewNode } from "@abap2ui5/linter/reconstruct";
 import { ExtractPlan, planExtract } from "../extractview";
 
 /*
@@ -398,4 +400,158 @@ test("an uncaptured chain is captured below its comment, also with CRLF", () => 
   // the call keeps the statement's indent - the `\r` a CRLF line break left
   // in front of it used to make that the empty string
   assert.ok(/\n    build_button\( content \)\./.test(out));
+});
+
+/** A class without a client attribute around one method body. */
+const app = (body: string[], definition: string[] = []) =>
+  [
+    "CLASS zcl_x DEFINITION PUBLIC.",
+    "  PUBLIC SECTION.",
+    "    INTERFACES z2ui5_if_app.",
+    "    DATA mv_name TYPE string.",
+    ...definition,
+    "ENDCLASS.",
+    "",
+    "CLASS zcl_x IMPLEMENTATION.",
+    "  METHOD z2ui5_if_app~main.",
+    ...body,
+    "  ENDMETHOD.",
+    "ENDCLASS.",
+  ].join("\n");
+
+/** The element tree(s) a class builds, attributes included. */
+function treeOf(source: string): unknown {
+  const tree = (node: ViewNode): unknown =>
+    node.name === null
+      ? node.children.map(tree)
+      : [node.name, node.attrs.map((a) => a.slice(0, 2)), node.children.map(tree)];
+  return prepareAbap(source).nodes.map(tree);
+}
+
+test("a handle the method goes on building with stands at the chain's end again", () => {
+  // regression: `page` was left where the head ends, so the Input after the
+  // statement moved from the VBox into the Page - a view that still renders
+  const source = app([
+    "    DATA(view) = z2ui5_cl_ui5_view_builder=>factory( ).",
+    "    DATA(page) = view->ele( `Page`",
+    "        )->ele( `VBox`",
+    "            )->tag( `Button` ).",
+    "    page->tag( `Input` ).",
+    "    client->view_display( view->stringify( ) ).",
+  ]);
+  const out = apply(source, planAt(source, ")->ele( `VBox`", "render_box"));
+  assert.ok(out.includes("\n    page = render_box( page ).\n    page->tag( `Input` )."), out);
+  assert.deepEqual(treeOf(out), treeOf(source));
+  // FINAL( ) cannot take it back
+  const final = source.replace("DATA(page)", "FINAL(page)");
+  const plan = planExtract(final, final.indexOf(")->ele( `VBox`"), "render_box");
+  assert.ok("error" in plan && /FINAL/.test(plan.error));
+});
+
+test("FINAL( ) and an attribute capture the chain as DATA( ) does", () => {
+  // regression: neither was recognised, and `DATA(content) = FINAL(view) = …`
+  // does not compile
+  for (const [capture, handle] of [["FINAL(view)", "view"], ["me->view", "me->view"]]) {
+    const source = app([
+      `    ${capture} = z2ui5_cl_ui5_view_builder=>factory(`,
+      "        )->ele( `Page`",
+      "            )->tag( `Button` ).",
+      `    client->view_display( ${handle}->stringify( ) ).`,
+    ]);
+    const plan = planAt(source, ")->tag(");
+    assert.equal(plan.handle, handle);
+    assert.ok(!apply(source, plan).includes("DATA(content)"));
+  }
+});
+
+test("a second section of one method gets a handle of its own", () => {
+  // regression: `DATA(content)` twice in one method does not compile
+  const source = app([
+    "    DATA(view) = z2ui5_cl_ui5_view_builder=>factory( ).",
+    "    DATA(content) = view->ele( `Page` ).",
+    "    content->ele( `VBox`",
+    "        )->tag( `Button` ).",
+    "    client->view_display( view->stringify( ) ).",
+  ]);
+  const out = apply(source, planAt(source, ")->tag("));
+  assert.ok(out.includes("DATA(content2) = content->ele( `VBox`"), out);
+  assert.ok(out.includes("render_button( content2 )."));
+});
+
+test("the client is handed over when it is only the method's parameter", () => {
+  // regression: the new method wrote `client->_event( )` without knowing any
+  // `client` - an app that works in main alone has no attribute for it
+  const body = [
+    "    DATA(view) = z2ui5_cl_ui5_view_builder=>factory( ).",
+    "    view->ele( `Page`",
+    "        )->tag( `Button`",
+    "            )->a( n = `press` v = client->_event( `GO` ) ).",
+    "    client->view_display( view->stringify( ) ).",
+  ];
+  const source = app(body);
+  const out = apply(source, planAt(source, ")->tag("));
+  assert.ok(out.includes("render_button( box = content client = client )."), out);
+  assert.match(out, /box {11}TYPE REF TO z2ui5_cl_ui5_view_builder\n {8}client {8}TYPE REF TO z2ui5_if_client\n/);
+  assert.deepEqual(treeOf(out), treeOf(source));
+  // an attribute needs no parameter
+  const stored = app(body, ["  PROTECTED SECTION.", "    DATA client TYPE REF TO z2ui5_if_client."]);
+  assert.ok(apply(stored, planAt(stored, ")->tag(")).includes("render_button( content )."));
+});
+
+test("a section reading a local of its method is refused", () => {
+  const chain = (value: string) => [
+    "    DATA(view) = z2ui5_cl_ui5_view_builder=>factory( ).",
+    "    view->ele( `Page`",
+    "        )->tag( `Text`",
+    `            )->a( n = \`text\` v = ${value} ).`,
+    "    client->view_display( view->stringify( ) ).",
+  ];
+  const locals = [
+    "    DATA(lv_text) = `Hi`.",
+    "    DATA: lv_old TYPE string, val TYPE string.",
+    "    LOOP AT mt_x ASSIGNING FIELD-SYMBOL(<row>).",
+    "    ENDLOOP.",
+  ];
+  for (const [value, name] of [["lv_text", "lv_text"], ["|{ lv_old }!|", "lv_old"], ["<row>-name", "<row>"]]) {
+    const source = app([...locals, ...chain(value)]);
+    const plan = planExtract(source, source.indexOf(")->tag("), "render_text");
+    assert.ok("error" in plan, `${value} was not refused`);
+    assert.ok(plan.error.includes(`uses ${name}, which only`), plan.error);
+  }
+  // attributes, text and an argument called like a local are no such use
+  for (const value of ["mv_name", "`lv_text`", "|lv_text|", "zcl_y=>get( val = mv_name )", "me->lv_text"]) {
+    planAt(app([...locals, ...chain(value)]), ")->tag(", "render_text");
+  }
+});
+
+test("a chain captured in FINAL( ) or an attribute keeps that handle too", () => {
+  /* regression: `DATA(content) = ` went in front of the assignment that was
+   * there - `DATA(content) = FINAL(page) = view->ele( … )`, which is no ABAP */
+  for (const [written, handle] of [
+    ["FINAL(page)", "page"],
+    ["me->mo_page", "me->mo_page"],
+    ["zcl_app=>page", "zcl_app=>page"],
+  ]) {
+    const captured = SOURCE.replace("    view->ele( n = `View`", `    ${written} = view->ele( n = \`View\``);
+    const plan = planAt(captured, ")->tag( n = `Button`");
+    assert.equal(plan.handle, handle);
+    const out = apply(captured, plan);
+    assert.ok(out.includes(`    ${written} = view->ele(`), out);
+    assert.ok(out.includes(`render_button( ${handle} ).`));
+    assert.ok(!out.includes("DATA(content)"));
+  }
+});
+
+test("a second extraction in one method does not declare content twice", () => {
+  const twice = SOURCE.replace(
+    "    client->view_display(",
+    "    view->ele( n = `Footer`\n        )->tag( n = `Link` ).\n\n    client->view_display("
+  );
+  const once = apply(twice, planAt(twice, ")->tag( n = `Button`"));
+  const plan = planAt(once, ")->tag( n = `Link`", "render_footer");
+  assert.equal(plan.handle, "content2");
+  const out = apply(once, plan);
+  assert.equal(out.match(/DATA\(content\)/g)?.length, 1);
+  assert.ok(out.includes("DATA(content2) = view->ele( n = `Footer`"));
+  assert.ok(out.includes("render_footer( content2 )."));
 });

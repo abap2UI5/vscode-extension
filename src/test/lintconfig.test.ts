@@ -74,6 +74,19 @@ test("a baseline path resolves against the config file, like the CLI", () => {
   assert.equal(options.baseline, path.join(dir, "lint", "baseline.json"));
 });
 
+/* `abap2ui5lint --update-baseline` writes this file when the config names no
+ * baseline, and every later CLI run reads it from there. */
+test("without a named baseline the default file beside the config counts", () => {
+  const dir = workspace("{}");
+  assert.equal(resolveOptions(dir, SETTINGS).baseline, undefined, "no file, no baseline");
+  const file = path.join(dir, "abap2ui5lint-baseline.json");
+  fs.writeFileSync(file, '{ "findings": {} }');
+  assert.equal(resolveOptions(path.join(dir, "src"), SETTINGS).baseline, file);
+  fs.writeFileSync(path.join(dir, "abap2ui5lint.jsonc"), '{ "baseline": "other.json" }');
+  clearConfigCache();
+  assert.equal(resolveOptions(dir, SETTINGS).baseline, path.join(dir, "other.json"));
+});
+
 test("a baseline that is not a path is a typo, not a crash", () => {
   // `"baseline": true` fed to path.resolve would throw out of resolveOptions,
   // which the live check calls on every keystroke with nothing to catch it

@@ -502,7 +502,11 @@ export function registerQuickFix(
         );
         return;
       }
-      await vscode.workspace.applyEdit(all.edit);
+      if (!(await vscode.workspace.applyEdit(all.edit))) {
+        log(`quick-fix: the edit for ${editor.document.fileName} was not applied`);
+        vscode.window.showWarningMessage("abap2UI5: the fixes were not applied - the document changed meanwhile. Run it again.");
+        return;
+      }
       log(`quick-fix: applied ${all.count} fix(es) to ${editor.document.fileName}`);
       /* Same rule as the workspace fix: overlapping fixes are left for the
        * next run, and saying so is what tells someone to run it again. */

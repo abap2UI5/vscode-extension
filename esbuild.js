@@ -185,6 +185,7 @@ const absentLinterExports = {
 function linterPin() {
   let version = "";
   let commit = "";
+  let bundleSha256 = "";
   try {
     const lock = JSON.parse(fs.readFileSync("package-lock.json", "utf8"));
     version = lock.packages?.["node_modules/@abap2ui5/linter"]?.version || "";
@@ -195,11 +196,16 @@ function linterPin() {
       /^[0-9a-f]{40}$/.test(release?.commit || "")
     ) {
       commit = release.commit;
+      // the SHA-256 of that commit's render-gate bundle, recorded by the
+      // same bump: what "Install Render Gate" may unpack and run
+      if (/^[0-9a-f]{64}$/.test(release?.bundleSha256 || "")) {
+        bundleSha256 = release.bundleSha256;
+      }
     }
   } catch {
     // no manifests to read from - a dev build with nothing stamped
   }
-  return { version, commit };
+  return { version, commit, bundleSha256 };
 }
 
 /* Shared with the test build: the linter's ESM modules use import.meta.url,
@@ -212,6 +218,7 @@ const ESM_IN_CJS = {
     // render-gate bundle matches it (rendergate.ts, diagnosticsreport.ts)
     "process.env.LINTER_PIN": JSON.stringify(LINTER.version),
     "process.env.LINTER_COMMIT": JSON.stringify(LINTER.commit),
+    "process.env.LINTER_BUNDLE_SHA256": JSON.stringify(LINTER.bundleSha256),
   },
   inject: ["scripts/import-meta-url-shim.mjs"],
   plugins: [absentLinterExports],
@@ -407,6 +414,23 @@ async function main() {
     ...ESM_IN_CJS,
     logLevel: "info",
   });
+  // The desktop entry (`main` in package.json): decides whether the window
+  // needs the extension and loads dist/extension.js when it does - a few KB,
+  // so a window that activated for some XML file parses those and not the
+  // bundle above (src/activate.ts, src/relevance.ts). It reaches the main
+  // bundle through createRequire, so nothing of it is inlined here.
+  const entryCtx = await esbuild.context({
+    entryPoints: ["src/activate.ts"],
+    bundle: true,
+    format: "cjs",
+    minify: production,
+    sourcemap: !production,
+    sourcesContent: false,
+    platform: "node",
+    outfile: "dist/activate.js",
+    external: ["vscode"],
+    logLevel: "info",
+  });
   const webCtx = await esbuild.context(webConfig());
   // `tar`, for the render-gate installer alone, as its own file next to the
   // bundle - rendergate.ts loads it on first use (see src/rendergate-tar.ts)
@@ -430,6 +454,7 @@ async function main() {
 
   if (watch) {
     await ctx.watch();
+    await entryCtx.watch();
     await webCtx.watch();
     await tarCtx.watch();
     await agentCtx.watch();
@@ -437,11 +462,13 @@ async function main() {
     console.log("[watch] esbuild is watching for changes...");
   } else {
     await ctx.rebuild();
+    await entryCtx.rebuild();
     await webCtx.rebuild();
     await tarCtx.rebuild();
     await agentCtx.rebuild();
     await debugHostCtx.rebuild();
     await ctx.dispose();
+    await entryCtx.dispose();
     await webCtx.dispose();
     await tarCtx.dispose();
     await agentCtx.dispose();

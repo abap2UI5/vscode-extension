@@ -1,13 +1,21 @@
+import * as fs from "fs";
 import * as vscode from "vscode";
 import { CONFIG_SECTION } from "./settings";
-import { recheckSchedule } from "./checkschedule";
+import { PublishedFindings, recheckSchedule, untilReady } from "./checkschedule";
 import { DataGate } from "./web/startup";
 import type { PropertyFinding } from "@abap2ui5/linter/properties";
 import { GateOptions, runGate, VIEW_XML_RE } from "./gate";
 import { cliCollects, isAllClassesFile, isCheckableSource, mayBeCheckable } from "./checkcore";
 import { preparedAbapOf } from "./language";
-import { onDidChangeClassIndex, registerClassIndex, workspaceClassIndex } from "./classindexfeed";
 import {
+  isClassIndexReady,
+  onDidChangeClassIndex,
+  registerClassIndex,
+  workspaceClassIndex,
+} from "./classindexfeed";
+import {
+  dropFindingsOfGoneFiles,
+  dropFindingsOnClose,
   showProblemsMessage,
   textSource,
   toDiagnostics,
@@ -18,9 +26,12 @@ import { isShadowScheme } from "./abap";
 import type { CheckOptions, SettingsOptions } from "./lintconfig";
 import {
   applyBaselineMap,
+  besideFile,
   CONFIG_FILE_NAMES,
+  ConfigHost,
+  DEFAULT_BASELINE_NAME,
   dirOf,
-  joinPath,
+  loadConfigChain,
   nearestConfig,
   optionsFromConfig,
   parseBaseline,
@@ -91,6 +102,10 @@ const liveConfigs = new Map<string, { raw?: ParsedLintConfig; error?: string }>(
 /** Baseline file path -> key/count map, loaded with the config that names it. */
 const liveBaselines = new Map<string, Map<string, number> | null>();
 
+/** The files the configs extend - under any name, so a saved one is noticed
+ *  by its path and not by the watcher. */
+let liveBases: ReadonlySet<string> = new Set();
+
 /** Bumped per read: one watcher event per touched file, a git pull touches
  *  a config and its baseline at once, and two reads interleaving across
  *  their awaits used to leave checks running against a half-filled map -
@@ -103,6 +118,7 @@ async function readWorkspaceConfigs(log: (m: string) => void): Promise<boolean> 
   const gen = ++readGeneration;
   const configs = new Map<string, { raw?: ParsedLintConfig; error?: string }>();
   const baselines = new Map<string, Map<string, number> | null>();
+  const bases = new Set<string>();
   const found = await vscode.workspace.findFiles(
     `**/{${CONFIG_FILE_NAMES.join(",")}}`,
     "**/node_modules/**"
@@ -116,30 +132,34 @@ async function readWorkspaceConfigs(log: (m: string) => void): Promise<boolean> 
       continue;
     }
     try {
-      // validated and normalised by the linter's own parseConfig - a config
-      // the CLI refuses is refused here too, and read the same way
-      const raw = parseLintConfig(text, uri.path);
-      configs.set(uri.path, { raw });
+      // validated, normalised and its `extends` followed by the linter's own
+      // code - a config the CLI refuses is refused here too
+      let raw: ParsedLintConfig = parseLintConfig(text, uri.path);
       if (raw.extends) {
-        /* `loadConfig` follows the chain with a filesystem; this host reads
-         * one text through workspace.fs and has no second file to merge. The
-         * values written in THIS file still apply - the base's do not, and
-         * saying so is the difference between a known gap and a silent one. */
-        log(
-          `web: ${uri.path} extends ${raw.extends} - not followed in the web host, ` +
-            "only the values written in the file itself are applied"
-        );
+        const seed = (fs as unknown as { seedFile: ConfigHost["seed"] }).seedFile;
+        raw = await loadConfigChain(uri.path, text, {
+          read: async (path) => {
+            bases.add(path); // also one that is not there (yet)
+            return new TextDecoder().decode(
+              await vscode.workspace.fs.readFile(uri.with({ path }))
+            );
+          },
+          seed,
+        });
       }
-      const baseline = raw.baseline;
-      if (baseline) {
-        const file = joinPath(dirOf(uri.path), baseline);
-        try {
-          const stored = new TextDecoder().decode(
-            await vscode.workspace.fs.readFile(uri.with({ path: file }))
-          );
-          baselines.set(file, parseBaseline(stored));
-        } catch {
-          // a config naming a baseline that is not there is CI's to fail on
+      configs.set(uri.path, { raw });
+      // named, or the default file beside the config when there is one
+      const baseline = raw.baseline ?? DEFAULT_BASELINE_NAME;
+      const file = besideFile(uri.path, baseline);
+      try {
+        const stored = new TextDecoder().decode(
+          await vscode.workspace.fs.readFile(uri.with({ path: file }))
+        );
+        baselines.set(file, parseBaseline(stored));
+        configs.set(uri.path, { raw: { ...raw, baseline } });
+      } catch {
+        // a config naming a baseline that is not there is CI's to fail on
+        if (raw.baseline) {
           baselines.set(file, null);
         }
       }
@@ -152,6 +172,7 @@ async function readWorkspaceConfigs(log: (m: string) => void): Promise<boolean> 
   }
   liveConfigs.clear();
   liveBaselines.clear();
+  liveBases = bases;
   for (const [key, value] of configs) {
     liveConfigs.set(key, value);
   }
@@ -249,6 +270,13 @@ async function sweepWorkspaceWeb(
       cancellable: true,
     },
     async (progress, token) => {
+      // as on desktop: no file is gated before the class index is in
+      workspaceClassIndex();
+      await untilReady(
+        isClassIndexReady,
+        onDidChangeClassIndex,
+        (stop) => token.onCancellationRequested(stop)
+      );
       const found = await vscode.workspace.findFiles(
         SWEEP_GLOB,
         "**/node_modules/**",
@@ -376,9 +404,16 @@ async function sweepWorkspaceWeb(
           }
         }
         diagnostics.set(result.uri, [...result.diags, ...result.unread]);
+        if (result.version !== undefined) {
+          publishedFindings.published(result.uri.toString(), result.version);
+        }
         published.add(result.uri.toString());
         problems += result.diags.length;
       }
+      publishedFindings.sweptFiles(
+        [...published].filter((key) => known.has(key)),
+        !cancelled
+      );
       if (!cancelled) {
         /* What the sweep did not find is no longer a problem - a fixed or
          * deleted file must not keep its squiggles forever. Reconciled rather
@@ -455,7 +490,7 @@ function isCheckable(doc: vscode.TextDocument): boolean {
  *  no workspace folder has no place in that walk and stays. */
 function walkReaches(uri: vscode.Uri, opts: CheckOptions): boolean {
   const root = opts.configFile
-    ? opts.configFile.slice(0, opts.configFile.lastIndexOf("/"))
+    ? dirOf(opts.configFile) || "/" // a workspace mounted at the root
     : vscode.workspace.getWorkspaceFolder(uri)?.uri.path;
   if (!root) {
     return true;
@@ -472,6 +507,9 @@ function walkReaches(uri: vscode.Uri, opts: CheckOptions): boolean {
  *  per URI, and `check` seeds it, so publishing diagnostics and reading them
  *  back is one gate run, not two. */
 const memos = new Map<string, { version: number; findings: PropertyFinding[] }>();
+
+/** What closing a document may take away - see `PublishedFindings`. */
+const publishedFindings = new PublishedFindings();
 
 /** Opened by the web entry once its data reads are in (`src/web/startup.ts`):
  *  a gate run before them would memoise an empty icon registry in the
@@ -563,6 +601,7 @@ export function registerWebCheck(
     }
     const waived = applyBaselineFor(opts, doc, gate.findings);
     memos.set(doc.uri.toString(), { version: doc.version, findings: gate.findings });
+    publishedFindings.published(doc.uri.toString(), doc.version);
     if (gate.nothingChecked) {
       diagnostics.delete(doc.uri);
       if (announce) {
@@ -601,6 +640,14 @@ export function registerWebCheck(
       }
     }
   };
+
+  /* A command can be what activates the extension, and then it ran while the
+   * repository's configs were still being read: the answer was given against
+   * the VS Code settings, without the baseline - and nothing re-checked the
+   * closed files a workspace check had reported on. */
+  const configsRead = new DataGate();
+  const whenReady = (run: () => void) =>
+    dataGate.whenOpen(() => configsRead.whenOpen(run));
 
   const schedule = (doc: vscode.TextDocument, delay: number) => {
     const key = doc.uri.toString();
@@ -656,12 +703,12 @@ export function registerWebCheck(
     vscode.commands.registerCommand("abap2ui5.checkViews", () => {
       const doc = vscode.window.activeTextEditor?.document;
       if (doc) {
-        dataGate.whenOpen(() => check(doc, true));
+        whenReady(() => check(doc, true));
       }
     }),
     // The workspace sweep, sized for the browser host - see sweepWorkspaceWeb.
     vscode.commands.registerCommand("abap2ui5.checkWorkspace", () =>
-      dataGate.whenOpen(() => void sweepWorkspaceWeb(diagnostics, log))
+      whenReady(() => void sweepWorkspaceWeb(diagnostics, log))
     ),
     // The same two settings the desktop check honours. Turning live checking
     // off and still being checked on every keystroke in the browser is the
@@ -680,6 +727,7 @@ export function registerWebCheck(
       }
     }),
     vscode.workspace.onDidOpenTextDocument((doc) => schedule(doc, 0)),
+    dropFindingsOfGoneFiles(diagnostics),
     vscode.workspace.onDidCloseTextDocument((doc) => {
       // clear, not just forget: a timer dropped from the map still fires, and
       // its check publishes diagnostics for the document that was just closed
@@ -691,7 +739,8 @@ export function registerWebCheck(
         clearTimeout(pending);
       }
       timers.delete(key);
-      diagnostics.delete(doc.uri);
+      dropFindingsOnClose(doc, diagnostics, publishedFindings);
+      publishedFindings.forget(key);
       memos.delete(key);
     }),
 
@@ -729,6 +778,7 @@ export function registerWebCheck(
       // with no config at all; this used to be the one activation-time
       // re-check, and a provider hiccup left them unchecked until edited
     }
+    configsRead.release();
     memos.clear();
     recheckOpen();
   };
@@ -756,6 +806,11 @@ export function registerWebCheck(
   };
   context.subscriptions.push(
     watcher,
+    vscode.workspace.onDidSaveTextDocument((doc) => {
+      if (liveBases.has(doc.uri.path)) {
+        scheduleReload();
+      }
+    }),
     watcher.onDidChange(changed),
     watcher.onDidCreate(changed),
     watcher.onDidDelete(changed),

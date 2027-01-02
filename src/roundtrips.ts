@@ -31,11 +31,17 @@
  *   answer  { S_FRONT: { ID, APP, PROTOCOL: 3, VIEWS, NAV, ACTIONS }, MODEL? }
  *           (protocol 2, abap2UI5 up to 1.150.0: S_ACTION in place of
  *           VIEWS, NAV and ACTIONS)
+ *   patch   the same answer with, in place of MODEL,
+ *           MODEL_PATCH: { BASE_ID, SET: { <ATTR>: <whole value> },
+ *                          CELLS?: { <TAB>: { LENGTH, SET: [[<row>, <COL>, v]] } } }
+ *           - what a frontend that sent `X-Abap2UI5-Patch` may get back on an
+ *           event (core/Server.js _responseModel)
  *
  * "What counts as the model" is decided here, in one place:
  *
  *   - AFTER a roundtrip the model is the answer's `MODEL`. An answer without
- *     one leaves the model as it was (the backend only sends what changed).
+ *     one leaves the model as it was (the backend only sends what changed),
+ *     and one with a `MODEL_PATCH` is the model before with the patch applied.
  *   - BEFORE a roundtrip the model is what the previous roundtrip left - the
  *     stored roundtrip whose answer handed out the draft id this request
  *     continues - with the request's own delta applied: what the user typed
@@ -70,6 +76,9 @@ export const REPLAY_HEADERS = [
   "x-csrf-token",
   "sap-contextid",
   "sap-contextid-accept",
+  // without it the system answers with the whole model where the recorded
+  // answer carried a patch
+  "x-abap2ui5-patch",
 ] as const;
 
 // ---------------------------------------------------------------------------
@@ -269,6 +278,16 @@ export interface ParsedResponse {
   app?: string;
   /** The model, when the answer carries one. */
   model?: Json;
+  /** What changed in the model, when the answer carries only that. */
+  patch?: ModelPatch;
+}
+
+/** An answer's `MODEL_PATCH`: whole top-level values and single table cells,
+ *  relative to the model of the draft `baseId`. */
+export interface ModelPatch {
+  baseId: string;
+  set: JsonObject;
+  cells: JsonObject;
 }
 
 export function parseResponse(text: string): ParsedResponse | undefined {
@@ -291,8 +310,55 @@ export function parseResponse(text: string): ParsedResponse | undefined {
   }
   if (json.MODEL !== undefined) {
     out.model = json.MODEL;
+  } else if (json.MODEL_PATCH !== undefined) {
+    const patch = isObject(json.MODEL_PATCH) ? json.MODEL_PATCH : {};
+    out.patch = {
+      baseId: String(patch.BASE_ID ?? ""),
+      set: isObject(patch.SET) ? patch.SET : {},
+      cells: isObject(patch.CELLS) ? patch.CELLS : {},
+    };
   }
   return out;
+}
+
+/** The `[row, column, value]` tuples of one table in a patch's `CELLS`. */
+const patchedCells = (table: Json): Json[][] =>
+  isObject(table) && Array.isArray(table.SET) ? table.SET.filter(Array.isArray) : [];
+
+/**
+ * A patch applied to the model it is based on, as the frontend applies it
+ * (core/Server.js _responseModel). Undefined when it does not fit that model:
+ * the frontend refuses such an answer, and a guess would be a wrong diff.
+ * The input is not modified.
+ */
+export function applyPatch(model: Json, patch: ModelPatch): Json | undefined {
+  const next: JsonObject = { ...(isObject(model) ? model : {}), ...patch.set };
+  for (const [name, table] of Object.entries(patch.cells)) {
+    const rows = next[name];
+    if (!Array.isArray(rows) || !isObject(table) || table.LENGTH !== rows.length) {
+      return undefined;
+    }
+    const patched: Json[] = [...rows];
+    for (const [index, column, value] of patchedCells(table)) {
+      const row = patched[Number(index)];
+      if (!isObject(row)) {
+        return undefined;
+      }
+      patched[Number(index)] = { ...row, [String(column)]: value };
+    }
+    next[name] = patched;
+  }
+  return next;
+}
+
+/** The model paths a patch writes - `/MV_COUNT`, `/MT_ROWS/2/QTY`. */
+export function patchPaths(patch: ModelPatch): string[] {
+  return [
+    ...Object.keys(patch.set).map((name) => `/${name}`),
+    ...Object.entries(patch.cells).flatMap(([name, table]) =>
+      patchedCells(table).map(([index, column]) => `/${name}/${index}/${column}`)
+    ),
+  ];
 }
 
 /**
@@ -436,6 +502,10 @@ export function formatChange(change: ModelChange): string {
   return `~ ${change.path}: ${shown(change.before)} -> ${shown(change.after)}`;
 }
 
+/** The first paths of a list, and how many more there are. */
+const shownPaths = (paths: string[], max = 20): string =>
+  paths.slice(0, max).join(", ") + (paths.length > max ? ` and ${paths.length - max} more` : "");
+
 // ---------------------------------------------------------------------------
 // One stored roundtrip
 // ---------------------------------------------------------------------------
@@ -470,6 +540,9 @@ export class Roundtrip {
   readonly #parsedRequest: ParsedRequest | undefined;
   readonly #draftIdOut: string | undefined;
   readonly #app: string | undefined;
+  /** False when the answer says nothing, or only what changed: the model
+   *  after this roundtrip then depends on the one before it. */
+  readonly hasWholeModel: boolean;
 
   constructor(
     readonly seq: number,
@@ -492,6 +565,7 @@ export class Roundtrip {
     const answer = "bytes" in response ? parseResponse(response.bytes.toString("utf8")) : undefined;
     this.#draftIdOut = answer?.draftId;
     this.#app = answer?.app;
+    this.hasWholeModel = answer?.model !== undefined;
   }
 
   /** The request body, or undefined when it was not kept. */
@@ -578,6 +652,13 @@ export interface RoundtripModels {
 
 export class RoundtripBuffer {
   private entries: Roundtrip[] = [];
+  /**
+   * The models the kept roundtrips start from although the roundtrip that
+   * left them is no longer kept, by the draft id it handed out. An app that is
+   * answered with patches sends its whole model once; without this every
+   * diff of a session longer than the ring would be unknown.
+   */
+  readonly #bases = new Map<string, Json>();
   private seq = 0;
   private scope: string | undefined;
 
@@ -633,10 +714,33 @@ export class RoundtripBuffer {
     );
     this.entries.push(entry);
     while (this.entries.length > this.cap) {
-      this.entries.shift();
+      this.evictOldest();
     }
     this.onAdded?.();
     return entry;
+  }
+
+  /** Drops the oldest entry, keeping the model it left when a kept entry
+   *  cannot be read without it. */
+  private evictOldest(): void {
+    const oldest = this.entries[0];
+    const id = oldest.draftIdOut();
+    const needed = new Set(
+      this.entries
+        .slice(1)
+        .filter((entry) => !entry.hasWholeModel)
+        .map((entry) => entry.request()?.draftId)
+    );
+    const model = id && needed.has(id) ? this.modelAfter(oldest, []) : undefined;
+    this.entries.shift();
+    if (id && model !== undefined) {
+      this.#bases.set(id, model);
+    }
+    for (const base of this.#bases.keys()) {
+      if (!needed.has(base)) {
+        this.#bases.delete(base);
+      }
+    }
   }
 
   /** Newest first. */
@@ -656,6 +760,7 @@ export class RoundtripBuffer {
   clear(): void {
     const had = this.entries.length > 0;
     this.entries = [];
+    this.#bases.clear();
     this.scope = undefined;
     if (had) {
       this.onClear?.();
@@ -688,6 +793,10 @@ export class RoundtripBuffer {
       return applyDelta({}, request.delta); // an app start begins empty
     }
     const previous = this.previousOf(entry);
+    const kept = previous ? undefined : this.#bases.get(request.draftId);
+    if (kept !== undefined) {
+      return applyDelta(kept, request.delta);
+    }
     if (!previous) {
       notes.push(
         `the model before is not known: the roundtrip before this one is no longer stored (the last ${this.cap} are kept)`
@@ -712,8 +821,24 @@ export class RoundtripBuffer {
     if (answer.model !== undefined) {
       return answer.model;
     }
-    // no MODEL in the answer: the backend changed nothing
-    return this.modelBefore(entry, notes);
+    const before = this.modelBefore(entry, notes);
+    if (!answer.patch) {
+      return before; // no model in the answer: the backend changed nothing
+    }
+    if (before === undefined) {
+      notes.push(
+        `the answer carries only what the backend changed: ${shownPaths(patchPaths(answer.patch))}`
+      );
+      return undefined;
+    }
+    const after =
+      answer.patch.baseId === entry.request()?.draftId ? applyPatch(before, answer.patch) : undefined;
+    if (after === undefined) {
+      notes.push(
+        `the model after roundtrip #${entry.seq} is not known: its MODEL_PATCH does not fit the model before it`
+      );
+    }
+    return after;
   }
 
   /** The model before and after one stored roundtrip, and the difference. */

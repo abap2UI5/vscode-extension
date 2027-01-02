@@ -1,3 +1,4 @@
+import { settingsOf } from "../manifestsettings";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "fs";
@@ -162,6 +163,47 @@ test("menus and keybindings only reference contributed commands", () => {
   }
 });
 
+test("Activate's button and key are offered on the same files", () => {
+  /** What an entry asks of the file, without the clauses every entry has. */
+  const fileCondition = (when: string | undefined): string =>
+    (when ?? "")
+      .split(" && ")
+      .filter((part) => !/^(?:!isWeb|editorTextFocus|(?:editorLangId|resourceLangId) == abap)$/.test(part))
+      .join(" && ");
+  const entriesOf = (menu: string, command: string) =>
+    (manifest.contributes.menus?.[menu] ?? []).filter((e) => e.command === command) as Array<{
+      when?: string;
+    }>;
+  // the context menu has it on every ABAP file: with the Local backend it
+  // rebuilds after an interface or a program was changed, too
+  assert.equal(
+    fileCondition(entriesOf("abap2ui5.editorContext", "abap2ui5.activate")[0]?.when),
+    ""
+  );
+  const title = entriesOf("editor/title", "abap2ui5.activate");
+  assert.equal(title.length, 1);
+  const wanted = fileCondition(title[0].when);
+  assert.match(wanted, /resourceScheme == adt/);
+  const others = [
+    ...((manifest.contributes.keybindings ?? []) as Array<{ command: string; when?: string }>).filter(
+      (k) => k.command === "abap2ui5.activate"
+    ),
+  ];
+  assert.equal(others.length, 1);
+  for (const other of others) {
+    assert.equal(fileCondition(other.when), wanted);
+  }
+});
+
+test("the XML reconstruction is offered on ABAP only - an XML view has nothing to reconstruct", () => {
+  // the submenu opens on XML files too, and the command answered there with
+  // "open an ABAP class that builds views"
+  const entry = (manifest.contributes.menus?.["abap2ui5.editorContext"] ?? []).find(
+    (e) => e.command === "abap2ui5.showReconstructedXml"
+  ) as { when?: string } | undefined;
+  assert.match(entry?.when ?? "", /resourceLangId == abap/);
+});
+
 test("the welcome text of an empty view links only to real commands", () => {
   // These are the one thing a user sees when a tree has nothing to show, and
   // a link to a command that no longer exists fails silently on click.
@@ -263,6 +305,16 @@ test("the web entry really is a subset - the scan resolves something", () => {
   );
 });
 
+const walkthroughs = (
+  manifest as unknown as {
+    contributes: {
+      walkthroughs: Array<{
+        steps: Array<{ id: string; description: string; when?: string; completionEvents?: string[] }>;
+      }>;
+    };
+  }
+).contributes.walkthroughs;
+
 test("no contribution offers a desktop-only command in the web host", () => {
   const desktopOnly = (command: string): boolean =>
     command.startsWith("abap2ui5.") && !webCommands.has(command);
@@ -316,6 +368,32 @@ test("no contribution offers a desktop-only command in the web host", () => {
     const b = binding as { command: string; when?: string };
     if (desktopOnly(b.command) && !hidden(b.when)) {
       offenders.push(`keybinding ${b.command}`);
+    }
+  }
+  // ...and the texts that carry a command link: an empty view's welcome text
+  // and the walkthrough's steps, whose button is the first thing a new user
+  // of the web host presses
+  for (const welcome of manifest.contributes.viewsWelcome ?? []) {
+    const when = (welcome as { when?: string }).when;
+    for (const [, command] of welcome.contents.matchAll(/\(command:([\w.]+)/g)) {
+      if (desktopOnly(command) && !hidden(when) && !hidden(viewGate.get(welcome.view))) {
+        offenders.push(`viewsWelcome ${welcome.view} -> ${command}`);
+      }
+    }
+  }
+  for (const walkthrough of walkthroughs) {
+    for (const step of walkthrough.steps) {
+      // a step is finished by its command, link or not: one that names only
+      // desktop commands describes something this host does not have
+      const commands = [
+        ...[...step.description.matchAll(/\(command:([\w.]+)/g)].map((m) => m[1]),
+        ...(step.completionEvents ?? []).flatMap((event) => /^onCommand:(.+)$/.exec(event)?.[1] ?? []),
+      ];
+      for (const command of new Set(commands)) {
+        if (desktopOnly(command) && !hidden(step.when)) {
+          offenders.push(`walkthrough step ${step.id} -> ${command}`);
+        }
+      }
     }
   }
   assert.deepEqual(
@@ -598,10 +676,9 @@ const SETTING_POLICY: Record<string, "machine+restricted" | "restricted" | "open
 
 test("every setting is classified for what a cloned repository may set", () => {
   const raw = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")) as {
-    contributes: { configuration: { properties: Record<string, { scope?: string; default?: unknown }> } };
     capabilities: { untrustedWorkspaces: { restrictedConfigurations: string[] } };
   };
-  const properties = raw.contributes.configuration.properties;
+  const properties = settingsOf<{ scope?: string; default?: unknown }>(raw);
   const restricted = new Set(raw.capabilities.untrustedWorkspaces.restrictedConfigurations);
   assert.deepEqual(
     Object.keys(properties).sort(),
@@ -702,4 +779,30 @@ test("only chattoolsview.ts registers a language model tool", () => {
   };
   walk(path.join(ROOT, "src"));
   assert.deepEqual(files, ["chattoolsview.ts"]);
+});
+
+/*
+ * Every feature an ABAP source gets hangs on the language id `abap`: the F9
+ * and Ctrl+F3 keybindings (`editorLangId == abap`), the editor-title and
+ * context menus (`resourceLangId == abap`), the CodeLens, the Run button and
+ * every language provider behind VIEW_SELECTOR's `{ language: "abap" }`, the
+ * `onLanguage:abap` activation. No extension is required beside this one, so
+ * on an install without an ABAP language extension a `zcl_app.clas.abap` was
+ * Plain Text and the extension stayed silent on it - the manifest declared the
+ * language for the one file name of the local example alone. It declares the
+ * file extension now. Another extension's contribution to the same id (a
+ * grammar, a language configuration) is merged with this one by VS Code.
+ */
+test("a .abap file is ABAP without another extension installed", () => {
+  const languages = (manifest.contributes as unknown as {
+    languages: Array<{ id: string; extensions?: string[] }>;
+  }).languages;
+  const abap = languages.find((l) => l.id === "abap");
+  assert.ok(abap, "no `abap` entry under contributes.languages");
+  assert.ok(abap.extensions?.includes(".abap"), "the `abap` language does not claim *.abap");
+  // and nothing in the manifest names another id for the same sources
+  const text = JSON.stringify(manifest);
+  for (const id of text.match(/(?:editorLangId|resourceLangId) == (\w+)/g) ?? []) {
+    assert.match(id, / == abap$/, id);
+  }
 });

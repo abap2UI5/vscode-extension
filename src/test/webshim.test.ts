@@ -427,3 +427,65 @@ export async function probe(read: (p: string[]) => Promise<string>, snapshot: st
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a config's `extends` is followed in the web bundle", async () => {
+  /*
+   * vscode.dev applied only what the config itself said: with
+   * `"extends": "abap2ui5:strict"` the rules the preset switches on were in
+   * CI and on the desktop and not there, and a base's UI5 floor was the
+   * setting's default.
+   */
+  const esbuild = require(nodePath.join(ROOT, "node_modules", "esbuild"));
+  const { webConfig } = require(nodePath.join(ROOT, "esbuild.js"));
+  const dir = fs.mkdtempSync(nodePath.join(require("os").tmpdir(), "abap2ui5-webshim-"));
+  try {
+    const entry = nodePath.join(dir, "probe.ts");
+    const core = JSON.stringify(nodePath.join(ROOT, "src", "configcore"));
+    fs.writeFileSync(
+      entry,
+      `import * as fs from "fs";
+import { loadConfigChain } from ${core};
+export const load = (file: string, files: Record<string, string>) =>
+  loadConfigChain(file, files[file], {
+    read: async (p) => { if (!(p in files)) { throw new Error("gone"); } return files[p]; },
+    seed: (fs as any).seedFile,
+  });
+`
+    );
+    const out = nodePath.join(dir, "probe.js");
+    await esbuild.build({
+      ...webConfig(),
+      absWorkingDir: ROOT,
+      entryPoints: [entry],
+      outfile: out,
+      minify: false,
+      sourcemap: false,
+      logLevel: "silent",
+    });
+    const { load } = require(out);
+    const app = "/repo/app/abap2ui5lint.jsonc";
+    const files: Record<string, string> = {
+      [app]: '{ "extends": "../base.jsonc", "rules": { "unknown-icon": false }, }',
+      "/repo/base.jsonc":
+        '{ "extends": "abap2ui5:strict", "ui5": "1.108", "baseline": "b.json", "rules": { "icon-too-new": "hint" } }',
+    };
+    const config = await load(app, files);
+    assert.equal(config.minUi5, "1.108");
+    assert.equal(config.baseline, "/repo/b.json", "relative to the file that names it");
+    assert.equal(config.rules["unknown-icon"], false);
+    assert.equal(config.rules["icon-too-new"], "hint");
+    assert.equal(config.rules["chain-house-layout"], "warning", "the preset's");
+
+    // a workspace mounted at the root: nothing is left of the directory
+    const root = { "/abap2ui5lint.jsonc": '{ "extends": "./base.jsonc" }', "/base.jsonc": '{ "ui5": "1.96" }' };
+    assert.equal((await load("/abap2ui5lint.jsonc", root)).minUi5, "1.96");
+
+    // a base that went away is the error CI reports, not the last one seen
+    delete files["/repo/base.jsonc"];
+    await assert.rejects(load(app, files), /'extends' names \.\.\/base\.jsonc, which does not exist/);
+    files["/repo/base.jsonc"] = '{ "extends": "app/abap2ui5lint.jsonc" }';
+    await assert.rejects(load(app, files), /cycle/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

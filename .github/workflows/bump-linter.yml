@@ -29,6 +29,9 @@ on:
 permissions:
   contents: write
   pull-requests: write
+  # the shared workflow's `report` job: an issue for a run that ended
+  # before it could open a pull request
+  issues: write
 
 jobs:
   bump:
@@ -76,28 +79,41 @@ jobs:
         PINNED=$(node -p '
           const p = require("./package.json");
           const l = require("./package-lock.json").packages["node_modules/@abap2ui5/linter"];
-          [p.devDependencies["@abap2ui5/linter"], l?.version, p.linterRelease?.version, p.linterRelease?.commit].join(" ");
+          [p.devDependencies["@abap2ui5/linter"], l?.version, p.linterRelease?.version, p.linterRelease?.commit,
+            /^[0-9a-f]{64}$/.test(p.linterRelease?.bundleSha256 || "") ? "digest" : "no-digest"].join(" ");
         ')
-        if [ "$PINNED" = "$VERSION $VERSION $VERSION $COMMIT" ]; then
+        if [ "$PINNED" = "$VERSION $VERSION $VERSION $COMMIT digest" ]; then
           echo "::notice::@abap2ui5/linter is already pinned to $VERSION ($COMMIT) - nothing to bump"
           exit 0
         fi
         # The render gate will download this; a release whose bundle is not
         # there yet (bundle.yml still running, or failed) is not one to ship.
-        # One byte by GET: the download redirects to a signed CDN URL that
-        # answers a HEAD with 401, so `curl -I` would fail for every bundle.
-        curl -fsSL -r 0-0 -o /dev/null \
+        # The whole bundle, not a probe: its SHA-256 is recorded beside the
+        # commit, and "Install Render Gate" refuses a bundle at that URL with
+        # any other digest (`bundleTrust` in src/checkcore.ts). The release
+        # is not immutable on GitHub's side - this record is what makes it so
+        # for the extension. A GET, not a HEAD: the download redirects to a
+        # signed CDN URL that answers a HEAD with 401.
+        BUNDLE="${RUNNER_TEMP:-/tmp}/view-check-bundle.tgz"
+        curl -fsSL -o "$BUNDLE" \
           "https://github.com/abap2UI5/linter/releases/download/render-gate-bundle-${COMMIT:0:12}/view-check-bundle.tgz"
+        BUNDLE_SHA256=$(sha256sum "$BUNDLE" | cut -d' ' -f1)
+        [[ "$BUNDLE_SHA256" =~ ^[0-9a-f]{64}$ ]]
+        rm -f "$BUNDLE"
         npm install --save-dev --save-exact "@abap2ui5/linter@$VERSION"
-        VERSION="$VERSION" COMMIT="$COMMIT" node - <<'JS'
+        VERSION="$VERSION" COMMIT="$COMMIT" BUNDLE_SHA256="$BUNDLE_SHA256" node - <<'JS'
           const fs = require("fs");
           const t = fs.readFileSync("package.json", "utf8");
           const out = t.replace(
-            /("linterRelease": \{\s*"version": ")[^"]*(",\s*"commit": ")[0-9a-f]*(")/,
-            `$1${process.env.VERSION}$2${process.env.COMMIT}$3`
+            /("linterRelease": \{\s*"version": ")[^"]*(",\s*"commit": ")[0-9a-f]*(",\s*"bundleSha256": ")[0-9a-f]*(")/,
+            `$1${process.env.VERSION}$2${process.env.COMMIT}$3${process.env.BUNDLE_SHA256}$4`
           );
           const rec = JSON.parse(out).linterRelease;
-          if (rec?.version !== process.env.VERSION || rec?.commit !== process.env.COMMIT) {
+          if (
+            rec?.version !== process.env.VERSION ||
+            rec?.commit !== process.env.COMMIT ||
+            rec?.bundleSha256 !== process.env.BUNDLE_SHA256
+          ) {
             throw new Error("package.json has no linterRelease block to rewrite");
           }
           fs.writeFileSync("package.json", out);
@@ -112,6 +128,7 @@ jobs:
 
         Read the diff before merging: the three places that name the
         release (the devDependency, the lock entry, `linterRelease`) have to
-        agree, and a new rule can turn a clean workspace red for everyone
+        agree, `linterRelease.bundleSha256` is the digest of the render-gate
+        bundle every install will be held to, and a new rule can turn a clean workspace red for everyone
         using the extension. The linter's changelog for the versions in
         between is what the next CHANGELOG.md entry here should summarise.

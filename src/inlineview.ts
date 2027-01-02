@@ -1,7 +1,7 @@
 import * as vscode from "vscode";
 import { mockFileFor } from "./viewpreview";
 import { CONFIG_SECTION } from "./settings";
-import { onDidChangeCheckTarget } from "./checktarget";
+import { onDidChangeCheckTarget, onDidChangeLintConfig } from "./checktarget";
 import { optionsFor } from "./viewcheckoptions";
 import { DIAG_SOURCE } from "./diagnostics";
 
@@ -367,7 +367,9 @@ export function registerInlineAnnotations(
       }
     }),
     // another active system may serve another UI5 - the `@since` floor
-    onDidChangeCheckTarget(() => paintAll())
+    onDidChangeCheckTarget(() => paintAll()),
+    // ... and so may an edited abap2ui5lint.jsonc, whose minUi5 wins
+    onDidChangeLintConfig(() => paintAllSoon())
   );
   paintAll();
   log("inline annotations: findings, @since and roundtrip cost registered");

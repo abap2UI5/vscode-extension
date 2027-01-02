@@ -135,18 +135,33 @@ export function signatureHead(method: ClientMethod): string {
   return method.signature.split("\n")[0].replace(/\s+/g, " ").trim();
 }
 
-/** The parameter names of a method, in signature order - every `name TYPE …`
- *  line of the declaration (`VALUE(result)` is the returning value, not a
- *  parameter to fill, and does not match). */
-export function signatureParameters(method: ClientMethod): string[] {
-  const out: string[] = [];
+/** The parameter a signature line declares: `name TYPE …`, or `VALUE(name)
+ *  TYPE …` for one passed by value. */
+const PARAMETER_LINE = /^\s+(?:VALUE\(\s*(\w+)\s*\)|(\w+))\s+TYPE\b/i;
+
+/** The parameters of a method in signature order, each with the line that
+ *  declares it. `RETURNING` ends the list - the result is not a parameter to
+ *  fill. An IMPORTING one passed by value is: `nav_app_leave` takes
+ *  `VALUE(app)`, and leaving it out had signature help name `event` first. */
+export function signatureParameterLines(
+  method: ClientMethod
+): Array<{ name: string; declaration: string }> {
+  const out: Array<{ name: string; declaration: string }> = [];
   for (const line of method.signature.split("\n")) {
-    const m = /^\s+(\w+)\s+TYPE\b/.exec(line);
+    if (/^\s*RETURNING\b/i.test(line)) {
+      break;
+    }
+    const m = PARAMETER_LINE.exec(line);
     if (m) {
-      out.push(m[1]);
+      out.push({ name: m[1] ?? m[2], declaration: line.trim() });
     }
   }
   return out;
+}
+
+/** The parameter names of a method, in signature order. */
+export function signatureParameters(method: ClientMethod): string[] {
+  return signatureParameterLines(method).map((parameter) => parameter.name);
 }
 
 /**
@@ -162,6 +177,9 @@ export function clientSignatureContext(
   lineUpToCursor: string
 ): { method: ClientMethod; parameter?: string } | undefined {
   let depth = 0;
+  // the call's OWN argument text: a `name = …` or a comparison inside nested
+  // parentheses (`s_ctrl = VALUE #( a = b ) ‸`) names no parameter of it
+  let own = "";
   for (let i = lineUpToCursor.length - 1; i >= 0; i--) {
     const c = lineUpToCursor[i];
     if (c === ")") {
@@ -175,10 +193,13 @@ export function clientSignatureContext(
         if (!method) {
           return undefined;
         }
-        const named = /(\w+)\s*=\s*[^=]*$/.exec(lineUpToCursor.slice(i + 1));
+        // the `=` of `zcl_pop=>factory( )` assigns nothing
+        const named = /(\w+)\s*=(?!>)(?:[^=]|=>)*$/.exec(own);
         return { method, parameter: named?.[1].toLowerCase() };
       }
       depth--;
+    } else if (depth === 0) {
+      own = c + own;
     }
   }
   return undefined;

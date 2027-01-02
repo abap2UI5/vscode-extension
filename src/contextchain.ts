@@ -217,8 +217,11 @@ interface ChainStatement {
   end: number;
   handle?: string;
   assigns?: string;
+  /** `METHOD …` / `ENDMETHOD`: no chain runs on across it. */
+  boundary?: boolean;
 }
 
+const METHOD_BOUNDARY = /^\s*(?:END)?METHOD\b/i;
 const ASSIGNED_CHAIN =
   /^\s*(?:DATA\(\s*(\w+)\s*\)|(\w+))\s*=\s*(?:(\w+)\s*->|\w+\s*=>\s*factory\s*\()/i;
 const HANDLE_CHAIN = /^\s*(\w+)\s*->/;
@@ -250,6 +253,9 @@ function chainStatementsUncached(source: string): ChainStatement[] {
   return abapStatements(source).map((statement) => {
     const end = statement.start + statement.text.length;
     const text = code.slice(statement.start, end);
+    if (METHOD_BOUNDARY.test(text)) {
+      return { start: statement.start, end, boundary: true };
+    }
     const assigned = ASSIGNED_CHAIN.exec(text);
     if (assigned) {
       return {
@@ -271,6 +277,13 @@ function chainStatementsUncached(source: string): ChainStatement[] {
  * returned is called with each call's offset, in source order, and begins
  * the call's statement on `stack` whenever it is a new one. The index only
  * ever moves forward, so a walk pays one pass over the statement table.
+ *
+ * A method starts on the root: a view helper written on its parameter
+ * (`io_page->ele( \`List\` )`) says nothing about where it goes, and walked
+ * on from the method above it the List landed inside the last container that
+ * method had left open - in the outline, and as the owner an `a( )` completed
+ * against. The handles stay: a helper that names its parameter like the
+ * variable it is passed is still resolved through it.
  */
 function statementEntry<T>(
   source: string,
@@ -283,6 +296,10 @@ function statementEntry<T>(
     while (ix + 1 < statements.length && statements[ix + 1].start <= offset) {
       ix++;
       moved = true;
+      if (statements[ix].boundary) {
+        stack.endStatement();
+        stack.push("factory");
+      }
     }
     if (moved) {
       stack.beginStatement(statements[ix].handle, statements[ix].assigns);
@@ -348,7 +365,9 @@ export interface BindingContext {
    * Bound aggregation paths of the `ele( )` chain around the cursor's
    * control, outermost first - `/TRAVELS`, then `SUBITEMS` for a list nested
    * in a list. A relative path resolves against the row the innermost of
-   * these hands down, exactly as the linter's gate resolves it.
+   * these hands down, exactly as the linter's gate resolves it. An element
+   * binding (`binding = {/S_TRAVEL}`) is a level like any other - the
+   * cursor's own control included, whose attributes resolve against it.
    */
   aggregations: string[];
 }
@@ -366,19 +385,111 @@ function boundPathOf(value: string): string | undefined {
   return plain ? plain[1] : undefined;
 }
 
-/** The path a `v = client->_bind( x )` argument addresses - the idiomatic
- *  way an aggregation is bound. The framework derives the client path from
- *  the ABAP name itself: `me->` drops away, `-` becomes `/`, upper-cased,
- *  with a leading `/` (the same rule the linter's reconstruction applies). */
-function bindCallPathOf(args: string): string | undefined {
-  const m =
-    /\bv\s*=\s*client->_bind(?:_edit)?\(\s*(?:val\s*=\s*)?((?:me->)?\w+(?:-\w+)*)\s*(?:path\s*=\s*abap_\w+\s*)?\)/i.exec(
-      args
-    );
-  if (!m) {
+/** What the client's binding calls may be handed beside `val` without changing
+ *  the path - the list the linter's reconstruction keeps. `tab`, a mapper or a
+ *  filter address something else. */
+const PATH_NEUTRAL_ARGUMENTS = [
+  "val",
+  "path",
+  "view",
+  "json",
+  "omit_initial",
+  "omit_initial_paths",
+];
+
+const BIND_CALL = "(?:me->)?\\w*client->_bind(?:_edit|_path)?\\(";
+
+/** A binding call at the start of the value, alone or as all a template
+ *  embeds there. */
+const BIND_VALUE = new RegExp(`^(?:\\|\\{\\s*)?${BIND_CALL}`, "i");
+
+/** The `path:` of a complex binding, whatever the value is composed of: the
+ *  path itself, or the binding call spliced in for it. */
+const COMPOSED_PATH = new RegExp(
+  "\\bpath\\s*:\\s*['\"](?:(\\/?[A-Za-z_][\\w/]*)['\"]|" +
+    "(?:\\{\\s*|[`|]\\s*&&\\s*)" +
+    BIND_CALL +
+    ")",
+  "i"
+);
+
+/** The path of the binding call whose argument list starts at `from`. The
+ *  framework derives the client path from the ABAP name itself: `me->` drops
+ *  away, `-` becomes `/`, upper-cased, with a leading `/` (the same rule the
+ *  linter's reconstruction applies). */
+function bindCallPath(text: string, from: number): string | undefined {
+  const code = blankNonCode(text.slice(from));
+  let depth = 1;
+  let own = ""; // the call's own arguments, nested parentheses left out
+  for (let i = 0; i < code.length && depth > 0; i++) {
+    if (code[i] === "(") {
+      depth++;
+    } else if (code[i] === ")") {
+      depth--;
+    } else if (depth === 1) {
+      own += code[i];
+    }
+  }
+  for (const named of own.matchAll(/(\w+)\s*=(?!>)/g)) {
+    if (!PATH_NEUTRAL_ARGUMENTS.includes(named[1].toLowerCase())) {
+      return undefined;
+    }
+  }
+  const val =
+    /(?:^\s*|\bval\s*=\s*)((?:me->)?\w+(?:-\w+)*)(?![\w-])\s*(?:$|\w+\s*=)/i.exec(own);
+  return val
+    ? "/" + val[1].replace(/^me->/i, "").replace(/-/g, "/").toUpperCase()
+    : undefined;
+}
+
+/** What {@link boundAggregationPath} answers for a binding it cannot follow.
+ *  No model has a field of that name, so the row comes out unknown - leaving
+ *  the level out instead had its children resolved against the row of the
+ *  aggregation AROUND it, or told that none is in effect. */
+const UNKNOWN_PATH = "?";
+
+/**
+ * The path an aggregation's `a( n = … v = … )` binds, in the spellings the
+ * corpus uses:
+ *
+ *     v = `{/TRAVELS}`                     and `{path: '/TRAVELS', …}`
+ *     v = client->_bind( travels )         and with omit_initial = …
+ *     v = `{path:'` && client->_bind( val = travels path = abap_true ) && `', …}`
+ *     v = |\\{path: '{ client->_bind_path( travels ) }', …\\}|
+ *
+ * Undefined when nothing is bound here, or only a named model's rows - those
+ * leave the default model's context as it is.
+ */
+function boundAggregationPath(args: string): string | undefined {
+  const at = /\bv\s*=\s*/i.exec(args);
+  if (!at) {
     return undefined;
   }
-  return "/" + m[1].replace(/^me->/i, "").replace(/-/g, "/").toUpperCase();
+  const text = args.slice(at.index + at[0].length);
+  const literal = argLiteral(args, "v");
+  const plain = literal ? boundPathOf(literal) : undefined;
+  if (plain) {
+    return plain;
+  }
+  const direct = BIND_VALUE.exec(text);
+  if (direct) {
+    return bindCallPath(text, direct[0].length) ?? UNKNOWN_PATH;
+  }
+  const composed = COMPOSED_PATH.exec(text);
+  if (composed) {
+    return (
+      composed[1] ??
+      bindCallPath(text, composed.index + composed[0].length) ??
+      UNKNOWN_PATH
+    );
+  }
+  const template = /^\|\\\{\s*(\/?[A-Za-z_][\w/]*)\s*\\\}\|/.exec(text);
+  if (template) {
+    return template[1];
+  }
+  return /^[`'|]\\?\{[^}]*[^-}]>/.test(text) || /^(?:``|'')/.test(text)
+    ? undefined
+    : UNKNOWN_PATH;
 }
 
 /** The calls that end one control's attribute run - the builder's structure,
@@ -463,24 +574,32 @@ export function abapBindingContextAt(
     (container) => container !== owner
   );
   const aggregations: string[] = [];
-  for (const container of containers) {
-    const control = controlOf(source, container, ns);
-    if (!control) {
-      continue;
-    }
-    for (const attr of attributeCallsOf(calls, container)) {
+  const pushBound = (attrs: Call[], wanted: (member: string) => boolean) => {
+    for (const attr of attrs) {
       const args = argsOf(source, attr);
       const member = argLiteral(args, "n");
-      if (!member || !isAggregation(control, member)) {
-        continue;
-      }
-      const value = argLiteral(args, "v");
-      const path = value ? boundPathOf(value) : bindCallPathOf(args);
+      const path = member && wanted(member) ? boundAggregationPath(args) : undefined;
       if (path) {
         aggregations.push(path);
         break;
       }
     }
+  };
+  const isElementBinding = (member: string) => member === "binding";
+  for (const container of containers) {
+    const attrs = attributeCallsOf(calls, container);
+    pushBound(attrs, isElementBinding);
+    const control = controlOf(source, container, ns);
+    if (control) {
+      pushBound(attrs, (member) => isAggregation(control, member));
+    }
+  }
+  // the control's own element binding - which may be written behind the
+  // cursor - applies to every attribute of it but the binding itself
+  if (owner && argLiteral(argsOf(source, call), "n") !== "binding") {
+    const all = scanAbap(source, source.length).calls;
+    const index = all.findIndex((each) => each.open === owner.open);
+    pushBound(attributeCallsFrom(all, index), isElementBinding);
   }
   return { prefix, start, end, aggregations };
 }
@@ -850,6 +969,40 @@ export function controlCallAt(
 // The write position
 // ---------------------------------------------------------------------------
 
+/**
+ * The `a( )` whose value is the conditional expression the literal at
+ * `literalAt` is a RESULT of: `v = COND #( WHEN … THEN \`Error\` ELSE
+ * \`None\` )`, `SWITCH` alike and nested ones too. Each result is written
+ * into the attribute like a literal standing there alone; a literal of the
+ * condition (`WHEN lv = \`X\``) is not.
+ */
+function conditionalOwner(
+  source: string,
+  stack: Call[],
+  literalAt: number
+): Call | undefined {
+  const code = blankNonCode(source);
+  let at = literalAt;
+  for (let i = stack.length - 1; i > 0; i--) {
+    const call = stack[i];
+    const head = /\b(?:COND|SWITCH)\s+(?:#|[\w~/-]+)$/i.exec(
+      code.slice(Math.max(0, call.open - 100), call.open)
+    );
+    if (!head || !/\b(?:THEN|ELSE)\s*$/i.test(code.slice(call.open + 1, at))) {
+      return undefined;
+    }
+    at = call.open - head[0].length;
+    const outer = stack[i - 1];
+    if (outer.name.toLowerCase() === "a") {
+      // the expression is the value itself, not a part of one
+      return /\bv\s*=\s*$/i.test(code.slice(outer.open + 1, at))
+        ? outer
+        : undefined;
+    }
+  }
+  return undefined;
+}
+
 /** The write position at `offset` in an ABAP source, or undefined when the
  *  cursor is not in a place the view metadata has anything to say about. */
 export function abapContextAt(
@@ -857,12 +1010,16 @@ export function abapContextAt(
   offset: number
 ): WriteContext | undefined {
   const { stack, calls, literal } = scanAbap(source, offset);
-  const call = stack[stack.length - 1];
-  if (!literal || !call) {
+  const innermost = stack[stack.length - 1];
+  if (!literal || !innermost) {
     return undefined;
   }
+  const conditional = conditionalOwner(source, stack, literal.start - 1);
+  const call = conditional ?? innermost;
   const name = call.name.toLowerCase();
-  const arg = argNameBefore(source, call.open + 1, literal.start - 1);
+  const arg = conditional
+    ? "v"
+    : argNameBefore(source, call.open + 1, literal.start - 1);
   const ns = abapNsMap(source);
   const span = { prefix: source.slice(literal.start, offset), ...literal };
 
@@ -885,9 +1042,11 @@ export function abapContextAt(
         return undefined;
       }
       const start = literal.start + (inName.prefix ? inName.prefix.length + 1 : 0);
+      const container = stackBefore(source, calls, call.open).top;
       return {
         kind: "control",
         library,
+        parent: container && controlOf(source, container, ns),
         prefix: source.slice(start, Math.max(start, offset)),
         start,
         end: literal.end,

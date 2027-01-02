@@ -3,8 +3,10 @@ import assert from "node:assert/strict";
 import * as http from "http";
 import * as https from "https";
 import * as net from "net";
+import * as zlib from "zlib";
 import { AddressInfo } from "net";
 import { X509Certificate } from "crypto";
+import type { AuthStrategy } from "../authstrategy";
 import { decideTrust, probeCertificate } from "../certtrust";
 import {
   AdtStatusError,
@@ -2378,4 +2380,240 @@ test("a quiet request is given up after the forward timeout - unless the debugge
     await proxy.stop();
     await new Promise((r) => system.close(r));
   }
+});
+
+// ---------------------------------------------------------------------------
+// A late answer, a pending logon, a compressed rejection
+// ---------------------------------------------------------------------------
+
+test("a late 401 to the previous logon does not stop the one entered since", async () => {
+  const held: http.ServerResponse[] = [];
+  const system = await scriptedSystem((req, res) => {
+    if (req.headers.authorization === `Basic ${Buffer.from("u:old").toString("base64")}`) {
+      held.push(res); // the slow rejection of a burst
+      return;
+    }
+    res.writeHead(200, { "content-type": "text/plain" }).end("welcome");
+  });
+  const proxy = new SapProxy();
+  const reported: number[] = [];
+  proxy.onResponse = ({ status }) => reported.push(status);
+  try {
+    await proxy.start(system.origin, "u", "old");
+    const forwarded = throughProxy(proxy, "/a");
+    const looked = proxy.fetchFromSystem("/b");
+    while (held.length < 2) {
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    await proxy.start(system.origin, "u", "new");
+    for (const res of held) {
+      res.writeHead(401, { "www-authenticate": 'Basic realm="SAP"' }).end("no");
+    }
+    assert.equal((await forwarded).status, 401);
+    assert.equal((await looked).status, 401);
+    assert.deepEqual(reported, [], "nobody is asked to re-enter a logon that was replaced");
+    const answer = await throughProxy(proxy, "/c");
+    assert.equal(answer.status, 200, answer.body);
+  } finally {
+    await proxy.stop();
+    system.close();
+  }
+});
+
+test("a 401 of the system switched away from does not stop the next one", async () => {
+  let late: http.ServerResponse | undefined;
+  const old = await scriptedSystem((_req, res) => {
+    late = res;
+  });
+  const next = await scriptedSystem((_req, res) => {
+    res.writeHead(200, { "content-type": "text/plain" }).end("welcome");
+  });
+  const proxy = new SapProxy();
+  try {
+    await proxy.start(old.origin, "u", "old");
+    const looked = proxy.fetchFromSystem("/sap/bc/adt/x");
+    while (!late) {
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    await proxy.start(next.origin, "u", "new");
+    late.writeHead(401).end("no");
+    assert.equal((await looked).status, 401);
+    assert.equal((await throughProxy(proxy, "/c")).status, 200);
+  } finally {
+    await proxy.stop();
+    old.close();
+    next.close();
+  }
+});
+
+/** A logon whose renewal takes until the test lets it go. */
+function renewingLogon(): { auth: AuthStrategy; asked: () => number; release: () => void } {
+  let asked = 0;
+  let release: () => void = () => {};
+  const renewed = new Promise<void>((r) => (release = r));
+  return {
+    auth: {
+      kind: "test",
+      requestHeaders: () => ({}),
+      onUnauthorized: () => "ignore",
+      prepare: () => {
+        asked++;
+        return renewed;
+      },
+    },
+    asked: () => asked,
+    release: () => release(),
+  };
+}
+
+const until = async (done: () => boolean, ms = 3000): Promise<void> => {
+  const deadline = Date.now() + ms;
+  while (!done() && Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 5));
+  }
+};
+
+test("stopping does not wait for a WebSocket whose logon is still being renewed", async () => {
+  const system = await scriptedSystem((_req, res) => void res.end("x"));
+  const logon = renewingLogon();
+  const proxy = new SapProxy();
+  try {
+    await proxy.start(system.origin, logon.auth);
+    const port = Number(new URL(proxy.origin).port);
+    const client = net.connect(port, "127.0.0.1");
+    client.on("error", () => {});
+    client.write(
+      `GET ${tokenPath(proxy)}/sap/bc/apc/ws HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\n` +
+        "Upgrade: websocket\r\nConnection: Upgrade\r\n\r\n"
+    );
+    await until(() => logon.asked() === 1);
+    let stopped = false;
+    void proxy.stop().then(() => (stopped = true));
+    await until(() => stopped, 1000);
+    assert.ok(stopped, "a switch of system awaits this stop");
+  } finally {
+    logon.release();
+    await proxy.stop();
+    system.close();
+  }
+});
+
+test("a request whose client left while the logon was renewed is not sent", async () => {
+  let connections = 0;
+  const server = http.createServer((_req, res) => res.end("x"));
+  server.on("connection", () => connections++);
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const logon = renewingLogon();
+  const proxy = new SapProxy();
+  const traffic: number[] = [];
+  proxy.onTraffic = ({ status }) => traffic.push(status);
+  try {
+    await proxy.start(`http://127.0.0.1:${(server.address() as AddressInfo).port}`, logon.auth);
+    const req = http.get(`${proxy.origin}/a`);
+    req.on("error", () => {});
+    await until(() => logon.asked() === 1);
+    req.destroy();
+    await new Promise((r) => setTimeout(r, 30));
+    logon.release();
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal(connections, 0, "no connection is held open for it");
+    assert.deepEqual(traffic, [0], "and the log has its line");
+  } finally {
+    await proxy.stop();
+    server.close();
+    server.closeAllConnections();
+  }
+});
+
+test("the reason of a compressed rejection is read, not quoted as bytes", async () => {
+  const page = "<html><title>User is locked</title><body>" + "x".repeat(9000) + "</body></html>";
+  const system = await scriptedSystem((req, res) => {
+    const plain = Buffer.from(page);
+    const encoding = req.url === "/gzip" ? "gzip" : req.url === "/br" ? "br" : "unheard-of";
+    const body =
+      encoding === "gzip"
+        ? zlib.gzipSync(plain)
+        : encoding === "br"
+          ? zlib.brotliCompressSync(plain)
+          : Buffer.from([0x80, 0x81, 0xff, 0x02]);
+    res.writeHead(403, { "content-type": "text/html", "content-encoding": encoding }).end(body);
+  });
+  const proxy = new SapProxy();
+  const reasons: (string | undefined)[] = [];
+  proxy.onResponse = ({ reason }) => reasons.push(reason);
+  try {
+    await proxy.start(system.origin, "user", "pass");
+    for (const path of ["/gzip", "/br", "/other"]) {
+      await throughProxy(proxy, path);
+    }
+    await until(() => reasons.length === 3);
+    assert.deepEqual(reasons, ["User is locked", "User is locked", undefined]);
+  } finally {
+    await proxy.stop();
+    system.close();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Where the hook goes, and where it does not
+// ---------------------------------------------------------------------------
+
+test("a <header>, or a <head> inside a comment, is not the document's head", () => {
+  const headless =
+    `<!doctype html><html><title>x</title><script src="sap-ui-core.js"></script>` +
+    `<body><header>h</header></body></html>`;
+  assert.ok(injectRuntimeHook(headless).startsWith("<!doctype html><html><script>/*abap2ui5-runtime-hook*/"));
+
+  const commented =
+    `<!-- keep this above <head> --><html><head lang="en"><title>x</title></head></html>`;
+  const out = injectRuntimeHook(commented);
+  assert.ok(out.includes(`<head lang="en"><script>/*abap2ui5-runtime-hook*/`), out.slice(0, 120));
+});
+
+test("HTML the app itself fetches is handed over as the system sent it", async () => {
+  // jQuery's dataType "html" asks for text/html as a navigation does - the
+  // hook in a fragment would run a second time once the app inserts it
+  const fragment = `<div data-sap-ui-frameOptions="trusted">template</div>`;
+  const server = await htmlSystem(fragment);
+  const proxy = new SapProxy();
+  try {
+    await proxy.start(server.origin, "user", "pass");
+    const headers = { accept: "text/html, */*; q=0.01" };
+    const path = `${tokenPath(proxy)}/fragment.html`;
+    const fetched = await rawGet(proxy, path, { ...headers, "sec-fetch-dest": "empty" });
+    assert.equal(fetched.body, fragment);
+    for (const dest of ["document", "iframe", "frame"]) {
+      const navigated = await rawGet(proxy, path, { ...headers, "sec-fetch-dest": dest });
+      assert.ok(navigated.body.includes("abap2ui5-runtime-hook"), dest);
+    }
+    // it still is HTML that was asked for - a logon that reads a form in
+    // reply to a data request as its expiry must not read this one so
+    const asked: boolean[] = [];
+    await proxy.start(server.origin, {
+      kind: "test",
+      requestHeaders: () => ({}),
+      onUnauthorized: () => "ignore",
+      classifyAnswer: ({ expectsData }) => {
+        asked.push(expectsData);
+        return "ok";
+      },
+    });
+    await rawGet(proxy, path, { ...headers, "sec-fetch-dest": "empty" });
+    assert.deepEqual(asked, [false]);
+    // a client that is no browser says nothing about the destination
+    const silent = await rawGet(proxy, path, headers);
+    assert.ok(silent.body.includes("abap2ui5-runtime-hook"));
+  } finally {
+    await proxy.stop();
+    server.close();
+  }
+});
+
+test("injectRuntimeHook: a page full of unclosed `<head` is read once", () => {
+  const page = "<head ".repeat(50_000);
+  const started = Date.now();
+  assert.ok(injectRuntimeHook(page).endsWith(page));
+  assert.ok(Date.now() - started < 2000, `took ${Date.now() - started} ms`);
+  // no `>` behind any `<head`: the `<html>` in front of it takes the hook
+  assert.ok(injectRuntimeHook(`<html>${page}`).startsWith("<html><script>"));
 });

@@ -2,11 +2,13 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   GateMemo,
+  PublishedFindings,
   RECHECK_STAGGER_MS,
   recheckSchedule,
   sweepEntryOf,
   sweepInBatches,
   textFingerprint,
+  untilReady,
 } from "../checkschedule";
 import type { PropertyFinding } from "@abap2ui5/linter/properties";
 
@@ -227,4 +229,67 @@ test("one gate run per document version, whichever of findingsNow and checkDocum
     })
   );
   assert.equal(memos.get(key, 10, 2), undefined);
+});
+
+test("closing a document keeps what a workspace check found in the stored file", () => {
+  const shown = new PublishedFindings();
+  const clean = (version: number) => ({ version, isDirty: false });
+  shown.published("a", 1);
+  assert.equal(shown.keepsOnClose("a", clean(1)), false, "no workspace check reported it");
+  shown.sweptFiles(["a", "b"], true);
+  assert.equal(shown.keepsOnClose("a", clean(1)), true);
+  assert.equal(shown.keepsOnClose("a", { version: 1, isDirty: true }), false, "closed without saving");
+  assert.equal(shown.keepsOnClose("a", clean(2)), false, "closed before its check finished");
+  assert.equal(shown.keepsOnClose("b", clean(1)), false, "nothing was published for this document");
+  shown.forget("a");
+  assert.equal(shown.keepsOnClose("a", clean(1)), false);
+  // a cancelled check adds to the set, a finished one replaces it
+  shown.published("a", 1);
+  shown.published("c", 1);
+  shown.sweptFiles(["c"], false);
+  assert.equal(shown.keepsOnClose("a", clean(1)), true);
+  shown.sweptFiles(["c"], true);
+  assert.equal(shown.keepsOnClose("a", clean(1)), false);
+  assert.equal(shown.keepsOnClose("c", clean(1)), true);
+});
+
+// ---------------------------------------------------------------------------
+// untilReady - a workspace sweep waits for the class index
+// ---------------------------------------------------------------------------
+
+/** An event with its listeners counted. */
+function event() {
+  const listeners = new Set<() => void>();
+  return {
+    on: (listener: () => void) => {
+      listeners.add(listener);
+      return { dispose: () => listeners.delete(listener) };
+    },
+    fire: () => [...listeners].forEach((l) => l()),
+    size: () => listeners.size,
+  };
+}
+
+test("a sweep waits for the class index, and a cancel ends the wait", async () => {
+  const change = event();
+  const cancel = event();
+  let ready = false;
+  let waited = false;
+  const wait = untilReady(() => ready, change.on, cancel.on).then(() => (waited = true));
+  change.fire(); // some other change - not ready yet
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(waited, false);
+  ready = true;
+  change.fire();
+  await wait;
+  assert.equal(change.size() + cancel.size(), 0, "nothing stays subscribed");
+
+  ready = false;
+  const cancelled = untilReady(() => ready, change.on, cancel.on);
+  cancel.fire();
+  await cancelled;
+  assert.equal(change.size() + cancel.size(), 0);
+
+  ready = true;
+  await untilReady(() => ready, change.on, cancel.on);
 });

@@ -21,6 +21,10 @@ export interface WriteContext {
   /** The library a completed control name would land in (`kind ===
    *  "control"`), derived from the namespace in play. */
   library?: string;
+  /** The control the element being named goes into (`kind === "control"`),
+   *  library-qualified - when there is one that resolves. An element named
+   *  after one of its aggregations is that aggregation, not a control. */
+  parent?: string;
   /** What is already typed inside the literal. */
   prefix: string;
   /** The literal's content span, i.e. the range a completion replaces. */

@@ -46,10 +46,13 @@ export function registerRoundtripCommands(
   ring.onAdded = () => changed.fire();
   ring.onClear = () => {
     changed.fire();
-    const open = [...contents.keys()];
     contents.clear();
-    for (const key of open) {
-      emitter.fire(vscode.Uri.parse(key));
+    // every open one, not only those still in the map: a tab whose text
+    // MAX_DOCUMENTS pushed out kept showing its bodies after the stop
+    for (const doc of vscode.workspace.textDocuments) {
+      if (doc.uri.scheme === SCHEME) {
+        emitter.fire(doc.uri);
+      }
     }
   };
 

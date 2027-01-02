@@ -121,6 +121,30 @@ test("EPROTO is the scheme/port mismatch", () => {
   assert.ok(step.fix?.includes("https://"));
 });
 
+test("a TLS failure that is not about the certificate does not offer to trust one", () => {
+  // https:// against the plain HTTP port, the two codes Node gives it
+  for (const code of ["EPROTO", "ERR_SSL_WRONG_VERSION_NUMBER", "ERR_SSL_PACKET_LENGTH_TOO_LONG"]) {
+    const step = describeConnectFailure({ code, message: "wrong version number" });
+    assert.match(step.detail, /does not speak/, code);
+    assert.match(String(step.fix), /scheme and port/, code);
+    assert.doesNotMatch(String(step.fix), /Trust This Certificate/, code);
+  }
+  // an old kernel whose SAPCRYPTOLIB stops at TLS 1.0 - OpenSSL's and
+  // BoringSSL's (VS Code's own) wording of the same alert
+  for (const message of [
+    "write EPROTO 8068:error:0A00042E:SSL routines:ssl3_read_bytes:tlsv1 alert protocol version:",
+    "write EPROTO 1212:error:1000042e:SSL routines:OPENSSL_internal:TLSV1_ALERT_PROTOCOL_VERSION:",
+  ]) {
+    const step = describeConnectFailure({ code: "EPROTO", message });
+    assert.match(step.detail, /TLS version/);
+    assert.match(String(step.fix), /TLS 1\.2/);
+  }
+  // http:// against the HTTPS port: the system hangs up without an answer
+  const hungUp = describeConnectFailure({ code: "ECONNRESET", message: "socket hang up" });
+  assert.match(hungUp.detail, /closed the connection/);
+  assert.match(String(hungUp.fix), /http:\/\//);
+});
+
 test("an unknown failure still carries the message and a fix", () => {
   const step = describeConnectFailure({ message: "socket hang up" });
   assert.equal(step.detail, "socket hang up");

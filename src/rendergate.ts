@@ -248,6 +248,8 @@ async function verifyBundle(
     // The rolling tag is republished on every linter merge - a changed
     // digest there is the expected case, not the alarm.
     rolling: url === ROLLING_BUNDLE_URL,
+    // the build's own record speaks for the per-commit bundle only
+    pinned: url === PINNED_BUNDLE_URL ? LINTER_RELEASE.bundleSha256 || undefined : undefined,
   });
   if (!decision.accept) {
     throw new Error(decision.message);
@@ -292,6 +294,21 @@ async function removeStaleStaging(dir: string): Promise<void> {
     } catch {
       // gone already, or not ours to remove
     }
+  }
+}
+
+/** Removes what an install no longer needs. A file still held - by the
+ *  download a Cancel just ended, by a check running from the old gate - is a
+ *  leftover, never the install's outcome: thrown, it reported a finished
+ *  install as failed, and swallowed the message of one that did fail. */
+async function removeLeftover(
+  dir: string,
+  log: (m: string) => void
+): Promise<void> {
+  try {
+    await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  } catch (err) {
+    log(`render-gate: ${dir} left behind - ${String(err)}`);
   }
 }
 
@@ -429,7 +446,7 @@ export async function installRenderGate(
           }
           throw err;
         }
-        await fs.promises.rm(previous, { recursive: true, force: true });
+        await removeLeftover(previous, log);
         await rememberBundle(context, bundleUrl, digest);
 
         log("render-gate: installed");
@@ -469,9 +486,9 @@ export async function installRenderGate(
      * (Chromium included) sitting in global storage for someone who just
      * decided not to try again.
      */
-    await fs.promises.rm(staging, { recursive: true, force: true });
+    await removeLeftover(staging, log);
     if (fs.existsSync(dir)) {
-      await fs.promises.rm(previous, { recursive: true, force: true });
+      await removeLeftover(previous, log);
     }
     const buttons = showLog ? ["Show Log"] : [];
     void vscode.window

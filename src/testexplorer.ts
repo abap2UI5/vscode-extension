@@ -114,15 +114,27 @@ export function registerTestExplorer(
       return;
     }
     const children: vscode.TestItem[] = [];
+    // A class or method pasted and not renamed yet is declared twice, and
+    // VS Code THROWS on a second item with the same id - out of the activation
+    // when such an include was open at the start. The first one is listed.
+    const ids = new Set<string>();
+    const first = (id: string): boolean => !ids.has(id) && !!ids.add(id);
     for (const cls of classes) {
       const classId = `${item.id}::${cls.name.toLowerCase()}`;
+      if (!first(classId)) {
+        continue;
+      }
       const classItem = controller.createTestItem(classId, cls.name, uri);
       classItem.range = toRange(cls.range);
       data.set(classItem, { level: "class", file, testClass: cls.name });
       const methods: vscode.TestItem[] = [];
       for (const method of cls.methods) {
+        const methodId = `${classId}::${method.name.toLowerCase()}`;
+        if (!first(methodId)) {
+          continue;
+        }
         const methodItem = controller.createTestItem(
-          `${classId}::${method.name.toLowerCase()}`,
+          methodId,
           method.name,
           uri
         );

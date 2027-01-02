@@ -178,6 +178,27 @@ export function storedOAuthText(stored: StoredOAuth): string {
   );
 }
 
+/**
+ * The entry after `serviceKey`'s refresh token changed, or undefined when it
+ * stays as it is: a key loaded meanwhile is another client, and a token that
+ * was `refused` is forgotten only while it is the stored one - another window
+ * may have renewed since, and its token is good.
+ */
+export function withRefreshToken(
+  stored: StoredOAuth | undefined,
+  serviceKey: unknown,
+  refreshToken: string | undefined,
+  refused?: string
+): StoredOAuth | undefined {
+  if (!stored || JSON.stringify(stored.serviceKey) !== JSON.stringify(serviceKey)) {
+    return undefined;
+  }
+  if (refreshToken === undefined && refused !== undefined && stored.refreshToken !== refused) {
+    return undefined;
+  }
+  return { serviceKey, refreshToken };
+}
+
 /** The entry as read - undefined for nothing, or for something that is not
  *  this shape (it is then treated as "no key loaded"). */
 export function readStoredOAuth(text: string | undefined): StoredOAuth | undefined {
@@ -422,6 +443,36 @@ export async function refreshTokens(
   return parseTokenAnswer(answer.status, answer.body, now());
 }
 
+/**
+ * {@link refreshTokens} for a token that several windows share: a UAA that
+ * rotates refresh tokens takes each of them once, so the one held here is
+ * refused as soon as another window renewed with it. `latest` reads the
+ * stored one; when that is another token, it gets one try before the logon
+ * counts as gone. `used` is the token that was sent last - in the answer, and
+ * on the error, so the caller forgets that one and no other.
+ */
+export async function refreshWithLatest(
+  key: ServiceKey,
+  refreshToken: string,
+  latest: (() => Promise<string | undefined>) | undefined,
+  post: TokenPost,
+  now: () => number = Date.now
+): Promise<{ used: string; tokens: OAuthTokens } | { used: string; error: unknown }> {
+  const attempt = async (used: string) => {
+    try {
+      return { used, tokens: await refreshTokens(key, used, post, now) };
+    } catch (error) {
+      return { used, error };
+    }
+  };
+  const first = await attempt(refreshToken);
+  if (!("error" in first) || !(first.error instanceof OAuthTokenError) || first.error.kind !== "refused") {
+    return first;
+  }
+  const stored = await latest?.().catch(() => undefined);
+  return stored && stored !== refreshToken ? attempt(stored) : first;
+}
+
 async function postOrTransient(
   post: TokenPost,
   key: ServiceKey,
@@ -496,10 +547,14 @@ export interface OAuthMaterial {
   refreshToken?: string;
   post: TokenPost;
   now?: () => number;
-  /** A renewal brought a new refresh token (persist it), or the stored one
-   *  was refused (`undefined`: forget it, so "Log On Again" runs the browser
-   *  logon instead of the same refusal). */
-  onRefreshToken?: (refreshToken: string | undefined) => void | Promise<void>;
+  /** A renewal brought a new refresh token (persist it), or the one named in
+   *  `refused` was refused (`undefined`: forget it - unless another one is
+   *  stored by now - so "Log On Again" runs the browser logon instead of the
+   *  same refusal). */
+  onRefreshToken?: (refreshToken: string | undefined, refused?: string) => void | Promise<void>;
+  /** The refresh token stored for this key now - another window may have
+   *  renewed, and rotated it, since this strategy was built. */
+  latestRefreshToken?: () => Promise<string | undefined>;
   /** One line per renewal - never a token. */
   log?: (message: string) => void;
 }
@@ -529,7 +584,8 @@ export class OAuthStrategy implements AuthStrategy {
   readonly #key: ServiceKey;
   readonly #post: TokenPost;
   readonly #now: () => number;
-  readonly #onRefreshToken?: (refreshToken: string | undefined) => void | Promise<void>;
+  readonly #onRefreshToken?: OAuthMaterial["onRefreshToken"];
+  readonly #latestRefreshToken?: () => Promise<string | undefined>;
   readonly #log?: (message: string) => void;
   #tokens: OAuthTokens | undefined;
   #refreshToken: string | undefined;
@@ -544,6 +600,7 @@ export class OAuthStrategy implements AuthStrategy {
     this.#post = material.post;
     this.#now = material.now ?? Date.now;
     this.#onRefreshToken = material.onRefreshToken;
+    this.#latestRefreshToken = material.latestRefreshToken;
     this.#log = material.log;
     this.#tokens = material.tokens ? { ...material.tokens } : undefined;
     this.#refreshToken = material.tokens?.refreshToken ?? material.refreshToken;
@@ -557,7 +614,12 @@ export class OAuthStrategy implements AuthStrategy {
     return this.#tokens ? { authorization: `Bearer ${this.#tokens.accessToken}` } : {};
   }
 
-  onUnauthorized(_answer: UnauthorizedAnswer): UnauthorizedVerdict {
+  onUnauthorized(answer: UnauthorizedAnswer): UnauthorizedVerdict {
+    // a burst sends one old token many times: a slow refusal of it, arriving
+    // after the renewal the first one forced, says nothing about the new one
+    if (answer.sent && answer.sent !== this.requestHeaders().authorization) {
+      return "ignore";
+    }
     if (!this.#refreshToken) {
       return "expired";
     }
@@ -615,10 +677,15 @@ export class OAuthStrategy implements AuthStrategy {
       this.#tokens = undefined;
       throw new InteractiveLogonRequired(OAUTH_TEXTS.expired.error);
     }
-    let tokens: OAuthTokens;
-    try {
-      tokens = await refreshTokens(this.#key, refreshToken, this.#post, this.#now);
-    } catch (err) {
+    const renewal = await refreshWithLatest(
+      this.#key,
+      refreshToken,
+      this.#latestRefreshToken,
+      this.#post,
+      this.#now
+    );
+    if ("error" in renewal) {
+      const err = renewal.error;
       const kind = err instanceof OAuthTokenError ? err.kind : "transient";
       const reason = err instanceof Error ? err.message : String(err);
       if (kind === "transient" || kind === "malformed") {
@@ -633,26 +700,28 @@ export class OAuthStrategy implements AuthStrategy {
       this.#log?.(`logon: renewing the OAuth token was refused - ${reason}`);
       this.#tokens = undefined;
       this.#refreshToken = undefined;
-      await this.#tell(undefined);
+      await this.#tell(undefined, renewal.used);
       throw new InteractiveLogonRequired(
         kind === "client"
           ? `${reason} - run "abap2UI5: Load Service Key" with a current key, then log on again`
           : `${OAUTH_TEXTS.expired.error} - ${reason}`
       );
     }
+    const tokens = renewal.tokens;
     this.#tokens = tokens;
+    this.#refreshToken = renewal.used;
     this.#force = false;
     this.#fromForced = forced;
     this.#log?.(`logon: OAuth token renewed, ${describeLifetime(tokens)}`);
-    if (tokens.refreshToken && tokens.refreshToken !== refreshToken) {
+    if (tokens.refreshToken && tokens.refreshToken !== renewal.used) {
       this.#refreshToken = tokens.refreshToken;
       await this.#tell(tokens.refreshToken);
     }
   }
 
-  async #tell(refreshToken: string | undefined): Promise<void> {
+  async #tell(refreshToken: string | undefined, refused?: string): Promise<void> {
     try {
-      await this.#onRefreshToken?.(refreshToken);
+      await this.#onRefreshToken?.(refreshToken, refused);
     } catch {
       // best effort: a failed write costs a browser logon later, not this request
     }

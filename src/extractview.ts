@@ -20,7 +20,13 @@
  * the samples use.
  */
 
-import { blankNonCode, lineStartAt } from "./abapscan";
+import {
+  abapStatements,
+  blankNonCode,
+  blankNonCodeKeepEmbeds,
+  declaredNames,
+  lineStartAt,
+} from "./abapscan";
 
 export interface ExtractEdit {
   start: number;
@@ -184,6 +190,83 @@ function declarationPoint(code: string, definition: ClassPart): number {
   return definition.endclass;
 }
 
+/** The code of the method the statement at `at` stands in, up to that
+ *  statement - and the whole of it. Undefined outside a METHOD. */
+function methodAround(
+  code: string,
+  at: number
+): { name: string; start: number; end: number } | undefined {
+  let found: RegExpMatchArray | undefined;
+  for (const m of code.slice(0, at).matchAll(/\bMETHOD\s+([\w~/]+)[^.]*\./gi)) {
+    found = m;
+  }
+  if (!found) {
+    return undefined;
+  }
+  const end = /\bENDMETHOD\b/i.exec(code.slice(found.index));
+  return {
+    name: found[1],
+    start: found.index! + found[0].length,
+    end: end ? found.index! + end.index : code.length,
+  };
+}
+
+/** The names only the method `from`..`to` knows: what its statements declare
+ *  there, inline or not (field symbols with their brackets). */
+function localNames(source: string, code: string, from: number, to: number): string[] {
+  const out: string[] = [];
+  const part = code.slice(from, to);
+  for (const m of part.matchAll(/(?:\b(?:DATA|FINAL)|@DATA|\bFIELD-SYMBOL)\(\s*(<?\w+>?)\s*\)/gi)) {
+    out.push(m[1]);
+  }
+  for (const m of part.matchAll(/\bFIELD-SYMBOLS\b([^.]*)\./gi)) {
+    out.push(...(m[1].match(/<\w+>/g) ?? []));
+  }
+  for (const statement of abapStatements(source.slice(from, to))) {
+    if (/^\s*(?:DATA|CONSTANTS)\b/i.test(blankNonCode(statement.text))) {
+      out.push(
+        ...declaredNames(statement.text)
+          .filter((declared) => !declared.component)
+          .map((declared) => declared.name)
+      );
+    }
+  }
+  return out;
+}
+
+/** The parameters `method` declares in this class - `client` for the
+ *  interface's `main`, whose declaration is not in the file. */
+function parametersOf(
+  definition: string,
+  method: string
+): Array<{ name: string; client: boolean }> {
+  if (/^z2ui5_if_app~main$/i.test(method)) {
+    return [{ name: "client", client: true }];
+  }
+  const own = new RegExp(String.raw`^\s*${method}\s+(?:IMPORTING|EXPORTING|CHANGING|RETURNING)\b`, "i");
+  for (const m of definition.matchAll(/\bMETHODS\b\s*:?([^.]*)\./gi)) {
+    const entry = m[1].split(",").find((part) => own.test(part));
+    if (entry) {
+      return [...entry.matchAll(/(\w+)\s*\)?\s+(?:TYPE|LIKE)\b(\s+REF\s+TO\s+z2ui5_if_client\b)?/gi)].map(
+        (p) => ({ name: p[1], client: !!p[2] })
+      );
+    }
+  }
+  return [];
+}
+
+/** Whether `code` reads the variable `name` - not a component or attribute
+ *  behind a `-` / `->`, and not an argument name (`val = …`). */
+function usesName(code: string, name: string): boolean {
+  const re = new RegExp(String.raw`(?<![\w<>~-])${name}(?![\w>])(\s*=(?!=|>))?`, "gi");
+  for (const m of code.matchAll(re)) {
+    if (!m[1] || /\b(?:WHEN|AND|OR|NOT|IF|WHERE|xsdbool\(|boolc\()\s*$/i.test(code.slice(0, m.index))) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /** An ABAP method name: a letter or `_` first (the framework's own
  *  `_bind`/`_event` start that way), then letters, digits and `_`, at most
  *  30 characters. The one rule for both the input box and the plan - the two
@@ -300,31 +383,40 @@ export function planExtract(
    * the chain, which hid the capture and put `DATA(content) = ` in front of
    * the comment. */
   const headCode = code.slice(statement.start, boundary);
-  const captured = /^\s*(?:DATA\(\s*([\w]+)\s*\)|([\w]+))\s*=\s/i.exec(headCode);
-  const handle = captured ? (captured[1] ?? captured[2]) : "content";
+  const captured =
+    /^\s*(?:(?:DATA|FINAL)\(\s*(\w+)\s*\)|(\w+(?:(?:->|=>|-)\w+)*))\s*=\s/i.exec(headCode);
+  const method = methodAround(code, statement.start);
+  const methodCode = method ? code.slice(method.start, method.end) : "";
+  let handle = captured?.[1] ?? captured?.[2] ?? "content";
+  // a second section taken out of the same method: `content` is the first
+  // one's handle, and declaring it again does not compile
+  for (let n = 2; !captured && new RegExp(`\\b${handle}\\b`, "i").test(methodCode); n++) {
+    handle = `content${n}`;
+  }
   // where the statement's code begins, and the indent of that line
   const at = statement.start + (headCode.length - headCode.trimStart().length);
   const indent =
     /^[ \t]*/.exec(source.slice(lineStartAt(source, at), at))?.[0] ?? "    ";
 
-  const edits: ExtractEdit[] = [];
-  if (!captured) {
-    // `view->ele( … )` becomes `DATA(content) = view->ele( … )`
-    edits.push({
-      start: at,
-      end: at,
-      text: `DATA(${handle}) = `,
-      label: `Capture the chain in DATA(${handle})`,
-    });
+  /*
+   * A captured handle the method goes on building with (`DATA(page) = … ` and
+   * then `page->tag( … )`) has to stand where the WHOLE chain left it. Cut,
+   * it stands where the head ends - what follows landed in the wrong
+   * container, in a view that still renders. The method returns the chain's
+   * end, so it goes back into the handle. `stringify( )` renders from the
+   * root wherever the handle stands and needs none of it.
+   */
+  const after = method ? code.slice(statement.end + 1, method.end) : "";
+  const readOn =
+    !!captured &&
+    usesName(after.replace(new RegExp(`${handle}\\s*->\\s*stringify\\s*\\(`, "gi"), ""), handle);
+  if (readOn && /^\s*FINAL\(/i.test(headCode)) {
+    return {
+      error:
+        `The method goes on building with ${handle} after this statement, and FINAL( ) ` +
+        "cannot be assigned again - write DATA( ) there first.",
+    };
   }
-  // the tail leaves the statement; the head closes with a period, and the
-  // call to the new method follows it
-  edits.push({
-    start: boundary,
-    end: statement.end + 1, // include the statement's own period
-    text: `.\n\n${indent}${methodName}( ${handle} ).`,
-    label: `Cut the tail and call ${methodName}( ${handle} )`,
-  });
 
   /*
    * The insertion points belong to the class the statement lives in - a file
@@ -350,6 +442,62 @@ export function planExtract(
   if (!implementation || !definition) {
     return { error: "This file does not look like a class - no ENDCLASS found." };
   }
+
+  /*
+   * What the section reads has to exist in the new method. The client is
+   * handed over when it is the calling method's parameter and no attribute
+   * (an app that works in `main` alone never stores it); any other local of
+   * the method is not this edit's to turn into a parameter or an attribute.
+   */
+  const definitionCode = code.slice(definition.start, definition.endclass);
+  const tailCode = blankNonCodeKeepEmbeds(source).slice(boundary, statement.end);
+  const isAttribute = (name: string): boolean =>
+    new RegExp(String.raw`\bme->${name}\b`, "i").test(code) ||
+    abapStatements(definitionCode).some(
+      ({ text: declaration }) =>
+        /^\s*(?:CLASS-)?DATA\b/i.test(declaration) &&
+        declaredNames(declaration).some((d) => d.name.toLowerCase() === name.toLowerCase())
+    );
+  const parameters = (method ? parametersOf(definitionCode, method.name) : []).filter(
+    ({ name }) => usesName(tailCode, name) && !isAttribute(name)
+  );
+  const client = parameters.find((parameter) => parameter.client)?.name;
+  const unseen = [
+    ...parameters.filter((parameter) => !parameter.client).map(({ name }) => name),
+    ...(method ? localNames(source, code, method.start, boundary) : []).filter((name) =>
+      usesName(tailCode, name)
+    ),
+  ];
+  if (unseen.length) {
+    return {
+      error:
+        `This section uses ${[...new Set(unseen)].join(", ")}, which only the current method knows. ` +
+        "Make it an attribute of the class first, or start the section below it.",
+    };
+  }
+  const call = client
+    ? `${methodName}( box = ${handle} ${client} = ${client} )`
+    : `${methodName}( ${handle} )`;
+
+  const edits: ExtractEdit[] = [];
+  if (!captured) {
+    // `view->ele( … )` becomes `DATA(content) = view->ele( … )`
+    edits.push({
+      start: at,
+      end: at,
+      text: `DATA(${handle}) = `,
+      label: `Capture the chain in DATA(${handle})`,
+    });
+  }
+  // the tail leaves the statement; the head closes with a period, and the
+  // call to the new method follows it
+  edits.push({
+    start: boundary,
+    end: statement.end + 1, // include the statement's own period
+    text: `.\n\n${indent}${readOn ? `${handle} = ` : ""}${call}.`,
+    label: `Cut the tail and call ${call}`,
+  });
+
   const declareAt = declarationPoint(code, definition);
   edits.push({
     start: declareAt,
@@ -358,6 +506,7 @@ export function planExtract(
       `\n\n    METHODS ${methodName}\n` +
       `      IMPORTING\n` +
       `        box           TYPE REF TO ${builderClass}\n` +
+      (client ? `        ${client.padEnd(13)} TYPE REF TO z2ui5_if_client\n` : "") +
       `      RETURNING\n` +
       `        VALUE(result) TYPE REF TO ${builderClass}.`,
     label: `Declare ${methodName}`,

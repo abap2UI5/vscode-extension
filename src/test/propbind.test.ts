@@ -259,3 +259,15 @@ test("event refuses: a wired event, an invalid name", () => {
   assert.equal(eventNameError("SAVE_2"), undefined);
   assert.ok(isRefusal(addEventEdits(SOURCE, callAt(SOURCE, "`Input`"), "submit", "a b")));
 });
+
+test("attributeChoices: a long commented-out block costs one pass, not one per line", () => {
+  const block = "* lv_x = do_something( iv_a = 1 ).\n".repeat(10_000);
+  const source =
+    block +
+    "CLASS zcl_a DEFINITION PUBLIC.\n  PUBLIC SECTION.\n    DATA mv_a TYPE string.\n" +
+    block +
+    "  PRIVATE SECTION.\n    DATA mv_b TYPE string.\nENDCLASS.\n";
+  const started = Date.now();
+  assert.deepEqual(attributeChoices(source), [{ name: "mv_a", type: "string", kind: "text" }]);
+  assert.ok(Date.now() - started < 2000, `took ${Date.now() - started} ms`);
+});

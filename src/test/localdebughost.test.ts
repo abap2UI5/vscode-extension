@@ -17,6 +17,7 @@ import {
   roundtripGate,
   startDebugRuntime,
 } from "../localdebug-host";
+import { LocalDebugSession, parseDebugLine, type DapMessage } from "../localdebug";
 import type { StatementStart } from "../vendor/playground/instrument";
 
 /*
@@ -258,6 +259,139 @@ test("the runtime half stops a hooked statement, answers commands as lines, and 
   }
 });
 
+/** A DAP session over the real runtime half, in one process. Everything the
+ *  host writes in one go arrives in one go, as a pipe delivers it. `method`
+ *  runs a method of hooked statements, one per line. */
+async function overRuntime(
+  body: (h: {
+    request: (command: string, args?: Record<string, unknown>) => Promise<{ success: boolean; body: Record<string, unknown> }>;
+    session: LocalDebugSession;
+    out: DapMessage[];
+    settle: () => Promise<void>;
+    method: (lines: number[], kind?: (line: number) => number) => Promise<void>;
+    operationEnded: () => void;
+  }) => Promise<void>
+): Promise<void> {
+  const out: DapMessage[] = [];
+  let chunk: string[] = [];
+  const runtime = startDebugRuntime((line) => {
+    if (chunk.length === 0) {
+      setImmediate(() => {
+        const lines = chunk;
+        chunk = [];
+        for (const l of lines) {
+          session.hostEvent(parseDebugLine(l.trimEnd())!);
+        }
+      });
+    }
+    chunk.push(line);
+  });
+  const link = {
+    send(line: string): boolean {
+      setImmediate(() => runtime.command(line));
+      return true;
+    },
+  };
+  const info = {
+    files: { "zcl_x.clas.abap": path.resolve("/w/zcl_x.clas.abap") },
+    stops: { "zcl_x.clas.abap": [{ cls: "ZCL_X", method: "RUN", start: 1, end: 9, lines: [1, 2, 3, 4, 5] }] },
+    problems: [],
+    modules: [],
+  };
+  const session: LocalDebugSession = new LocalDebugSession((m) => out.push(m), {
+    launch: () => session.attach(link, info),
+    configurationDone: async () => undefined,
+    end: () => undefined,
+  });
+  const g = globalThis as Record<string, unknown>;
+  const before = g.abap;
+  g.abap = fakeAbap();
+  let seq = 1;
+  try {
+    new Function(DBG_PRELUDE)();
+    const dbg = (g.abap as { dbg: { enter: (...a: unknown[]) => { hit(l: number, raise?: number): boolean; stop(l: number, kind?: number): Promise<void> }; leave(f: unknown): void } }).dbg;
+    await body({
+      session,
+      out,
+      request: async (command, args = {}) => {
+        const s = seq++;
+        await session.handle({ seq: s, type: "request", command, arguments: args });
+        return out.find((m) => m.type === "response" && m.request_seq === s) as unknown as { success: boolean; body: Record<string, unknown> };
+      },
+      settle: async () => {
+        for (let i = 0; i < 6; i++) {
+          await new Promise((r) => setImmediate(r));
+        }
+      },
+      method: async (lines, kind = () => 0) => {
+        const me = { constructor: { INTERNAL_NAME: "ZCL_X", ATTRIBUTES: {} } };
+        const info = { cls: "ZCL_X", method: "RUN", file: "zcl_x.clas.abap", start: 1, end: 9, locals: [] };
+        const $dbg = dbg.enter(me, info, () => undefined);
+        try {
+          for (const line of lines) {
+            // BREAK-POINT (2) is awaited unconditionally, as instrument( ) writes it
+            if (kind(line) === 2 || $dbg.hit(line, kind(line))) {
+              await $dbg.stop(line, kind(line));
+            }
+          }
+        } finally {
+          dbg.leave($dbg);
+        }
+      },
+      operationEnded: () => runtime.operationEnded(),
+    });
+  } finally {
+    g.abap = before;
+  }
+}
+
+test("a step that stops again at once keeps its stop, and is answered before it", async () => {
+  await overRuntime(async ({ request, session, out, settle, method, operationEnded }) => {
+    await request("launch");
+    await request("setBreakpoints", { source: { path: path.resolve("/w/zcl_x.clas.abap") }, breakpoints: [{ line: 2 }] });
+    const run = method([1, 2, 3, 4]);
+    await settle();
+    assert.equal(session.isPaused, true);
+    out.length = 0;
+    await request("next", { threadId: 1 });
+    await settle();
+    // VS Code marks the thread as running when the step is ANSWERED: an
+    // answer after the stop hides the stop
+    assert.deepEqual(out.map((m) => m.command ?? m.event), ["next", "stopped"]);
+    assert.equal(session.isPaused, true);
+    const frames = (await request("stackTrace", { threadId: 1 })).body.stackFrames as { line: number }[];
+    assert.equal(frames[0].line, 3);
+    await request("continue", { threadId: 1 });
+    await run;
+    operationEnded();
+  });
+});
+
+test("after the session ended nothing stops the app: no pending pause, no BREAK-POINT - and the next session stops again", async () => {
+  await overRuntime(async ({ request, session, out, settle, method, operationEnded }) => {
+    await request("launch");
+    await request("pause", { threadId: 1 }); // the app is idle: it waits for the next statement
+    await request("disconnect");
+    out.length = 0;
+    let done = false;
+    const run = method([1, 2, 3], (line) => (line === 2 ? 2 : 0)).then(() => (done = true));
+    await settle();
+    assert.equal(done, true, "the app hangs at a stop no debugger shows");
+    await run;
+    operationEnded();
+    assert.equal(session.isPaused, false);
+  });
+  await overRuntime(async ({ request, session, settle, method, operationEnded }) => {
+    await request("launch");
+    const run = method([1, 2, 3], (line) => (line === 2 ? 2 : 0));
+    await settle();
+    assert.equal(session.isPaused, true);
+    await request("continue", { threadId: 1 });
+    await run;
+    operationEnded();
+  });
+});
+
 // --------------------------------------------------------- the gate
 
 class FakeRes extends EventEmitter {
@@ -290,5 +424,29 @@ test("the roundtrip gate hands POSTs on one at a time, other requests at once, a
   assert.deepEqual(handled, ["/ui5.js", "/a", "/b"]);
   assert.equal(idle, 0);
   open["/b"].end();
+  assert.equal(idle, 1);
+});
+
+test("a queued roundtrip whose client is gone before its turn does not hold up the ones after it", async () => {
+  const handled: string[] = [];
+  let idle = 0;
+  const gate = roundtripGate<{ method: string; url: string }, FakeRes>(
+    (req) => {
+      handled.push(req.url);
+    },
+    () => idle++
+  );
+  const tick = () => new Promise((r) => setImmediate(r));
+  const [a, b, c] = [new FakeRes(), new FakeRes(), new FakeRes()];
+  gate({ method: "POST", url: "/a" }, a);
+  gate({ method: "POST", url: "/b" }, b);
+  gate({ method: "POST", url: "/c" }, c);
+  await tick();
+  b.end(); // given up while "/a" is stopped at a breakpoint - a response closes once
+  a.end();
+  await tick();
+  assert.deepEqual(handled, ["/a", "/c"]);
+  c.end();
+  await tick();
   assert.equal(idle, 1);
 });

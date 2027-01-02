@@ -38,7 +38,8 @@ import { CONFIG_SECTION } from "./settings";
  * undo works, the linter re-checks.
  */
 
-const VIEW_ID = "abap2ui5.properties";
+export const PROPERTIES_VIEW_ID = "abap2ui5.properties";
+const VIEW_ID = PROPERTIES_VIEW_ID;
 
 /** The UI5 floor the view check compares a document against - handed in by
  *  each entry, since the desktop and the web build read it differently. */
@@ -78,6 +79,13 @@ export class PropertyEditorProvider implements vscode.WebviewViewProvider {
     }
     this.lastPosted = message;
     void view.webview.postMessage(message);
+  }
+
+  /** The form once more although nothing changed: after a refused edit its
+   *  field holds a value the class does not have. */
+  private restore(): void {
+    this.lastPosted = undefined;
+    this.refresh();
   }
 
   constructor(
@@ -257,6 +265,7 @@ export class PropertyEditorProvider implements vscode.WebviewViewProvider {
         `abap2UI5: ${name} cannot be edited here - it carries an expression ` +
           "or the chain layout is unusual. Edit the a( ) call directly."
       );
+      this.restore();
       return;
     }
     const workspaceEdit = new vscode.WorkspaceEdit();
@@ -317,7 +326,7 @@ export class PropertyEditorProvider implements vscode.WebviewViewProvider {
     }
     if (isRefusal(result)) {
       void vscode.window.showInformationMessage(`abap2UI5: ${result.error}`);
-      this.refresh();
+      this.restore();
       return;
     }
     await this.apply(doc, [result], `${kind} ${member}${attribute ? ` to ${attribute}` : ""} on ${call.label}`);

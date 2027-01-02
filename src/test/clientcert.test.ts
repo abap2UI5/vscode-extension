@@ -16,8 +16,10 @@ import {
   choiceFrom,
   ClientCertificateError,
   clientCertificateRefusal,
+  isClientCertificateRefusal,
   isPkcs12Path,
   loadClientCertificate,
+  unusableCertificateMessage,
   withChoice,
 } from "../clientcert";
 import { describeConnectFailure } from "../connectcheck";
@@ -224,6 +226,45 @@ test("a client certificate refusal is told apart from everything else", () => {
   assert.match(clientCertificateRefusal(required, "h:1", "certificate") ?? "", /did not accept the one presented/);
   assert.equal(clientCertificateRefusal(Object.assign(new Error("x"), { code: "ECONNREFUSED" }), "h", "basic"), undefined);
   assert.equal(clientCertificateRefusal(Object.assign(new Error("x"), { code: "SELF_SIGNED_CERT_IN_CHAIN" }), "h", "basic"), undefined);
+});
+
+test("VS Code's own TLS library words the same failures its own way", () => {
+  // BoringSSL (Electron) prints the reason as an identifier - taken from
+  // VS Code 1.101 and 1.151 reading a PKCS#12 and a PEM with a wrong
+  // passphrase, and a certificate next to a stranger's key
+  for (const message of [
+    "INCORRECT_PASSWORD",
+    "error:1e000065:Cipher functions:OPENSSL_internal:BAD_DECRYPT",
+    "mac verify failure",
+    "error:1C800064:Provider routines::bad decrypt",
+  ]) {
+    assert.match(unusableCertificateMessage(message), /passphrase does not open/, message);
+  }
+  for (const message of [
+    "error:0b000074:X.509 certificate routines:OPENSSL_internal:KEY_VALUES_MISMATCH",
+    "error:05800074:x509 certificate routines::key values mismatch",
+  ]) {
+    assert.match(unusableCertificateMessage(message), /does not belong/, message);
+  }
+  assert.match(unusableCertificateMessage("not enough data"), /cannot be used \(not enough data\)/);
+
+  // a TLS 1.2 system that requires a certificate: no code but EPROTO
+  for (const message of [
+    "write EPROTO 5669:error:10000410:SSL routines:OPENSSL_internal:SSLV3_ALERT_HANDSHAKE_FAILURE:tls_record.cc",
+    "write EPROTO 80F8:error:0A000410:SSL routines:ssl3_read_bytes:ssl/tls alert handshake failure:rec_layer_s3.c",
+    "write EPROTO 5669:error:10000412:SSL routines:OPENSSL_internal:SSLV3_ALERT_BAD_CERTIFICATE:tls_record.cc",
+  ]) {
+    assert.ok(isClientCertificateRefusal("EPROTO", message), message);
+    // the connection check gets the proxy's sentence with Node's code
+    const said = clientCertificateRefusal(
+      Object.assign(new Error(message), { code: "EPROTO" }),
+      "h:1",
+      "basic"
+    );
+    const step = describeConnectFailure({ code: "EPROTO", message: said });
+    assert.equal(step.label, "Client certificate", said);
+  }
+  assert.ok(!isClientCertificateRefusal("EPROTO", "error:1000042e:TLSV1_ALERT_PROTOCOL_VERSION"));
 });
 
 test("loading checks the passphrase, the key and the expiry before anything is sent", { skip: SKIP }, async () => {

@@ -164,6 +164,38 @@ test("a Dialog root goes to popup_display, a view to view_display", () => {
   assert.match(view.abap, /client->view_display\( view->stringify\( \) \)\./);
 });
 
+test("a fragment goes to the slot of the control in it", () => {
+  // UI5 keeps a dialog in a `*.fragment.xml`, root core:FragmentDefinition -
+  // it went to view_display, which cannot show a fragment at all
+  const fragment = (body: string) =>
+    xmlToAbap(
+      `<core:FragmentDefinition xmlns="sap.m" xmlns:core="sap.ui.core">${body}</core:FragmentDefinition>`
+    );
+  const dialog = fragment(`<Dialog title="D"><Text text="hi"/></Dialog>`);
+  assert.match(dialog.abap, /client->popup_display\( view->stringify\( \) \)\./);
+  assert.deepEqual(dialog.warnings, []);
+  assert.match(
+    fragment(`<SelectDialog title="D"/>`).abap,
+    /client->popup_display\( view->stringify\( \) \)\./
+  );
+  // a popover needs the control it opens at - a placeholder, and said so
+  const popover = fragment(`<ResponsivePopover title="D"/>`);
+  assert.match(
+    popover.abap,
+    /client->popover_display\( xml = view->stringify\( \) by_id = `ID_OF_THE_OPENER` \)\./
+  );
+  assert.ok(popover.warnings.some((w) => w.includes("by_id")));
+});
+
+test("an attribute written twice is converted once, and said so", () => {
+  // the builder raises on a duplicate name - the converted class could not
+  // show its view, and nothing in the result said why
+  const { abap, warnings } = xmlToAbap(`<Text text="a" width="1rem" text="b"/>`);
+  assert.equal(abap.match(/n = `text`/g)?.length, 1);
+  assert.ok(abap.includes("v = `a`"));
+  assert.ok(warnings.some((w) => w.includes("text of <Text> is written twice")));
+});
+
 test("skipped extra roots are named in the warning", () => {
   const { warnings } = xmlToAbap(`<Page title="P"/><Button text="B"/><Toolbar/>`);
   const warning = warnings.find((w) => w.includes("only the first"));

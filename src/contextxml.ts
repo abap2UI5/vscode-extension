@@ -203,6 +203,29 @@ function xmlTagEnd(source: string, open: number): number {
   return -1;
 }
 
+/** The library-qualified name of the element enclosing the tag opened at
+ *  `at`, when there is one and its namespace is known. */
+function xmlParentAt(source: string, at: number): string | undefined {
+  const open: ScopedXmlTag[] = [];
+  for (const tag of xmlScopedTags(source)) {
+    if (tag.start >= at) {
+      break;
+    }
+    if (tag.close) {
+      open.pop();
+    } else if (!tag.selfClose) {
+      open.push(tag);
+    }
+  }
+  const parent = open[open.length - 1];
+  if (!parent) {
+    return undefined;
+  }
+  const { prefix, local } = splitName(parent.name);
+  const library = libraryOf(parent.ns, prefix);
+  return library ? `${library}.${local}` : undefined;
+}
+
 /** The write position at `offset` in a view/fragment XML. */
 export function xmlContextAt(
   source: string,
@@ -237,7 +260,10 @@ export function xmlContextAt(
   }
   // the namespaces in scope at THIS element - its own declarations included
   const ns = xmlNsMapAt(source, offset);
-  const tagEnd = /[\s/>]/.exec(source.slice(open + 1))?.index;
+  // The name also ends at the next tag's `<`: with the cursor in
+  // `<Page><‸</Page>` the span ran on over it, and the accepted control took
+  // it away - `<Page><Button/Page>`.
+  const tagEnd = /[\s/><]/.exec(source.slice(open + 1))?.index;
   const nameEnd = open + 1 + (tagEnd ?? offset - open - 1);
 
   // Inside the tag name itself.
@@ -249,6 +275,7 @@ export function xmlContextAt(
       ? {
           kind: "control",
           library,
+          parent: xmlParentAt(source, open),
           prefix: splitName(written).local,
           start: open + 1 + (prefix ? prefix.length + 1 : 0),
           end: nameEnd,
@@ -273,6 +300,11 @@ export function xmlContextAt(
   if (openQuote) {
     const start = nameEnd + attrs.lastIndexOf(openQuote) + 1;
     const closeQuote = source.indexOf(openQuote, start);
+    /* Never past the cursor's line: a value whose closing quote is not typed
+     * yet "ended" at the next attribute's OPENING one a line below, and a
+     * completion cannot replace more than one line. */
+    const eol = /\r?\n/.exec(source.slice(offset));
+    const lineEnd = eol ? offset + eol.index : source.length;
     const member = new RegExp(
       `([\\w:.]+)\\s*=\\s*${openQuote}[^${openQuote}]*$`
     ).exec(attrs)?.[1];
@@ -283,7 +315,7 @@ export function xmlContextAt(
           member,
           prefix: source.slice(start, offset),
           start,
-          end: closeQuote < 0 ? offset : closeQuote,
+          end: closeQuote < 0 || closeQuote > lineEnd ? offset : closeQuote,
         }
       : undefined;
   }

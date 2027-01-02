@@ -140,19 +140,22 @@ function blankJsoncComments(text: string): string {
  *  are what abaplint.jsonc is full of - a previous pin kept as one, a
  *  dependency commented out, a `{` in prose - so they are blanked first, and
  *  the objects are read as flat `{ ... }` spans: a dependency has no nested
- *  object. */
+ *  object. A brace inside a string (a `files` glob with `{00,01}` in it) opens
+ *  and closes none, so the spans are found with those blanked. */
 export function frameworkPinAt(
   original: string
 ): { branch: string; offset: number; length: number } | undefined {
   const text = blankJsoncComments(original);
+  const shape = text.replace(/"(?:[^"\\\n]|\\.)*"/g, (s) => s.replace(/[{}]/g, " "));
   const objects = /\{[^{}]*\}/g;
   let m: RegExpExecArray | null;
-  while ((m = objects.exec(text))) {
-    const url = /"url"\s*:\s*"([^"]*)"/.exec(m[0]);
+  while ((m = objects.exec(shape))) {
+    const object = text.slice(m.index, m.index + m[0].length);
+    const url = /"url"\s*:\s*"([^"]*)"/.exec(object);
     if (!url || !FRAMEWORK_URL_RE.test(url[1].trim())) {
       continue;
     }
-    const branch = /"branch"\s*:\s*"([^"]*)"/.exec(m[0]);
+    const branch = /"branch"\s*:\s*"([^"]*)"/.exec(object);
     if (!branch) {
       return undefined;
     }

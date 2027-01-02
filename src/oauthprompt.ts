@@ -8,15 +8,16 @@ import {
   OAuthTokenError,
   parseServiceKey,
   readStoredOAuth,
-  refreshTokens,
+  refreshWithLatest,
   SERVICE_KEY_MAX_BYTES,
   ServiceKey,
   ServiceKeyError,
   StoredOAuth,
   storedOAuthText,
+  withRefreshToken,
 } from "./oauth";
 import { logOnInBrowser, postForm } from "./oauthflow";
-import { ensureSystem, rememberOrigin, SystemProfile } from "./systems";
+import { ensureSystem, needsNoLogon, rememberOrigin, SystemProfile } from "./systems";
 import { originOf } from "./urls";
 import type { Session } from "./session";
 
@@ -52,19 +53,19 @@ async function writeStored(
   await context.secrets.store(secretKeysFor(origin).oauth, storedOAuthText(stored));
 }
 
-/** Persists (or forgets) the refresh token beside the key it belongs to. */
+/** Persists (or forgets, naming the one that was refused) the refresh token
+ *  beside the key it belongs to. */
 async function storeRefreshToken(
   context: vscode.ExtensionContext,
   origin: string,
   serviceKey: unknown,
-  refreshToken: string | undefined
+  refreshToken: string | undefined,
+  refused?: string
 ): Promise<void> {
-  const now = await readStored(context, origin);
-  // a key loaded meanwhile is another client: its entry is not touched
-  if (!now || JSON.stringify(now.serviceKey) !== JSON.stringify(serviceKey)) {
-    return;
+  const next = withRefreshToken(await readStored(context, origin), serviceKey, refreshToken, refused);
+  if (next) {
+    await writeStored(context, origin, next);
   }
-  await writeStored(context, origin, { serviceKey, refreshToken });
 }
 
 /** One browser logon per origin at a time - a second F9 joins the first. */
@@ -96,31 +97,41 @@ export async function ensureOAuthLogon(
   }
   const serviceKey = stored.serviceKey;
   const key = parseServiceKey(serviceKey);
+  // the token stored NOW, for this very key - another window may have renewed
+  const latestRefreshToken = async (): Promise<string | undefined> => {
+    const now = await readStored(context, origin);
+    return now && JSON.stringify(now.serviceKey) === JSON.stringify(serviceKey)
+      ? now.refreshToken
+      : undefined;
+  };
   const material = (tokens: OAuthMaterial["tokens"]): OAuthMaterial => ({
     key,
     tokens,
     post: postForm,
-    onRefreshToken: (token) => storeRefreshToken(context, origin, serviceKey, token),
+    onRefreshToken: (token, refused) =>
+      storeRefreshToken(context, origin, serviceKey, token, refused),
+    latestRefreshToken,
     log: options.log,
   });
 
   if (stored.refreshToken) {
-    try {
-      const tokens = await refreshTokens(key, stored.refreshToken, postForm);
-      if (tokens.refreshToken && tokens.refreshToken !== stored.refreshToken) {
+    const renewal = await refreshWithLatest(key, stored.refreshToken, latestRefreshToken, postForm);
+    if (!("error" in renewal)) {
+      const { used, tokens } = renewal;
+      if (tokens.refreshToken && tokens.refreshToken !== used) {
         await storeRefreshToken(context, origin, serviceKey, tokens.refreshToken);
       }
       options.log?.(`logon: OAuth token for ${host} renewed, ${describeLifetime(tokens)}`);
-      return material({ ...tokens, refreshToken: tokens.refreshToken ?? stored.refreshToken });
-    } catch (err) {
-      if (!(err instanceof OAuthTokenError) || err.kind === "transient" || err.kind === "malformed") {
-        throw err; // the UAA or the network - the logon itself may be fine
-      }
-      options.log?.(`logon: the stored OAuth logon for ${host} was refused - ${err.message}`);
-      await storeRefreshToken(context, origin, serviceKey, undefined);
-      if (err.kind === "client") {
-        throw new Error(`${err.message} - run "abap2UI5: Load Service Key" with a current key`);
-      }
+      return material({ ...tokens, refreshToken: tokens.refreshToken ?? used });
+    }
+    const err = renewal.error;
+    if (!(err instanceof OAuthTokenError) || err.kind === "transient" || err.kind === "malformed") {
+      throw err; // the UAA or the network - the logon itself may be fine
+    }
+    options.log?.(`logon: the stored OAuth logon for ${host} was refused - ${err.message}`);
+    await storeRefreshToken(context, origin, serviceKey, undefined, renewal.used);
+    if (err.kind === "client") {
+      throw new Error(`${err.message} - run "abap2UI5: Load Service Key" with a current key`);
     }
   }
   if (!options.mayAsk) {
@@ -247,7 +258,7 @@ export async function loadServiceKey(
   restart: (system: SystemProfile, origin: string) => Promise<void>
 ): Promise<void> {
   const system = await ensureSystem(session.ctx);
-  if (!system) {
+  if (!system || needsNoLogon(system)) {
     return;
   }
   const origin = originOf(session.urlFor(system, "PROBE"));

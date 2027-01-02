@@ -70,6 +70,13 @@ test("what a link may not ask for is refused with the reason", () => {
   refused(src("https://raw.githubusercontent.com/a/b/main/README.md"), /does not name a class file/);
 });
 
+test("a URL whose escapes decode to nothing is refused, not thrown", () => {
+  const src = encodeURIComponent("https://raw.githubusercontent.com/a/b/main/%zz.clas.abap");
+  const answer = parseOpenUri(`vscode://abap2ui5.abap2ui5/open?src=${src}`);
+  assert.equal(answer.kind, "error");
+  assert.match((answer as { message: string }).message, /%zz\.clas\.abap does not name a class file/);
+});
+
 test("a link that unpacks to too much, or to nothing readable, says so", async () => {
   const bomb = base64url(deflateRawSync(Buffer.alloc(MAX_SOURCE + 1, 0x20)));
   await assert.rejects(inflateCode(bomb), /more code than a class link carries/);

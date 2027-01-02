@@ -30,6 +30,7 @@ import {
   deprecationText,
   librariesIn,
   memberInfo,
+  MemberInfo,
   membersOf,
   Section,
   Snapshot,
@@ -246,6 +247,22 @@ function eventNameEntries(text: string, at: number): CompletionEntry[] {
 }
 
 /**
+ * The aggregations an element in a control position may name instead of a
+ * control: those of the control it is written into, which XML takes in the
+ * parent's own namespace only (`<f:DynamicPage><f:title>`). The ones UI5
+ * keeps to itself (`_internalHeader`) are left out.
+ */
+function slotsOf(data: Snapshot, context: WriteContext): MemberInfo[] {
+  const { parent, library } = context;
+  if (!parent || parent.slice(0, parent.lastIndexOf(".")) !== library) {
+    return [];
+  }
+  return membersOf(data, parent).filter(
+    (member) => member.section === "aggregations" && !member.name.startsWith("_")
+  );
+}
+
+/**
  * The completion offer at one position, or undefined when nothing is
  * completable there. `shapeOf` supplies the derived model shape lazily -
  * deriving it walks the whole source, and most positions never need it.
@@ -333,9 +350,28 @@ export function completionAt(
   const span = { start: context.start, end: context.end };
 
   if (context.kind === "control" && context.library) {
+    const parent = context.parent ?? "";
+    const defaultSlot = controlInfo(data, parent)?.defaultAggregation;
+    // the parent's own aggregations first: a handful of names, and the only
+    // ones here that depend on where the element stands
+    const slots = slotsOf(data, context).map((member) => {
+      const deprecated = !!deprecationText(member.deprecated);
+      return withLazyDocumentation(
+        {
+          label: member.name,
+          kind: "aggregations" as const,
+          detail:
+            `aggregation of ${parent}` +
+            (member.name === defaultSlot ? " · default aggregation" : ""),
+          sortText: `${deprecated ? "1" : "0"}0${member.name}`,
+          deprecated,
+        },
+        () => describeMember(data, parent, member.name)
+      );
+    });
     return {
       ...span,
-      entries: controlsIn(data, context.library).map((local) => {
+      entries: [...slots, ...controlsIn(data, context.library).map((local) => {
         const full = `${context.library}.${local}`;
         const deprecated = !!deprecationText(data[full]?.deprecated);
         return withLazyDocumentation(
@@ -349,7 +385,7 @@ export function completionAt(
           },
           () => describeControl(data, full)
         );
-      }),
+      })],
     };
   }
 
@@ -497,8 +533,8 @@ function bindingHoverAt(
     explained = row
       ? PATH_KIND_TEXT[resolvePathKind(row, path)] +
         `\n\nRelative to the row of \`{${binding.aggregations[binding.aggregations.length - 1]}}\`.`
-      : "a relative path - the enclosing aggregation binds something the " +
-        "derived model cannot follow, so the row's fields are unknown here.";
+      : "a relative path - the enclosing binding addresses something the " +
+        "derived model cannot follow, so the fields are unknown here.";
   } else {
     explained =
       "a **relative path** - it addresses the row handed down by an " +
@@ -536,7 +572,11 @@ export function hoverAt(
   }
 
   if (context.kind === "control" && context.library) {
-    const explained = describeControl(data, `${context.library}.${word}`);
+    const explained =
+      describeControl(data, `${context.library}.${word}`) ||
+      (slotsOf(data, context).some((member) => member.name === word)
+        ? describeMember(data, context.parent!, word)
+        : "");
     return explained ? { ...span, text: explained } : undefined;
   }
   if (context.kind === "member" && context.control) {

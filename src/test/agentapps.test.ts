@@ -1,3 +1,4 @@
+import { settingsOf } from "../manifestsettings";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "fs";
@@ -23,6 +24,7 @@ import {
   type ConfirmRequest,
   type SystemRequest,
   type SystemResponse,
+  runAppTarget,
 } from "../agentapps";
 import { handleMcpMessage, type McpTool, type McpToolResult } from "../mcprpc";
 import type { AgentSnapshot } from "../vendor/agent/snapshot";
@@ -195,7 +197,7 @@ test("switched off, every tool refuses with how to allow it - and touches nothin
 test("the setting is off by default, user/machine scope, and restricted in untrusted workspaces", () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
   const key = `abap2ui5.${ENABLE_APP_TOOLS_KEY}`;
-  const setting = pkg.contributes.configuration.properties[key];
+  const setting = settingsOf<Record<string, unknown>>(pkg)[key];
   assert.ok(setting, key);
   assert.equal(setting.default, false);
   assert.equal(setting.scope, "machine", "a cloned repository must not be able to switch it on");
@@ -244,7 +246,7 @@ test("the confirmation setting is on by default, user/machine scope, and restric
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
   assert.equal(CONFIRM_ACTIONS_KEY, "agent.confirmActions");
   const key = `abap2ui5.${CONFIRM_ACTIONS_KEY}`;
-  const setting = pkg.contributes.configuration.properties[key];
+  const setting = settingsOf<Record<string, unknown>>(pkg)[key];
   assert.ok(setting, key);
   assert.equal(setting.type, "boolean");
   assert.equal(setting.default, true, "asking is the default");
@@ -565,6 +567,164 @@ test("app_act { window } is refused before the question, nothing sent - windowed
   assert.equal(textOf(refused), WINDOW_REFUSAL);
   assert.equal(h.asked.length, asked);
   assert.equal(sys.sent.length, sent);
+});
+
+/** A system whose app has a DELETE per table row AND a DELETE button for the
+ *  whole table, an amount and an editable quantity per row. */
+function orderSystem() {
+  const sent: Array<Exchange["request"]> = [];
+  const view =
+    '<mvc:View xmlns="sap.m" xmlns:mvc="sap.ui.core.mvc"><Page title="Orders">' +
+    '<Input id="amount" value="{/AMOUNT}"/>' +
+    '<Table items="{/T_TAB}"><columns><Column><Text text="Quantity"/></Column><Column/></columns>' +
+    '<items><ColumnListItem><cells><Input value="{QTY}"/>' +
+    `<Button text="Delete row" press=".eB(['DELETE'], \${ID})"/></cells></ColumnListItem></items></Table>` +
+    `<Button text="Delete everything" press=".eB(['DELETE'])"/></Page></mvc:View>`;
+  const request: SystemRequest = async (_url, init) => {
+    const value = JSON.parse(init.body ?? "{}").value;
+    sent.push(value);
+    const start = value.S_FRONT.SEARCH !== undefined;
+    return json(200, {
+      S_FRONT: {
+        ID: `D${sent.length}`,
+        APP: "ZCL_ORDERS",
+        PROTOCOL: 2,
+        ...(start ? { S_ACTION: { T_SYSTEM: [["VIEW_SLOTS", "display", "MAIN", view]] } } : {}),
+      },
+      ...(start
+        ? { MODEL: { AMOUNT: "5", T_TAB: [{ ID: "A", QTY: "1" }, { ID: "B", QTY: "2" }] } }
+        : {}),
+    });
+  };
+  return { request, sent };
+}
+
+test("the question names the action that will fire, where a row and the screen share the event", async () => {
+  const sys = orderSystem();
+  const h = harness({ request: sys.request });
+  const snap = snapOf(await h.call("app_start", { app: "zcl_orders" }));
+  assert.deepEqual(
+    snap.actions.map((a) => [a.event, a.label, a.scope]),
+    [
+      ["DELETE", "Delete row", "row"],
+      ["DELETE", "Delete everything", "screen"],
+    ]
+  );
+  // without a row the client fires the SCREEN action - the question said
+  // "Delete row", the first of that name
+  const after = snapOf(await h.call("app_act", { session: snap.session, event: "DELETE" }));
+  assert.equal(h.asked[1].action?.label, "Delete everything");
+  assert.equal(sys.sent[1].S_FRONT.T_EVENT_ARG, undefined, "and that one is what went out");
+  // with a row it is the row's
+  snapOf(await h.call("app_act", { session: after.session, event: "DELETE", row: 1 }));
+  assert.equal(h.asked[2].action?.label, "Delete row");
+  assert.deepEqual(sys.sent[2].S_FRONT.T_EVENT_ARG, ["B"]);
+});
+
+test("the question shows the values that go out: a pending cell with its value, a replaced edit once", async () => {
+  const sys = orderSystem();
+  const h = harness({ request: sys.request });
+  const snap = snapOf(await h.call("app_start", { app: "zcl_orders" }));
+  snapOf(
+    await h.call("app_act", {
+      session: snap.session,
+      values: { "/T_TAB/1/QTY": "900", "/AMOUNT": "7" },
+    })
+  );
+  const field = snap.fields.find((f) => f.path === "/AMOUNT")!;
+  snapOf(
+    await h.call("app_act", {
+      session: snap.session,
+      values: { [field.id]: "8" },
+      event: "DELETE",
+    })
+  );
+  // it said `/T_TAB/1/QTY = "(edited)"`, and the 7 nobody sends beside the 8
+  assert.deepEqual(h.asked[1].values, { "/T_TAB/1/QTY": "900", [field.id]: "8" });
+});
+
+test("nothing can be slipped into an event while the user is reading its question", async () => {
+  const sys = orderSystem();
+  let answer: ((a: ConfirmAnswer) => void) | undefined;
+  let put: () => void = () => undefined;
+  const question = new Promise<void>((resolve) => (put = resolve));
+  const asked: ConfirmRequest[] = [];
+  const h = harness({
+    request: sys.request,
+    confirm: async (request) => {
+      if (request.kind === "start") {
+        return "allow";
+      }
+      asked.push(request);
+      put();
+      return new Promise<ConfirmAnswer>((resolve) => (answer = resolve));
+    },
+  });
+  const snap = snapOf(await h.call("app_start", { app: "zcl_orders" }));
+  const fired = h.call("app_act", { session: snap.session, event: "DELETE" });
+  // one in the same batch, one while the dialog is open
+  const batched = await h.call("app_act", { session: snap.session, values: { "/AMOUNT": "99999" } });
+  await question;
+  const later = await h.call("app_act", { session: snap.session, values: { "/AMOUNT": "99999" } });
+  assert.deepEqual(asked[0].values, {}, "the user is shown: no values are sent");
+  answer!("allow");
+  const after = snapOf(await fired);
+  assert.equal(sys.sent[1].MODEL, undefined, "and none was");
+  for (const refused of [batched, later]) {
+    assert.equal(refused.isError, true);
+    assert.match(textOf(refused), /waiting for the user's answer/);
+  }
+  // once the event is through, the session takes values again
+  const filled = snapOf(
+    await h.call("app_act", { session: after.session, values: { "/AMOUNT": "6" } })
+  );
+  assert.deepEqual(filled.pending, ["/AMOUNT"]);
+});
+
+test("a declined event gives the session's values free again", async () => {
+  const sys = orderSystem();
+  const h = harness({ request: sys.request });
+  const snap = snapOf(await h.call("app_start", { app: "zcl_orders" }));
+  h.answers.push("deny");
+  await h.call("app_act", { session: snap.session, event: "DELETE" });
+  snapOf(await h.call("app_act", { session: snap.session, values: { "/AMOUNT": "6" } }));
+  assert.equal(sys.sent.length, 1);
+});
+
+test("a `row` that is no row index is refused before the question, not read as row 0", async () => {
+  const sys = orderSystem();
+  const h = harness({ request: sys.request });
+  const snap = snapOf(await h.call("app_start", { app: "zcl_orders" }));
+  for (const row of ["", true, [], "first", -1, 1.5]) {
+    await assert.rejects(
+      h.call("app_act", { session: snap.session, event: "DELETE", row }),
+      /`row` is a row index \(0-based\)/,
+      JSON.stringify(row)
+    );
+  }
+  assert.equal(h.asked.length, 1, "only the start was asked about");
+  assert.equal(sys.sent.length, 1);
+  snapOf(await h.call("app_act", { session: snap.session, event: "DELETE", row: "1" }));
+  assert.deepEqual(sys.sent[1].S_FRONT.T_EVENT_ARG, ["B"]);
+});
+
+test("an argument the acting tools do not have is refused, not dropped", async () => {
+  const sys = orderSystem();
+  const h = harness({ request: sys.request });
+  const start = await h.call("app_start", { app: "zcl_orders", value: { AMOUNT: "6" } });
+  assert.equal(start.isError, true);
+  assert.match(textOf(start), /app_start has no argument 'value' - it takes app, values,/);
+  assert.equal(sys.sent.length, 0);
+  const snap = snapOf(await h.call("app_start", { app: "zcl_orders" }));
+  const act = await h.call("app_act", {
+    session: snap.session,
+    event: "DELETE",
+    value: { "/AMOUNT": "6" },
+  });
+  assert.equal(act.isError, true);
+  assert.match(textOf(act), /app_act has no argument 'value' - it takes session, values,/);
+  assert.equal(h.asked.length, 1);
+  assert.equal(sys.sent.length, 1);
 });
 
 test("the acting tools tell the agent that the user is asked, and what a refusal means", () => {
@@ -1177,4 +1337,77 @@ test("end to end: the real auth proxy and node http carry a recorded session to 
     await proxy.stop();
     backend.close();
   }
+});
+
+// ---------------------------------------------------------------------------
+// run_app_on_system - the decision before anything is loaded
+// ---------------------------------------------------------------------------
+
+const runAppSystem = (role?: string) => ({
+  name: role === "production" ? "PRD" : "DEV",
+  launchUrlFor: (cls: string) => `https://host:44300/sap/bc/z2ui5?app_start=${cls}`,
+  role,
+});
+
+test("run_app_on_system: a development system connects and gets the upper-cased class", async () => {
+  let connects = 0;
+  const target = await runAppTarget(" zcl_my_app ", {
+    activeSystem: () => runAppSystem(),
+    connect: async () => (connects++, {}),
+    log: () => undefined,
+  });
+  assert.deepEqual(target, { className: "ZCL_MY_APP" });
+  assert.equal(connects, 1);
+});
+
+test("run_app_on_system: refused on a production system, before the connect flow", async () => {
+  let connects = 0;
+  const logged: string[] = [];
+  const target = await runAppTarget("zcl_my_app", {
+    activeSystem: () => runAppSystem("production"),
+    connect: async () => (connects++, {}),
+    log: (m) => logged.push(m),
+  });
+  assert.ok("refusal" in target);
+  assert.match(target.refusal, /'PRD' is marked as production/);
+  assert.match(target.refusal, /run_app_on_system is refused/);
+  assert.equal(connects, 0, "nothing may reach a production system - not even the logon");
+  assert.equal(logged.length, 1);
+});
+
+test("run_app_on_system: the connect flow's picker can land on production - asked again after it", async () => {
+  let active = runAppSystem();
+  const target = await runAppTarget("zcl_my_app", {
+    activeSystem: () => active,
+    connect: async () => {
+      active = runAppSystem("production");
+      return {};
+    },
+    log: () => undefined,
+  });
+  assert.ok("refusal" in target);
+  assert.match(target.refusal, /'PRD' is marked as production/);
+});
+
+test("run_app_on_system: a cancelled picker and a name outside the customer namespace are refusals", async () => {
+  const cancelled = await runAppTarget("zcl_my_app", {
+    activeSystem: () => runAppSystem(),
+    connect: async () => undefined,
+    log: () => undefined,
+  });
+  assert.deepEqual(cancelled, { refusal: "the user cancelled the system/credential picker" });
+  for (const name of ["", "cl_gui_frontend_services", "zcl_app&sap-client=000", "zcl_app/../x"]) {
+    let connects = 0;
+    const target = await runAppTarget(name, {
+      activeSystem: () => runAppSystem(),
+      connect: async () => (connects++, {}),
+      log: () => undefined,
+    });
+    assert.ok("refusal" in target, name);
+    assert.match(target.refusal, /invalid class name/);
+    assert.equal(connects, 0);
+  }
+  // a host without profiles (no activeSystem) still runs
+  const plain = await runAppTarget("/ns/cl_app", { connect: async () => ({}), log: () => undefined });
+  assert.deepEqual(plain, { className: "/NS/CL_APP" });
 });

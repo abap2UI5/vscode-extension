@@ -187,6 +187,13 @@ export function parseXml(text: string): ParsedXml {
     const attrs: Array<[string, string]> = [];
     const attrText = body.slice(name.length);
     for (const m of attrText.matchAll(ATTR_RE)) {
+      // not XML either, and the builder raises on a name written twice
+      if (attrs.some(([written]) => written === m[1])) {
+        warnings.push(
+          `attribute ${m[1]} of <${name}> is written twice - the first one was kept`
+        );
+        continue;
+      }
       attrs.push([m[1], decodeEntities(normalizeAttributeValue(m[2] ?? m[3] ?? ""))]);
     }
     // An unquoted value (`enabled=true`) is not XML, and a pasted snippet has
@@ -309,6 +316,25 @@ export interface ConvertOptions {
 }
 
 /**
+ * Where the converted XML is displayed. A dialog is not a view: the corpus
+ * (and the POPUP template) hands it to popup_display, and one sent through
+ * view_display renders nothing anyone can close; a popover opens at a
+ * control. UI5 keeps both in a `*.fragment.xml`, so for a
+ * `core:FragmentDefinition` the control inside it decides.
+ */
+function displaySlotOf(root: XmlElement): "view" | "popup" | "popover" {
+  const local = splitName(root.name).local;
+  const control =
+    local === "FragmentDefinition" && root.children.length
+      ? splitName(root.children[0].name).local
+      : local;
+  if (/Dialog$/.test(control)) {
+    return "popup";
+  }
+  return /Popover$|^(?:ActionSheet|QuickView)$/.test(control) ? "popover" : "view";
+}
+
+/**
  * One XML view (or fragment) as the builder chain that produces it.
  *
  * `stringify( )` renders from the root, so the trailing `end( )`s that only
@@ -366,13 +392,19 @@ export function xmlToAbap(
     });
   }
   lines.push("");
-  /* A Dialog is not a view: the corpus (and the POPUP template) hands it to
-   * popup_display, and a converted dialog sent through view_display renders
-   * nothing anyone can close. The variable stays `view` on purpose - the
-   * abbreviation expander slices this statement apart by that name. */
-  const display =
-    splitName(roots[0].name).local === "Dialog" ? "popup_display" : "view_display";
-  lines.push(`${baseIndent}client->${display}( view->stringify( ) ).`);
+  /* The variable stays `view` on purpose, and the display is one line - the
+   * abbreviation expander slices this statement apart by both. */
+  const slot = displaySlotOf(roots[0]);
+  if (slot === "popover") {
+    lines.push(
+      `${baseIndent}client->popover_display( xml = view->stringify( ) by_id = \`ID_OF_THE_OPENER\` ).`
+    );
+    warnings.push(
+      "popover_display( ) opens the popover at a control - put the id of that control into by_id"
+    );
+  } else {
+    lines.push(`${baseIndent}client->${slot}_display( view->stringify( ) ).`);
+  }
 
   if (lines.some((line) => line.length > MAX_LINE)) {
     warnings.push(

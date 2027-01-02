@@ -253,6 +253,41 @@ test("a file created during the first scan is in the index once the scan is thro
   assert.equal(h.sync.index()?.get("zcl_b")?.superclass, null, "the disk's text stays");
 });
 
+test("a class opened, saved or closed while the scan runs keeps its editor's state", async () => {
+  // a window restoring its tabs opens system classes one by one, and the first
+  // one starts the scan: the scan ended with retain( ) over what it had seen
+  // when it began, so the later ones were dropped until they were saved
+  const files: Record<string, string> = { "file:///a": cls("zcl_a") };
+  for (let i = 0; i < SCAN_SLICE; i++) {
+    files[`file:///f${i}`] = cls(`zcl_f${i}`);
+  }
+  const yielded = deferred<void>();
+  const h = harness(files, { yieldTurn: () => yielded.promise });
+  h.editors.set("adt:///gone", cls("zcl_gone"));
+  h.sync.index(); // starts the scan, which stops at its first slice
+  await settle();
+  h.sync.opened("adt:///b", cls("zcl_b"));
+  h.sync.saved("file:///a", cls("zcl_a", "INHERITING FROM zcl_b"));
+  h.sync.closed("adt:///gone");
+  yielded.resolve();
+  await settle();
+  const index = h.sync.index();
+  assert.ok(index, "the scan is through");
+  assert.ok(index.has("zcl_b"), "the class opened meanwhile was dropped");
+  assert.equal(index.has("zcl_gone"), false, "the class closed meanwhile came back");
+  assert.equal(index.get("zcl_a")?.superclass, "zcl_b");
+});
+
+test("a save during the scan is not overwritten by what the scan had read", async () => {
+  const h = harness({ "file:///a": cls("zcl_a") });
+  const held = h.hold();
+  h.sync.index();
+  h.sync.saved("file:///a", cls("zcl_a", "INHERITING FROM zcl_b")); // the scan read the old text
+  held.resolve();
+  await settle();
+  assert.equal(h.sync.index()?.get("zcl_a")?.superclass, "zcl_b");
+});
+
 test("a workspace that cannot be read still ends the wait - with what it had", async () => {
   const h = harness({ "file:///a": cls("zcl_a") });
   h.failNextScan();
@@ -309,4 +344,61 @@ test("a class the linter's builder throws over is left out, not the end of the s
   assert.deepEqual(names(h.sync.index()), ["zcl_a"]);
   h.sync.saved("file:///a", `${cls("zcl_a")}* boom`);
   assert.deepEqual(names(h.sync.index()), [], "the class that now throws is out");
+});
+
+test("a class the linter throws over while reading the others still ends the first scan", async () => {
+  // a workspace check waits for the index (`untilReady`): with the throw on
+  // the way to `onChange` it waited forever
+  const h = harness(
+    { "file:///a": `${cls("zcl_a")}* TYPE REF TO zcl_b`, "file:///b": cls("zcl_b") },
+    {
+      indexOf: (sources) => {
+        if (sources.length > 1) {
+          throw new Error("boom");
+        }
+        return factsOnly(sources);
+      },
+    }
+  );
+  try {
+    h.sync.index();
+  } catch {
+    // its callers answer for it
+  }
+  await settle();
+  assert.equal(h.sync.isReady, true);
+  assert.equal(h.changes.length, 1);
+});
+
+test("what the files read of each other is computed in slices too, not in one go at the end", async () => {
+  // the `classIndexOf` calls with stubs beside the file are the reads; the
+  // most of them between two turns is how long the host is held
+  let sinceTurn = 0;
+  let most = 0;
+  let reads = 0;
+  const files: Record<string, string> = {};
+  const count = SCAN_SLICE * 3 + 7;
+  for (let i = 0; i < count; i++) {
+    files[`f${i}`] = `${cls(`zcl_${i}`)}* TYPE REF TO zcl_${(i + 1) % count}, lo->mv_a`;
+  }
+  const h = harness(files, {
+    indexOf: (sources) => {
+      if (sources.length > 1) {
+        reads++;
+        most = Math.max(most, ++sinceTurn);
+      }
+      return factsOnly(sources);
+    },
+    yieldTurn: () => {
+      sinceTurn = 0;
+      return Promise.resolve();
+    },
+  });
+  h.sync.index();
+  for (let i = 0; i < 50 && !h.sync.isReady; i++) {
+    await settle();
+  }
+  assert.equal(h.sync.index()?.size, count);
+  assert.equal(reads, count, "each file's reads once, none again at the end");
+  assert.ok(most <= SCAN_SLICE, `${most} files in one turn`);
 });

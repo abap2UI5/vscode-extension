@@ -637,3 +637,48 @@ test("id, class and binding are offered and explained on every known control", (
   // an unknown control gets nothing invented for it
   assert.equal(hoverXml(head + `  <NoSuchControl i‸d="go"/>`), undefined);
 });
+
+// ---------------------------------------------------------------------------
+// Aggregation elements
+// ---------------------------------------------------------------------------
+
+test("an element position offers and explains its parent's aggregations", () => {
+  const view = (body: string) => {
+    const { source, offset } = at(
+      '<mvc:View xmlns="sap.m" xmlns:f="sap.f" xmlns:mvc="sap.ui.core.mvc">' + body
+    );
+    return {
+      slots: completionAt(source, "a.view.xml", offset, data, noShape)
+        ?.entries.filter((entry) => entry.kind === "aggregations")
+        .map((entry) => entry.label),
+      hover: hoverAt(source, "a.view.xml", offset, data, noShape)?.text,
+    };
+  };
+  const page = view("<Page><Text/><header‸Content/></Page>");
+  assert.ok(page.slots?.includes("headerContent"));
+  assert.ok(!page.slots?.some((name) => name.startsWith("_")));
+  assert.match(page.hover ?? "", /\*\*headerContent\*\* — aggregation of `sap\.m\.Page`/);
+  assert.ok(view("<f:DynamicPage><f:‸</f:DynamicPage>").slots?.includes("title"));
+  // in another namespace, in an aggregation and behind a closed control there
+  // is no aggregation to name
+  assert.deepEqual(view("<f:DynamicPage><ti‸</f:DynamicPage>").slots, []);
+  assert.deepEqual(view("<Page><content><‸</content></Page>").slots, []);
+  assert.ok(!view("<Page/><‸").slots?.includes("headerContent"));
+});
+
+test("a builder's ele( ) offers and explains its parent's aggregations", () => {
+  const offer = completeAbap(HEAD + "  )->ele( `Page`\n  )->ele( `header‸` ).");
+  const entry = offer?.entries.find((each) => each.label === "headerContent");
+  assert.equal(entry?.kind, "aggregations");
+  assert.match(entry?.detail ?? "", /aggregation of sap\.m\.Page/);
+  assert.ok(offer?.entries.some((each) => each.label === "Button"));
+  assert.match(
+    hoverAbap(HEAD + "  )->ele( `Page`\n  )->ele( `headerCon‸tent` ).")?.text ?? "",
+    /aggregation of `sap\.m\.Page`/
+  );
+  // behind end( ) the element goes into the container around it
+  const outside = completeAbap(
+    HEAD + "  )->ele( `Shell` )->ele( `Page` )->end( )->ele( `‸` )."
+  );
+  assert.ok(!outside?.entries.some((each) => each.label === "headerContent"));
+});

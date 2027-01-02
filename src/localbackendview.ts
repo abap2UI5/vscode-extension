@@ -6,6 +6,7 @@ import { classNameOf } from "./abap";
 import { CONFIG_SECTION } from "./settings";
 import { SERVER_DIRS } from "./repolayout";
 import { proxiedUrl } from "./urls";
+import { hideSystemStatus } from "./ui5detect";
 import { FOCUS_BOUNCE_MS, PreviewSurface, Session } from "./session";
 import { postToShownApp, reloadShownApp, showInTab } from "./preview";
 import { AppTarget, staleMessage } from "./previewcore";
@@ -13,6 +14,8 @@ import { SystemProfile } from "./systems";
 import {
   decideStart,
   HostIdentity,
+  isInsideFolder,
+  isServedFrom,
   LAUNCHER_FILE,
   launcherEnv,
   LocalBackendAuth,
@@ -23,10 +26,12 @@ import {
   projectRootFor,
   resolveLocalHost,
   runtimePinFor,
+  ServedFrom,
   sourceFingerprint,
   sourceFolderFor,
   startLocalHost,
 } from "./localbackend";
+import { silenceHost } from "./localdebug";
 
 /*
  * The "Local (transpiled)" system - the plumbing around `localbackend.ts`.
@@ -60,6 +65,9 @@ interface Running extends HostIdentity {
 
 let output: vscode.OutputChannel | undefined;
 let running: Running | undefined;
+/** What the shown local app was last served from - outlives a failed
+ *  rebuild and a host that died (see `ServedFrom`); a final stop clears it. */
+let served: ServedFrom | undefined;
 /** One start at a time; a second F9 waits for the first and then decides. */
 let queue: Promise<unknown> = Promise.resolve();
 let context: vscode.ExtensionContext | undefined;
@@ -109,6 +117,9 @@ export function registerLocalBackend(ctx: vscode.ExtensionContext): void {
 /** Stops the host, if one runs. `final`: no restart follows (the debug
  *  session ends with it). */
 export function stopLocalBackend(why: string, final = true): void {
+  if (final) {
+    served = undefined;
+  }
   if (running) {
     channel().appendLine(`stopped (${why})`);
     const host = running.host;
@@ -122,16 +133,12 @@ export function stopLocalBackend(why: string, final = true): void {
 
 /** Whether the shown app runs on the local backend. */
 export function isLocalTarget(target: AppTarget | undefined): boolean {
-  return !!target && !!running && target.externalUrl.startsWith(`${running.host.origin}/`);
+  return isServedFrom(target?.externalUrl, served);
 }
 
 /** Whether a saved file belongs to what the running host was built from. */
 export function isInBuiltFolder(file: string): boolean {
-  if (!running) {
-    return false;
-  }
-  const rel = path.relative(running.folder, file);
-  return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
+  return !!served && isInsideFolder(served.folder, file);
 }
 
 /** The class's file on disk: the active editor when it holds the class,
@@ -219,7 +226,7 @@ async function ensureHost(
 
   // the build reads the disk: what is typed and not saved would be missed
   for (const doc of vscode.workspace.textDocuments) {
-    if (doc.isDirty && (doc.uri.scheme === "file" || isStoredExample(doc.uri)) && doc.uri.fsPath.startsWith(source.folder)) {
+    if (doc.isDirty && (doc.uri.scheme === "file" || isStoredExample(doc.uri)) && isInsideFolder(source.folder, doc.uri.fsPath)) {
       if (!(await doc.save()) || doc.isDirty) {
         void vscode.window.showErrorMessage("Local build cancelled. Could not save " + doc.fileName);
         return undefined;
@@ -254,7 +261,9 @@ async function ensureHost(
     return running;
   }
 
-  const previousPort = running?.host.port;
+  // the port of the host that served the shown app - also after a build
+  // that failed, so the urls in the preview stay the ones that work
+  const previousPort = running?.host.port ?? served?.port;
   stopLocalBackend(decision === "restart" ? "rebuilding" : "replaced", false);
   log.appendLine("");
   log.appendLine(`build: ${source.folder} (${source.from}) for ${className}`);
@@ -304,6 +313,7 @@ async function ensureHost(
     log.appendLine(`ready: ${host.origin} - ${host.banner}`);
     session.log(`local backend: ready on ${host.origin} (@abap2ui5/node-runtime ${host.runtime})`);
     running = { ...wanted, debug: !!host.debug && !host.debug.unavailable, host, token, folder: source.folder };
+    served = { origin: host.origin, port: host.port, folder: source.folder };
     const started = running;
     void host.exited.then((code) => {
       if (running === started) {
@@ -318,8 +328,11 @@ async function ensureHost(
       host.onDebugEvent((event) => debugController?.event(event));
       if (host.debug.unavailable) {
         log.appendLine(`debugger: unavailable - ${host.debug.unavailable}`);
+      } else if (debugController) {
+        debugController.attached(host);
       } else {
-        debugController?.attached(host);
+        // the session was stopped while the host was built
+        silenceHost(host);
       }
     }
     return running;
@@ -403,6 +416,7 @@ export function runLocal(
     }
     session.currentTarget = target;
     session.updateStatusItem();
+    hideSystemStatus();
     if (mode === "panel") {
       await provider.show(target);
     } else {
@@ -427,7 +441,14 @@ export function rebuildAndReload(session: Session, reason: string): Promise<void
     }
     postToShownApp(session, staleMessage("Rebuilding in the local backend..."));
     const host = await ensureHost(session, target.className, true);
-    if (!host || session.currentTarget !== target) {
+    if (!host) {
+      // the failure was shown; the badge must not keep saying "Rebuilding"
+      if (session.currentTarget === target) {
+        postToShownApp(session, staleMessage("Local build failed - fix the error and save again", true));
+      }
+      return;
+    }
+    if (session.currentTarget !== target) {
       return;
     }
     const system = { name: target.system, template: localTemplate(host.host.port), local: true as const };

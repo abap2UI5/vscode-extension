@@ -1,3 +1,4 @@
+import { settingsOf } from "./manifestsettings";
 import * as vscode from "vscode";
 import { buildReport, ReportDocument } from "./report";
 import { CONFIG_SECTION } from "./settings";
@@ -39,9 +40,7 @@ function relatedExtensions(): string[] {
 /** Every `abap2ui5.` setting the manifest declares, so a new one cannot be
  *  forgotten here. */
 function settingKeys(context: vscode.ExtensionContext): string[] {
-  const properties = (context.extension.packageJSON?.contributes?.configuration
-    ?.properties ?? {}) as Record<string, unknown>;
-  return Object.keys(properties)
+  return Object.keys(settingsOf(context.extension.packageJSON))
     .filter((key) => key.startsWith(`${CONFIG_SECTION}.`))
     .map((key) => key.slice(CONFIG_SECTION.length + 1));
 }
@@ -62,6 +61,24 @@ function changedSettings(keys: string[]): Record<string, unknown> {
     }
   }
   return out;
+}
+
+/** The hostnames of every system this window knows - an unnamed system is
+ *  called by its host, so they stand bare in the log and have to be named to
+ *  be taken out (`redactHosts`). */
+function knownHosts(context: vscode.ExtensionContext, session: Session): string[] {
+  return [
+    ...allSystems().map((system) => system.template),
+    ...Object.keys(certificatePins(context)),
+    session.proxy.systemOrigin,
+    session.currentTarget?.externalUrl,
+  ].flatMap((url) => {
+    try {
+      return url ? [new URL(url.replace(/\{class\}/gi, "X")).hostname] : [];
+    } catch {
+      return [];
+    }
+  });
 }
 
 export function registerDiagnosticsReport(
@@ -132,6 +149,7 @@ export function registerDiagnosticsReport(
             auth: system.auth ?? "basic",
           })),
           proxyLogon: session.proxy.authKind,
+          hosts: knownHosts(context, session),
         },
         relatedExtensions: relatedExtensions(),
         recentLog: session.recentLog(),

@@ -68,9 +68,18 @@ const BAD_VIEW =
 /** The workspace the host opens: one bad view, and settings that pin the
  *  optional render gate off. It is false by default today, and this test must
  *  not start downloading a Chromium bundle if that default ever changes. */
-function makeWorkspace() {
+function makeWorkspace(scenario) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "abap2ui5-desktop-test-"));
-  fs.writeFileSync(path.join(dir, "smoke.view.xml"), BAD_VIEW);
+  if (scenario) {
+    // a project that is none of abap2UI5's business: the entry must sleep
+    fs.writeFileSync(
+      path.join(dir, "pom.xml"),
+      '<project xmlns="http://maven.apache.org/POM/4.0.0">\n  <modelVersion>4.0.0</modelVersion>\n</project>\n'
+    );
+  } else {
+    fs.writeFileSync(path.join(dir, "smoke.view.xml"), BAD_VIEW);
+    fs.writeFileSync(path.join(dir, "walked.view.xml"), BAD_VIEW);
+  }
   fs.mkdirSync(path.join(dir, ".vscode"), { recursive: true });
   fs.writeFileSync(
     path.join(dir, ".vscode", "settings.json"),
@@ -117,44 +126,77 @@ async function main() {
 
   let vscodeExecutablePath;
   try {
-    vscodeExecutablePath = process.env.ABAP2UI5_VSCODE_PATH || await downloadAndUnzipVSCode("stable");
+    // ABAP2UI5_VSCODE_VERSION: another release than stable. "minimum" is
+    // the oldest one `engines.vscode` allows - the host API changes under
+    // an extension between the two, and only stable was ever asked (a late
+    // wake lost every tree view before 1.110, and nothing noticed).
+    let version = process.env.ABAP2UI5_VSCODE_VERSION || "stable";
+    if (version === "minimum") {
+      const engine = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")).engines.vscode;
+      const floor = /^\^?(\d+\.\d+\.\d+)$/.exec(engine)?.[1];
+      if (!floor) {
+        console.error(`::error::engines.vscode is "${engine}" - no version to run the minimum host with`);
+        process.exit(1);
+      }
+      version = floor;
+    }
+    console.log(`test:desktop: VS Code ${version}`);
+    vscodeExecutablePath = process.env.ABAP2UI5_VSCODE_PATH || (await downloadAndUnzipVSCode(version));
   } catch (err) {
     unavailable(`VS Code could not be downloaded - ${err?.message ?? err}`);
     return;
   }
 
-  const workspace = makeWorkspace();
-  // Long checkout paths can exceed macOS's Unix socket path limit.
-  const profile = fs.mkdtempSync(path.join(os.tmpdir(), "a2ui5-"));
-  try {
-    // From here on every failure is a real one: the host started, so
-    // whatever went wrong is about this extension.
-    const code = await runTests({
-      vscodeExecutablePath,
-      extensionDevelopmentPath: ROOT,
-      extensionTestsPath: SUITE,
-      // Electron can drop explicitly empty Git environment entries.
-      extensionTestsEnv: {
-        ABAP2UI5_EMPTY_GIT_VALUES: Object.keys(process.env)
-          .filter(key => /^GIT_CONFIG_VALUE_\d+$/.test(key) && process.env[key] === "").join(","),
-      },
-      launchArgs: [
-        workspace,
-        `--user-data-dir=${profile}`,
-        // Nothing else in the host may publish diagnostics or grab the
-        // commands - the extension under development stays enabled.
-        "--disable-extensions",
-        "--disable-gpu",
-        "--disable-workspace-trust",
-      ],
-    });
-    if (code !== 0) {
-      process.exit(code);
+  // The plain run, then one host per way a sleeping extension wakes up
+  // (`sleepScenario` in suite.ts) - a window cannot go back to sleep.
+  // ABAP2UI5_DESKTOP_SCENARIOS: a comma-separated subset ("plain" is the first)
+  const all = ["", "sleep-command", "sleep-tree", "sleep-webview", "sleep-open"];
+  const wanted = (process.env.ABAP2UI5_DESKTOP_SCENARIOS || "").split(",").map((s) => s.trim()).filter(Boolean);
+  const unknown = wanted.filter((s) => s !== "plain" && !all.includes(s));
+  if (unknown.length) {
+    console.error(`::error::ABAP2UI5_DESKTOP_SCENARIOS names no scenario: ${unknown.join(", ")}`);
+    process.exit(1);
+  }
+  const scenarios = wanted.length ? all.filter((s) => wanted.includes(s || "plain")) : all;
+  for (const scenario of scenarios) {
+    const workspace = makeWorkspace(scenario);
+    // Long checkout paths can exceed macOS's Unix socket path limit.
+    const profile = fs.mkdtempSync(path.join(os.tmpdir(), "a2ui5-"));
+    try {
+      // From here on every failure is a real one: the host started, so
+      // whatever went wrong is about this extension.
+      const code = await runTests({
+        vscodeExecutablePath,
+        extensionDevelopmentPath: ROOT,
+        extensionTestsPath: SUITE,
+        // Electron can drop explicitly empty Git environment entries.
+        extensionTestsEnv: {
+          ABAP2UI5_DESKTOP_SCENARIO: scenario,
+          ABAP2UI5_EMPTY_GIT_VALUES: Object.keys(process.env)
+            .filter(key => /^GIT_CONFIG_VALUE_\d+$/.test(key) && process.env[key] === "").join(","),
+        },
+        launchArgs: [
+          workspace,
+          `--user-data-dir=${profile}`,
+          // Nothing else in the host may publish diagnostics or grab the
+          // commands - the extension under development stays enabled.
+          "--disable-extensions",
+          "--disable-gpu",
+          "--disable-workspace-trust",
+        ],
+      });
+      if (code !== 0) {
+        process.exit(code);
+      }
+      console.log(
+        scenario
+          ? `test:desktop: ${scenario} - the extension slept, woke up and worked`
+          : "test:desktop: the extension activated and the gate found its snapshot"
+      );
+    } finally {
+      fs.rmSync(profile, { recursive: true, force: true, maxRetries: 3 });
+      fs.rmSync(workspace, { recursive: true, force: true });
     }
-    console.log("test:desktop: the extension activated and the gate found its snapshot");
-  } finally {
-    fs.rmSync(profile, { recursive: true, force: true, maxRetries: 3 });
-    fs.rmSync(workspace, { recursive: true, force: true });
   }
 }
 

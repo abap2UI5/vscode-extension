@@ -1,3 +1,4 @@
+import { settingsOf } from "../manifestsettings";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "fs";
@@ -12,6 +13,7 @@ import {
   statusText,
   tightenRoles,
   withDetectedUi5,
+  writeScopeOf,
 } from "../systemprofile";
 import { settingsForSystem } from "../configcore";
 import { clearConfigCache, resolveOptions } from "../lintconfig";
@@ -75,6 +77,12 @@ test("a field of the wrong type or with an unknown value is ignored - the rest s
   assert.match(notes[1], /^system 'PRD': "minUi5": 1\.12 is not a string - ignored$/);
   assert.match(notes[2], /^system 'PRD': "distribution": "sapui6" is not "sapui5" or "openui5" - ignored$/);
   assert.match(notes[3], /^system #3: "minUi5": "latest" is not a UI5 version/);
+  // an entry that is skipped as a whole is named too, without its URL
+  for (const url of [undefined, 7, "https://host/x?sap-password=secret", "host/{class}", "ftp://host/{class}"]) {
+    assert.deepEqual(profileNotes([{ name: "QAS", url }]), [
+      `system 'QAS': "url" is not an http(s) URL with the {class} placeholder - the system is skipped`,
+    ]);
+  }
   assert.deepEqual(profileNotes(undefined), []);
   assert.deepEqual(profileNotes({ role: 1 }), []);
 });
@@ -96,7 +104,7 @@ test("`auth` accepts the implemented mechanisms; anything else is ignored with a
 
 test("the schema knows exactly these fields - and none that could switch a check off", () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
-  const items = pkg.contributes.configuration.properties["abap2ui5.systems"].items;
+  const items = settingsOf<{ items: { additionalProperties: boolean; required?: string[]; properties: Record<string, { enum?: string[]; default?: unknown; pattern?: string }> } }>(pkg)["abap2ui5.systems"].items;
   assert.equal(items.additionalProperties, false);
   assert.deepEqual(Object.keys(items.properties).sort(), [
     "auth",
@@ -114,7 +122,7 @@ test("the schema knows exactly these fields - and none that could switch a check
   // the schema's words are the parser's
   assert.deepEqual(items.properties.auth.enum, [...AUTH_KINDS]);
   // the schema's version pattern is the parser's
-  const pattern = new RegExp(items.properties.minUi5.pattern);
+  const pattern = new RegExp(items.properties.minUi5.pattern ?? "");
   for (const [value, ok] of [["1.120", true], ["1.71.60", true], ["latest", false], ["1", false]] as const) {
     assert.equal(pattern.test(value), ok, value);
     assert.equal(profileFieldsOf({ minUi5: value }).minUi5 !== undefined, ok, value);
@@ -220,4 +228,16 @@ test("switching the active system changes which too-new findings a view gets", (
   fs.writeFileSync(path.join(dir, "abap2ui5lint.jsonc"), '{ "minUi5": "1.71" }');
   clearConfigCache();
   assert.notDeepEqual(tooNew(dir, { name: "NEW", minUi5: "1.120" }), []);
+});
+
+test("a setting is written where its effective value is defined", () => {
+  // a workspace's list shadows the user's: "Add a system" wrote to the user
+  // settings, the new system was not in effect, and the user's own list was
+  // replaced by a copy of the workspace's
+  assert.equal(writeScopeOf({ workspaceValue: [{ name: "DEV" }] }, true), "workspace");
+  assert.equal(writeScopeOf({ workspaceValue: [] }, true), "workspace");
+  assert.equal(writeScopeOf({}, true), "user");
+  assert.equal(writeScopeOf(undefined, true), "user");
+  // Restricted Mode reads the systems from the user settings only
+  assert.equal(writeScopeOf({ workspaceValue: [{ name: "DEV" }] }, false), "user");
 });

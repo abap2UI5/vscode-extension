@@ -99,6 +99,17 @@ test("frameworkPinAt places the pin on its value", () => {
   assert.equal(config('      "branch": "",')[empty.offset], '"');
 });
 
+test("a brace in a string does not hide the dependency it sits in", () => {
+  // abaplint's `files` is a glob, and globs have `{a,b}`: the pin of such a
+  // dependency read as "no pin", so no finding and the local backend built
+  // against the latest release instead
+  const glob = config('      "files": "/src/{00,01}/**/*.*",\n      "branch": "1.142.0",');
+  const at = frameworkPinAt(glob);
+  assert.equal(at?.branch, "1.142.0");
+  assert.equal(glob.slice(at!.offset, at!.offset + at!.length), "1.142.0");
+  assert.ok(compatFinding(COMPAT, glob));
+});
+
 test("a pin in a comment is not the pin", () => {
   // the previous pin kept as a comment above the real one - abaplint reads
   // the second, and so must the check (a warning on the comment, about a

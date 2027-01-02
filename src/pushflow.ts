@@ -118,6 +118,9 @@ export interface PushFlowHost {
   readClass(base: string, caller: PushCaller, compareOnly?: boolean): Promise<ClassFiles>;
   /** The system to push to; undefined when the user backed out. */
   system(caller: PushCaller): Promise<PushSystem | Refusal | undefined>;
+  /** What tells the active system from another one, without asking for one;
+   *  undefined while none is chosen. */
+  activeSystemKey(): string | undefined;
   /** Whether the system, or any profile on its origin, is production. */
   isProduction(system: PushSystem, origin: string): boolean;
   /** Certificate trust, logon and the proxy for `origin`: the proxy's base
@@ -330,17 +333,43 @@ export class PushFlow {
   readonly #agentAllowed = new Set<string>();
   /** Agent calls, one at a time. */
   #agentTurn: Promise<unknown> = Promise.resolve();
+  /** The push under way per class (its base path) - the next one waits. */
+  readonly #classTurn = new Map<string, Promise<unknown>>();
   readonly activations = new ActivationLog();
 
   constructor(private readonly host: PushFlowHost) {}
 
   /** Push and activate the class `file` belongs to. */
   push(file: string, caller: PushCaller): Promise<PushOutcome> {
+    const meant = this.host.activeSystemKey();
     if (caller === "user") {
-      return this.#run(file, caller);
+      return this.#inTurn(file, caller, meant);
     }
-    const turn = this.#agentTurn.then(() => this.#run(file, caller));
+    const turn = this.#agentTurn.then(() => this.#inTurn(file, caller, meant));
     this.#agentTurn = turn.catch(() => undefined);
+    return turn;
+  }
+
+  /**
+   * One push of a class at a time. A second Ctrl+F3 while the first is still
+   * on its way met the first one's lock - "could not be locked", about the
+   * user's own push - and its refusal replaced the record of the one that
+   * went through. It waits instead, and reads the files when its turn comes,
+   * so what was typed in between goes with it - but never to a system chosen
+   * in between (`meant`).
+   */
+  #inTurn(file: string, caller: PushCaller, meant: string | undefined): Promise<PushOutcome> {
+    const key = partOfFileName(file)?.base ?? file;
+    const before = this.#classTurn.get(key) ?? Promise.resolve();
+    const turn = before.then(() => this.#run(file, caller, { meant }));
+    const done = turn
+      .catch(() => undefined)
+      .then(() => {
+        if (this.#classTurn.get(key) === done) {
+          this.#classTurn.delete(key);
+        }
+      });
+    this.#classTurn.set(key, done);
     return turn;
   }
 
@@ -378,10 +407,15 @@ export class PushFlow {
   }
 
   compare(file: string): Promise<PushOutcome> {
-    return this.#run(file, "user", true);
+    return this.#run(file, "user", { compareOnly: true });
   }
 
-  async #run(file: string, caller: PushCaller, compareOnly = false): Promise<PushOutcome> {
+  /** `meant` is the system that was active when the push was asked for. */
+  async #run(
+    file: string,
+    caller: PushCaller,
+    { compareOnly = false, meant }: { compareOnly?: boolean; meant?: string } = {}
+  ): Promise<PushOutcome> {
     const host = this.host;
     if (!host.trusted()) {
       return { kind: "refused", reason: RESTRICTED_PUSH };
@@ -408,7 +442,28 @@ export class PushFlow {
       };
     }
     const parts = CLASS_PARTS.filter((p) => files.sources[p] !== undefined);
+    // A file that is not UTF-8 (a download from SAP GUI, an old editor) is
+    // read with U+FFFD in place of every umlaut - and pushed, that is what the
+    // system would hold from then on.
+    const garbled = parts.filter((p) => files.sources[p]?.includes("\uFFFD"));
+    if (!compareOnly && garbled.length) {
+      const names = garbled.map((p) => host.relative(partFileName(base, p))).join(", ");
+      return {
+        kind: "refused",
+        reason:
+          `${names} holds characters that could not be read as UTF-8 (shown as \uFFFD) - nothing was ` +
+          'pushed. Open the file with "Reopen with Encoding", then save it with UTF-8.',
+      };
+    }
 
+    if (meant !== undefined && host.activeSystemKey() !== meant) {
+      return {
+        kind: "refused",
+        reason:
+          `The active system changed while the push of ${className} was waiting - nothing was ` +
+          "pushed. Push again to send the class to the system that is active now.",
+      };
+    }
     const picked = await host.system(caller);
     if (!picked) {
       return { kind: "declined", reason: "No system was chosen - nothing was pushed.", silent: true };

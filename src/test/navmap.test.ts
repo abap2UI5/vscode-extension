@@ -222,3 +222,87 @@ test("CAST # and CONV # name no type - the next class is the target", () => {
     ["ZCL_X"]
   );
 });
+
+test("a call handing over a variable goes to the class the method put into it", () => {
+  // the house style of half the apps: the instance first (it gets its
+  // parameters), then the navigation - and the map drew no edge for it
+  const target = (body: string) => navTargetsOf(app("ZCL_A", body).source);
+  assert.deepEqual(
+    target("DATA(lo_next) = NEW zcl_b( ).\n    lo_next->mv_id = `1`.\n    client->nav_app_call( lo_next )."),
+    ["ZCL_B"]
+  );
+  assert.deepEqual(
+    target("lo_next = zcl_b=>factory( zcl_c=>c_x ). client->nav_app_call( app = lo_next tag = `t` )."),
+    ["ZCL_B"]
+  );
+  assert.deepEqual(
+    target("DATA lo_next TYPE REF TO /dmo/cl_b.\n    CREATE OBJECT lo_next.\n    client->nav_app_call( lo_next )."),
+    ["/DMO/CL_B"]
+  );
+  assert.deepEqual(
+    target("CREATE OBJECT li_app TYPE zcl_b. client->nav_app_call( li_app )."),
+    ["ZCL_B"]
+  );
+  // a menu: one call below the branches that chose the app
+  assert.deepEqual(
+    target(
+      "CASE lv. WHEN 1. lo_next = NEW zcl_b( ). WHEN 2. lo_next = NEW zcl_c( ). ENDCASE.\n" +
+        "    client->nav_app_call( lo_next )."
+    ),
+    ["ZCL_B", "ZCL_C"]
+  );
+});
+
+test("a variable whose class is not written stays off the map", () => {
+  const target = (body: string) => navTargetsOf(app("ZCL_A", body).source);
+  assert.deepEqual(
+    target("DATA li_app TYPE REF TO z2ui5_if_app. CREATE OBJECT li_app TYPE (lv_name). client->nav_app_call( li_app )."),
+    []
+  );
+  assert.deepEqual(
+    target("lo_next = lo_factory->create( zcl_b=>c_x ). client->nav_app_call( lo_next )."),
+    []
+  );
+  assert.deepEqual(target("client->nav_app_call( lo_next->get_app( ) )."), []);
+  // assigned after the call, or in another method
+  assert.deepEqual(
+    target(
+      "client->nav_app_call( lo_next ). lo_next = NEW zcl_b( ).\n  ENDMETHOD.\n" +
+        "  METHOD other.\n    client->nav_app_call( lo_next )."
+    ),
+    []
+  );
+  // an assignment to another object's component of that name
+  assert.deepEqual(target("ls-lo_next = NEW zcl_b( ). client->nav_app_call( lo_next )."), []);
+});
+
+test("a menu its apps navigate back to is still the left column", () => {
+  // nothing is without an incoming edge here, and every node used to fall
+  // back to column 0
+  const back = "client->nav_app_call( NEW zcl_menu( ) ).";
+  const layout = layoutGraph(
+    navGraph([
+      app("ZCL_A", back),
+      app("ZCL_B", back),
+      app(
+        "ZCL_MENU",
+        "client->nav_app_call( NEW zcl_a( ) ). client->nav_app_call( NEW zcl_b( ) )."
+      ),
+    ])
+  );
+  const x = (name: string) => layout.nodes.find((n) => n.className === name)!.x;
+  assert.ok(x("ZCL_MENU") < x("ZCL_A"), "the menu and its apps share a column");
+  assert.equal(x("ZCL_A"), x("ZCL_B"));
+});
+
+test("a target whose base class is out of sight still opens its source", () => {
+  const graph = navGraph([
+    app("ZCL_A", "client->nav_app_call( NEW zcl_b( ) )."),
+    {
+      fileName: "zcl_b.clas.abap",
+      source: "CLASS zcl_b DEFINITION INHERITING FROM zcl_unseen.\nENDCLASS.",
+    },
+  ]);
+  const node = graph.nodes.find((n) => n.className === "ZCL_B");
+  assert.deepEqual(node, { className: "ZCL_B", isApp: false, fileName: "zcl_b.clas.abap" });
+});
