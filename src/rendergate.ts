@@ -297,6 +297,21 @@ async function removeStaleStaging(dir: string): Promise<void> {
   }
 }
 
+/** Removes what an install no longer needs. A file still held - by the
+ *  download a Cancel just ended, by a check running from the old gate - is a
+ *  leftover, never the install's outcome: thrown, it reported a finished
+ *  install as failed, and swallowed the message of one that did fail. */
+async function removeLeftover(
+  dir: string,
+  log: (m: string) => void
+): Promise<void> {
+  try {
+    await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  } catch (err) {
+    log(`render-gate: ${dir} left behind - ${String(err)}`);
+  }
+}
+
 const STALE_STAGING_MS = 24 * 60 * 60 * 1000;
 
 /** Download the checker bundle and Chromium into global storage. Returns
@@ -431,7 +446,7 @@ export async function installRenderGate(
           }
           throw err;
         }
-        await fs.promises.rm(previous, { recursive: true, force: true });
+        await removeLeftover(previous, log);
         await rememberBundle(context, bundleUrl, digest);
 
         log("render-gate: installed");
@@ -471,9 +486,9 @@ export async function installRenderGate(
      * (Chromium included) sitting in global storage for someone who just
      * decided not to try again.
      */
-    await fs.promises.rm(staging, { recursive: true, force: true });
+    await removeLeftover(staging, log);
     if (fs.existsSync(dir)) {
-      await fs.promises.rm(previous, { recursive: true, force: true });
+      await removeLeftover(previous, log);
     }
     const buttons = showLog ? ["Show Log"] : [];
     void vscode.window
