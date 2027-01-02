@@ -39,14 +39,17 @@ The manual with pictures of every feature is on the documentation site:
 ## Features
 
 - **F9 runs the app** next to the source, and the cursor stays where it was.
-  **Ctrl+F3** activates the class through your ABAP tooling and reloads the
-  preview — activations done any other way are noticed on the server too.
+  **Ctrl+F3** in a class opened from the system activates it through the
+  *ABAP remote filesystem* extension and reloads the preview — activations
+  done any other way (Eclipse, SE80) are noticed on the server too.
   In an app class **on disk** (an abapGit checkout, the layout app-template
   creates) Ctrl+F3 runs **Push and Activate** instead: the class and its local
   includes (`.clas.locals_def.abap`, `.clas.locals_imp.abap`,
   `.clas.testclasses.abap`) are written to the system over ADT - locked,
   written where they differ, unlocked, activated - and the preview reloads.
-  The class must already exist on the system. You are asked before the first
+  The class must already exist on the system. For a class that is not an app
+  (a helper, an exception) run *Push and Activate* from the Command Palette.
+  You are asked before the first
   push of a class to a system, shown a diff when the server changed since your
   last push or F9, and asked for a transport request when the system wants
   one; production systems and Restricted Mode are refused. Activation errors

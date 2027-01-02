@@ -43,8 +43,10 @@ colors, add an ABAP language extension such as
 ## What you get
 
 - **Run**: F9 shows the app beside the source; **Ctrl+F3** activates and
-  reloads. In a class on disk, Ctrl+F3 pushes the class to the system over
-  ADT and activates it there.
+  reloads. In an app class on disk (an abapGit checkout), Ctrl+F3 pushes the
+  class to the system over ADT and activates it there; in a class opened
+  from the system it activates through the *ABAP remote filesystem*
+  extension.
 - **A preview that is a tool**: device widths, themes, a click-the-control
   inspector, the live model, a roundtrip history with replay, screenshots.
 - **View checks while you type**: unknown properties, controls newer than

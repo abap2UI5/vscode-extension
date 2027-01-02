@@ -337,9 +337,11 @@ a stand-in gets a row there, and a row is removed only by an observation.
   own and happens on EVERY request before its first byte is written
   (`whenTrusted` in `proxy.ts` holds back `end( )`/`pipe( )` until the
   handshake has produced the peer certificate - the headers carry the
-  credentials). Only F9, "Check System Connection" and "Run an App from the
-  System" ask (`ensureCertificateTrust`, interactive); the MCP tools get a
-  refusal that names the first two. Do not add a path that accepts an
+  credentials). Only what the user started asks (`ensureCertificateTrust`,
+  interactive): F9, "Check System Connection", "Run an App from the System",
+  and the user's own "Push and Activate" and "Compare Class with Server"; the
+  MCP tools, an agent's push included, get a refusal that names the first
+  two. Do not add a path that accepts an
   unverified certificate without a pin, and do not add a workspace-settable
   switch that weakens verification.
 - **A system profile field may only tighten.** `abap2ui5.systems` can be set

@@ -138,7 +138,7 @@ To reset the credentials, run the command **"abap2UI5: Clear Stored SAP Credenti
 
 When the preview of the shown app class reloads by itself.
 
-- `activation`: on **Ctrl+F3** (*abap2UI5: Activate and Reload Preview*), which activates the class through your ABAP tooling and then reloads. An activation done any other way - the ABAP extension's own button, or Eclipse - is picked up too: while the preview is marked *not activated*, the class is watched on the server (through its ADT services) and the preview reloads as soon as it is active again. The **abap2UI5** output channel shows what the watch sees. Saving alone leaves the server on the active version, so it only marks the preview as *not activated*.
+- `activation`: on **Ctrl+F3** (*abap2UI5: Activate and Reload Preview*), which activates the class - through the *ABAP remote filesystem* extension in a class opened from the system, with *Push and Activate* in an app class on disk - and then reloads. An activation done any other way - the ABAP extension's own button, or Eclipse - is picked up too: while the preview is marked *not activated*, the class is watched on the server (through its ADT services) and the preview reloads as soon as it is active again. The **abap2UI5** output channel shows what the watch sees. Saving alone leaves the server on the active version, so it only marks the preview as *not activated*.
 - `save`: on every save of the shown class.
 - `never`: only on F9, the reload button or the status bar.
 

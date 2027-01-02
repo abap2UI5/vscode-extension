@@ -7,9 +7,17 @@ abap2UI5 development loop **without an SAP system**: capability queries,
 static view validation, deploy into a local sandbox, build, and a headless
 run that returns errors *and a screenshot*.
 
-Clone the `abap2UI5` and `samples-controls` repositories into one folder and point
-`abap2ui5.mcp.reposRoot` at it. The server then appears in `MCP: List
-Servers` as **abap2UI5**; `abap2ui5.mcp.enabled: false` removes it.
+There is nothing to set up: the server is listed in `MCP: List Servers` as
+**abap2UI5** and is started with `npx`, so Node.js has to be installed.
+*"abap2UI5: Show MCP Status"* shows the command in use, and
+`abap2ui5.mcp.enabled: false` removes the server. If you have checkouts of
+`abap2UI5`, `samples-controls` and the other repositories in one folder,
+point `abap2ui5.mcp.reposRoot` at it and the server works with those.
+
+Next to it is **abap2UI5 System**, which the extension hosts itself: your
+configured systems, a class search on the active one, a screenshot of an app
+running there. It can only operate an app or push a class after you allow it
+(`abap2ui5.agent.enableAppTools`, `abap2ui5.agent.enablePush`).
 
 **Using Claude Code?** The abap2UI5 plugin is the alternative there: it
 installs the same server together with the four abap2UI5 agent skills

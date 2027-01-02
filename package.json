@@ -1053,7 +1053,7 @@
                     "development",
                     "production"
                   ],
-                  "description": "What the system is used for. On a production system the agent tools refuse to start or operate an app (run_app_on_system, app_start, app_act), and the status bar shows the role. Optional."
+                  "description": "What the system is used for. On a production system the agent tools refuse to start or operate an app (run_app_on_system, app_start, app_act), Push and Activate and Replay Roundtrip are refused, and the status bar shows the role. Optional."
                 },
                 "minUi5": {
                   "type": "string",
@@ -1584,7 +1584,7 @@
           {
             "id": "activate",
             "title": "Activate and reload with Ctrl+F3",
-            "description": "For a local app class, Ctrl+F3 pushes the class and its includes to SAP. For ADT files it activates through the ABAP tooling. Local (transpiled) rebuilds the preview.",
+            "description": "In an app class on disk, Ctrl+F3 pushes the class and its includes to the system and activates them. In a class opened from the system it activates through the ABAP remote filesystem extension. On Local (transpiled) it rebuilds the app.",
             "media": {
               "markdown": "media/walkthrough/activate.md"
             },
@@ -1617,7 +1617,7 @@
           {
             "id": "mcp",
             "title": "Give your AI agent the dev loop",
-            "description": "The bundled MCP server lets Copilot agent mode and friends build and run abap2UI5 apps without an SAP system.\n[Show MCP Status](command:abap2ui5.showMcpStatus)",
+            "description": "The abap2UI5 MCP server lets Copilot agent mode and other MCP clients build and run abap2UI5 apps without an SAP system.\n[Show MCP Status](command:abap2ui5.showMcpStatus)",
             "media": {
               "markdown": "media/walkthrough/mcp.md"
             },

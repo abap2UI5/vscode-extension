@@ -1,8 +1,17 @@
 # Commands
 
-All of them are in the Command Palette (`Ctrl/Cmd + Shift + P`) under
-*abap2UI5*; the few with a key are the ones you reach for while typing. This
-reference is generated from `package.json` with `npm run commands`, and
+They are in the Command Palette (`Ctrl/Cmd + Shift + P`) under *abap2UI5*;
+the few with a key are the ones you reach for while typing. Seven act on one
+row or one finding and are not in the palette: *Run This App*, *Preview This
+App's View*, *Check This App's Views* and *Copy the App's Class Name* are on a
+row of the **Apps** view, *Open the Rule Documentation* and *Add All Findings
+of This Rule to the Baseline* on a rule of the **Findings** view, and *Turn a
+View-Check Rule Off* is a quick fix on a finding. The browser tools (*Open in
+Browser Playground*, *Open in Layout Editor*, *Copy Share Link*) appear while
+an ABAP file is active. On vscode.dev and github.dev, where the preview and
+the systems are missing, the palette offers only the commands that work there.
+
+This reference is generated from `package.json` with `npm run commands`, and
 `npm run commands:check` fails when the two drift apart.
 
 <!-- BEGIN GENERATED COMMANDS (npm run commands) -->
