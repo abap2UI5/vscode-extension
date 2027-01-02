@@ -187,6 +187,13 @@ export function parseXml(text: string): ParsedXml {
     const attrs: Array<[string, string]> = [];
     const attrText = body.slice(name.length);
     for (const m of attrText.matchAll(ATTR_RE)) {
+      // not XML either, and the builder raises on a name written twice
+      if (attrs.some(([written]) => written === m[1])) {
+        warnings.push(
+          `attribute ${m[1]} of <${name}> is written twice - the first one was kept`
+        );
+        continue;
+      }
       attrs.push([m[1], decodeEntities(normalizeAttributeValue(m[2] ?? m[3] ?? ""))]);
     }
     // An unquoted value (`enabled=true`) is not XML, and a pasted snippet has

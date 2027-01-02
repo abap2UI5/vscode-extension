@@ -187,6 +187,15 @@ test("a fragment goes to the slot of the control in it", () => {
   assert.ok(popover.warnings.some((w) => w.includes("by_id")));
 });
 
+test("an attribute written twice is converted once, and said so", () => {
+  // the builder raises on a duplicate name - the converted class could not
+  // show its view, and nothing in the result said why
+  const { abap, warnings } = xmlToAbap(`<Text text="a" width="1rem" text="b"/>`);
+  assert.equal(abap.match(/n = `text`/g)?.length, 1);
+  assert.ok(abap.includes("v = `a`"));
+  assert.ok(warnings.some((w) => w.includes("text of <Text> is written twice")));
+});
+
 test("skipped extra roots are named in the warning", () => {
   const { warnings } = xmlToAbap(`<Page title="P"/><Button text="B"/><Toolbar/>`);
   const warning = warnings.find((w) => w.includes("only the first"));
