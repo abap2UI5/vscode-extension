@@ -150,6 +150,19 @@ test("an agent's call is refused while an editor of the class holds unsaved chan
   assert.deepEqual(h.asked, [], "no connect, no question");
 });
 
+test("a file that is not UTF-8 is refused - its umlauts would reach the system as U+FFFD", async () => {
+  // what both reads of the host make of a Windows-1252 file
+  const text = new TextDecoder("utf-8").decode(Buffer.from("* Gr\u00f6\u00dfe\n", "latin1"));
+  const h = harness({ readClass: async () => ({ sources: { main: LOCAL_MAIN, implementations: text }, dirty: [] }) });
+  for (const caller of ["user", "agent"] as const) {
+    const outcome = await h.flow.push(MAIN_FILE, caller);
+    assert.equal(outcome.kind, "refused");
+    assert.match("reason" in outcome ? outcome.reason : "", /src\/zcl_demo_app\.clas\.locals_imp\.abap holds characters.*UTF-8/);
+  }
+  assert.deepEqual(h.kinds(), []);
+  assert.deepEqual(h.sys.calls, []);
+});
+
 test("a production system is refused before the connection and any question - its origin is enough", async () => {
   for (const over of [
     { system: async () => ({ name: "PRD", role: "production", launchUrlFor: () => "https://prd.example/sap/bc/z2ui5" }) },

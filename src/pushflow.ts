@@ -432,6 +432,19 @@ export class PushFlow {
       };
     }
     const parts = CLASS_PARTS.filter((p) => files.sources[p] !== undefined);
+    // A file that is not UTF-8 (a download from SAP GUI, an old editor) is
+    // read with U+FFFD in place of every umlaut - and pushed, that is what the
+    // system would hold from then on.
+    const garbled = parts.filter((p) => files.sources[p]?.includes("\uFFFD"));
+    if (!compareOnly && garbled.length) {
+      const names = garbled.map((p) => host.relative(partFileName(base, p))).join(", ");
+      return {
+        kind: "refused",
+        reason:
+          `${names} holds characters that could not be read as UTF-8 (shown as \uFFFD) - nothing was ` +
+          'pushed. Open the file with "Reopen with Encoding", then save it with UTF-8.',
+      };
+    }
 
     const picked = await host.system(caller);
     if (!picked) {
