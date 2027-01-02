@@ -153,12 +153,15 @@ function discoveryDir(doc: vscode.TextDocument): string | undefined {
 
 /** Same question for a uri: its own folder when it is a file, otherwise the
  *  workspace's - a class opened through ADT is governed by the config of the
- *  repository you have open, or by the settings when there is none. */
+ *  repository you have open, or by the settings when there is none. The first
+ *  folder ON DISK: with the system itself mounted as the first folder
+ *  (`adt:`), its path was searched for a config, and the repository beside it
+ *  governed nothing. */
 export function discoveryDirOf(uri: vscode.Uri): string | undefined {
   if (uri.scheme === "file") {
     return path.dirname(uri.fsPath);
   }
-  return vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+  return vscode.workspace.workspaceFolders?.find((f) => f.uri.scheme === "file")?.uri.fsPath;
 }
 
 /** The baseline file governing this document, if its repo config names one -
