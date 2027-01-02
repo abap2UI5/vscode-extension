@@ -17,10 +17,14 @@ would get - vsce runs the production build itself, so there is no separate
 Everything the user sees inside VS Code is in English, including command
 titles and setting descriptions. [AGENTS.md](AGENTS.md) is the full contract:
 the module map, what may import `vscode` and what may not, and the snapshots
-(the linter pin, `app-template.json`, `client-api.json`, `repo-dirs.json`)
-that must be regenerated rather than edited - and the agent code vendored from
-mcp-server into `src/vendor/agent/` (`npm run agent-vendor`), which must be
-re-vendored rather than edited.
+(the linter pin, and `app-template.json`, `client-api.json`, `repo-dirs.json`
+and `report2ui5.json` in `src/data/`) that must be regenerated rather than
+edited - and the vendored code, which must be re-vendored rather than edited:
+the agent client from mcp-server in `src/vendor/agent/` (`npm run
+agent-vendor`) and the local debugger from the browser playground in
+`src/vendor/playground/` (`npm run playground-vendor`). A new setting or
+command also needs `npm run settings` / `npm run commands`, which regenerate
+the tables in `docs/`.
 
 ## Development
 
