@@ -971,8 +971,22 @@ export class SapProxy {
     // The request body is not read before forward( ) attaches its listeners,
     // so it waits, buffered, while the strategy renews its logon.
     const token = this.token;
+    const arrivedAt = Date.now();
     auth.prepare().then(
       () => {
+        if (res.destroyed) {
+          // the client left meanwhile (a reload): its "close" is over, so
+          // nothing would cancel the forwarded request any more - it held a
+          // connection to the system until the forward timeout
+          this.onTraffic?.({
+            method: String(req.method ?? "GET"),
+            path,
+            status: 0,
+            durationMs: Date.now() - arrivedAt,
+            bytes: 0,
+          });
+          return;
+        }
         if (this.token !== token || this.auth !== auth) {
           // stopped or switched while preparing - nothing to forward with
           res.writeHead(502, { "content-type": "text/plain; charset=utf-8" });
@@ -1422,6 +1436,14 @@ export class SapProxy {
       socket.destroy();
       return;
     }
+    // Tracked from here on, not from the 101: an upgraded socket no longer
+    // belongs to the http server (see `tunnels`), and neither does one whose
+    // upgrade is still pending - `close( )` waits for it all the same, so a
+    // stop( ) during a pending upgrade, or during the renewal of the logon in
+    // front of it, used to hang on it.
+    this.tunnels.add(socket);
+    socket.on("close", () => this.tunnels.delete(socket));
+    socket.on("error", () => socket.destroy());
     const auth = this.auth;
     if (!auth?.prepare) {
       this.forwardUpgrade(req, socket, head, path);
@@ -1430,7 +1452,12 @@ export class SapProxy {
     const token = this.token;
     auth.prepare().then(
       () => {
-        if (this.token !== token || this.auth !== auth || this.breaker()) {
+        if (
+          socket.destroyed ||
+          this.token !== token ||
+          this.auth !== auth ||
+          this.breaker()
+        ) {
           socket.destroy();
           return;
         }
@@ -1463,13 +1490,6 @@ export class SapProxy {
     const headers = this.prepareForwardHeaders(req.headers, target, this.origin, {
       stripHopByHop: false,
     });
-
-    // Tracked from here on, not from the 101: an upgraded socket no longer
-    // belongs to the http server (see `tunnels`), and neither does one whose
-    // upgrade is still pending - `close( )` waits for it all the same, so a
-    // stop( ) during a pending upgrade used to hang on it forever.
-    this.tunnels.add(socket);
-    socket.on("close", () => this.tunnels.delete(socket));
 
     const stance = this.tlsStance(target);
     const proxyReq = mod.request({

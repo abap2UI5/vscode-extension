@@ -5,6 +5,7 @@ import * as https from "https";
 import * as net from "net";
 import { AddressInfo } from "net";
 import { X509Certificate } from "crypto";
+import type { AuthStrategy } from "../authstrategy";
 import { decideTrust, probeCertificate } from "../certtrust";
 import {
   AdtStatusError,
@@ -2441,5 +2442,84 @@ test("a 401 of the system switched away from does not stop the next one", async 
     await proxy.stop();
     old.close();
     next.close();
+  }
+});
+
+/** A logon whose renewal takes until the test lets it go. */
+function renewingLogon(): { auth: AuthStrategy; asked: () => number; release: () => void } {
+  let asked = 0;
+  let release: () => void = () => {};
+  const renewed = new Promise<void>((r) => (release = r));
+  return {
+    auth: {
+      kind: "test",
+      requestHeaders: () => ({}),
+      onUnauthorized: () => "ignore",
+      prepare: () => {
+        asked++;
+        return renewed;
+      },
+    },
+    asked: () => asked,
+    release: () => release(),
+  };
+}
+
+const until = async (done: () => boolean, ms = 3000): Promise<void> => {
+  const deadline = Date.now() + ms;
+  while (!done() && Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 5));
+  }
+};
+
+test("stopping does not wait for a WebSocket whose logon is still being renewed", async () => {
+  const system = await scriptedSystem((_req, res) => void res.end("x"));
+  const logon = renewingLogon();
+  const proxy = new SapProxy();
+  try {
+    await proxy.start(system.origin, logon.auth);
+    const port = Number(new URL(proxy.origin).port);
+    const client = net.connect(port, "127.0.0.1");
+    client.on("error", () => {});
+    client.write(
+      `GET ${tokenPath(proxy)}/sap/bc/apc/ws HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\n` +
+        "Upgrade: websocket\r\nConnection: Upgrade\r\n\r\n"
+    );
+    await until(() => logon.asked() === 1);
+    let stopped = false;
+    void proxy.stop().then(() => (stopped = true));
+    await until(() => stopped, 1000);
+    assert.ok(stopped, "a switch of system awaits this stop");
+  } finally {
+    logon.release();
+    await proxy.stop();
+    system.close();
+  }
+});
+
+test("a request whose client left while the logon was renewed is not sent", async () => {
+  let connections = 0;
+  const server = http.createServer((_req, res) => res.end("x"));
+  server.on("connection", () => connections++);
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const logon = renewingLogon();
+  const proxy = new SapProxy();
+  const traffic: number[] = [];
+  proxy.onTraffic = ({ status }) => traffic.push(status);
+  try {
+    await proxy.start(`http://127.0.0.1:${(server.address() as AddressInfo).port}`, logon.auth);
+    const req = http.get(`${proxy.origin}/a`);
+    req.on("error", () => {});
+    await until(() => logon.asked() === 1);
+    req.destroy();
+    await new Promise((r) => setTimeout(r, 30));
+    logon.release();
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal(connections, 0, "no connection is held open for it");
+    assert.deepEqual(traffic, [0], "and the log has its line");
+  } finally {
+    await proxy.stop();
+    server.close();
+    server.closeAllConnections();
   }
 });
