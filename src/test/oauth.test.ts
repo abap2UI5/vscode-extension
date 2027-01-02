@@ -25,6 +25,7 @@ import {
   ServiceKey,
   ServiceKeyError,
   storedOAuthText,
+  withRefreshToken,
 } from "../oauth";
 import { logOnInBrowser, postForm, startCallbackListener } from "../oauthflow";
 import { buildReport, redact, ReportInput } from "../report";
@@ -610,6 +611,60 @@ test("a refused renewal is the proxy's expired path - no lockout wording - and f
     system.close();
     uaa.close();
   }
+});
+
+test("two windows on one logon: a token the other window rotated is replaced by the stored one, not forgotten", async () => {
+  const uaa = await fakeUaa();
+  try {
+    const key = keyFor(uaa, "http://127.0.0.1:1");
+    const serviceKey = { url: "x" };
+    let clock = 0;
+    const tokens = await logOnInBrowser({ key, openBrowser: (url) => browser(url), now: () => clock });
+    // the SecretStorage entry both windows share
+    let entry = storedOAuthText({ serviceKey, refreshToken: tokens.refreshToken });
+    const window = () =>
+      new OAuthStrategy({
+        key,
+        tokens,
+        post: postForm,
+        now: () => clock,
+        latestRefreshToken: async () => readStoredOAuth(entry)?.refreshToken,
+        onRefreshToken: (token, refused) => {
+          const next = withRefreshToken(readStoredOAuth(entry), serviceKey, token, refused);
+          entry = next ? storedOAuthText(next) : entry;
+        },
+      });
+    const a = window();
+    const b = window();
+    clock += 3600_000;
+    await a.prepare(); // rotates the refresh token both started from
+    const afterA = readStoredOAuth(entry)?.refreshToken;
+    assert.notEqual(afterA, tokens.refreshToken);
+    await b.prepare(); // its own is refused - the stored one renews
+    assert.match(b.requestHeaders().authorization, /^Bearer /);
+    assert.ok(readStoredOAuth(entry)?.refreshToken, "the logon is still stored");
+    clock += 3600_000;
+    await a.prepare();
+    await b.prepare();
+    // really revoked: the last one tried is the stored one, and it goes
+    uaa.refuseRefresh = true;
+    clock += 3600_000;
+    await assert.rejects(a.prepare(), (err: unknown) => err instanceof InteractiveLogonRequired);
+    assert.deepEqual(readStoredOAuth(entry), { serviceKey });
+  } finally {
+    uaa.close();
+  }
+});
+
+test("a refused refresh token is forgotten only while it is the stored one", () => {
+  const serviceKey = { url: "x" };
+  const stored = { serviceKey, refreshToken: "new" };
+  assert.equal(withRefreshToken(stored, serviceKey, undefined, "old"), undefined);
+  assert.deepEqual(withRefreshToken(stored, serviceKey, undefined, "new"), { serviceKey, refreshToken: undefined });
+  assert.deepEqual(withRefreshToken(stored, serviceKey, "newer"), { serviceKey, refreshToken: "newer" });
+  // another key was loaded meanwhile, or the entry was cleared
+  assert.equal(withRefreshToken(stored, { url: "y" }, "newer"), undefined);
+  assert.equal(withRefreshToken(undefined, serviceKey, "newer"), undefined);
 });
 
 test("a 401 to a valid-looking token renews once; a 401 to the renewed one is rejected", async () => {
