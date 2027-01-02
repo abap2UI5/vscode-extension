@@ -423,6 +423,43 @@ test("the pure merges, as the create package has them", () => {
   );
 });
 
+test("a merge keeps the file's line endings", () => {
+  const crlf = '{\r\n  "name": "x"\r\n}\r\n';
+  const pkg = mergePackageJson(crlf, '{"scripts":{"a":"1"}}', ["scripts"]).text!;
+  assert.equal(pkg, '{\r\n  "name": "x",\r\n  "scripts": {\r\n    "a": "1"\r\n  }\r\n}\r\n');
+  assert.equal(
+    mergeLines("dist/\r\n", "# deps\nnode_modules/\n").text,
+    "dist/\r\n\r\n# deps\r\nnode_modules/\r\n"
+  );
+  assert.equal(mergeLines("dist/\n", "node_modules/\n").text, "dist/\n\nnode_modules/\n");
+});
+
+test("a file that is not UTF-8 is left as it is, not written back with its characters lost", async () => {
+  // as the command reads them: bytes through a TextDecoder
+  const read = (bytes: Buffer) => new TextDecoder().decode(bytes);
+  for (const ignore of [
+    Buffer.from("# f\u00fcr lokale Dateien\ndist/\n", "latin1"),
+    Buffer.from("\ufeffdist/\r\n", "utf16le"), // `echo dist/ > .gitignore` in Windows PowerShell
+    Buffer.from("dist/\n", "utf16le"),
+  ]) {
+    const p = await plan(
+      new MemoryFolder(
+        {
+          ".abapgit.xml": abapgit("/src/"),
+          ".gitignore": read(ignore),
+          "package.json": read(Buffer.from('{"name":"x","author":"J\u00fcrgen"}', "latin1")),
+        },
+        ["src"]
+      )
+    );
+    for (const rel of [".gitignore", "package.json"]) {
+      assert.equal(action(p, rel)?.kind, "skip", rel);
+      assert.match(action(p, rel)!.detail, /not UTF-8/);
+      assert.ok(p.warnings.some((w) => w.startsWith(`${rel} is not UTF-8`)), rel);
+    }
+  }
+});
+
 test("the confirmation lists writes and skips, the report the next steps", async () => {
   const folder = new MemoryFolder({ "AGENTS.md": "mine", "package.json": "{}" }, ["src"]);
   const p = await planFromSnapshot(folder, "proj");
