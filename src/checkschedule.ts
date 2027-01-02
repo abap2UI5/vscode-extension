@@ -45,6 +45,39 @@ export function recheckSchedule<T>(
   return [...visible, ...hidden];
 }
 
+/**
+ * Waits until `isReady()`, asked again on every `onChange` event, or until
+ * `onCancel` fires. What a workspace sweep does before its first file: the
+ * class index is read on the first ask, and the files gated before it was in
+ * were reported for what their callers and superclasses settle. The open
+ * documents are judged again when it lands; the closed ones kept those
+ * findings until the next sweep.
+ */
+export function untilReady(
+  isReady: () => boolean,
+  onChange: (listener: () => void) => { dispose(): unknown },
+  onCancel: (listener: () => void) => { dispose(): unknown }
+): Promise<void> {
+  if (isReady()) {
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    const subscriptions: Array<{ dispose(): unknown }> = [];
+    const done = () => {
+      subscriptions.forEach((s) => s.dispose());
+      resolve();
+    };
+    subscriptions.push(
+      onChange(() => {
+        if (isReady()) {
+          done();
+        }
+      }),
+      onCancel(done)
+    );
+  });
+}
+
 /** What a workspace sweep hands `sweepInBatches`. */
 export interface BatchSweep<T, S> {
   /** How many targets are staged (their I/O started) at once. */

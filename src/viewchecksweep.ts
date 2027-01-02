@@ -22,9 +22,14 @@ import {
   toDiagnosticsPlaced,
   unreadDiagnostics,
 } from "./diagnostics";
-import { classIndexStamp, workspaceClassIndex } from "./classindexfeed";
+import {
+  classIndexStamp,
+  isClassIndexReady,
+  onDidChangeClassIndex,
+  workspaceClassIndex,
+} from "./classindexfeed";
 import { plural } from "./text";
-import { sweepEntryOf, sweepInBatches, textFingerprint } from "./checkschedule";
+import { sweepEntryOf, sweepInBatches, textFingerprint, untilReady } from "./checkschedule";
 import { baselineWriteRefusal, belongsInBaseline, rebuildBaseline } from "./baselinefile";
 import {
   applyBaselineTo,
@@ -121,6 +126,14 @@ async function sweepWorkspace(
   options: { baseline: boolean },
   log: (m: string) => void
 ): Promise<SweepResult> {
+  // the verdict on a class depends on the others - the first ask starts the
+  // scan, and no file is gated before it is in
+  workspaceClassIndex();
+  await untilReady(
+    isClassIndexReady,
+    onDidChangeClassIndex,
+    (stop) => token.onCancellationRequested(stop)
+  );
   /*
    * The workspace's files, plus the checkable documents this window has open
    * that are not among them. Without the second half a sweep run against a

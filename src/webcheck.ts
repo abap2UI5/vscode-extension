@@ -1,12 +1,17 @@
 import * as vscode from "vscode";
 import { CONFIG_SECTION } from "./settings";
-import { PublishedFindings, recheckSchedule } from "./checkschedule";
+import { PublishedFindings, recheckSchedule, untilReady } from "./checkschedule";
 import { DataGate } from "./web/startup";
 import type { PropertyFinding } from "@abap2ui5/linter/properties";
 import { GateOptions, runGate, VIEW_XML_RE } from "./gate";
 import { cliCollects, isAllClassesFile, isCheckableSource, mayBeCheckable } from "./checkcore";
 import { preparedAbapOf } from "./language";
-import { onDidChangeClassIndex, registerClassIndex, workspaceClassIndex } from "./classindexfeed";
+import {
+  isClassIndexReady,
+  onDidChangeClassIndex,
+  registerClassIndex,
+  workspaceClassIndex,
+} from "./classindexfeed";
 import {
   dropFindingsOnClose,
   showProblemsMessage,
@@ -253,6 +258,13 @@ async function sweepWorkspaceWeb(
       cancellable: true,
     },
     async (progress, token) => {
+      // as on desktop: no file is gated before the class index is in
+      workspaceClassIndex();
+      await untilReady(
+        isClassIndexReady,
+        onDidChangeClassIndex,
+        (stop) => token.onCancellationRequested(stop)
+      );
       const found = await vscode.workspace.findFiles(
         SWEEP_GLOB,
         "**/node_modules/**",
@@ -617,6 +629,14 @@ export function registerWebCheck(
     }
   };
 
+  /* A command can be what activates the extension, and then it ran while the
+   * repository's configs were still being read: the answer was given against
+   * the VS Code settings, without the baseline - and nothing re-checked the
+   * closed files a workspace check had reported on. */
+  const configsRead = new DataGate();
+  const whenReady = (run: () => void) =>
+    dataGate.whenOpen(() => configsRead.whenOpen(run));
+
   const schedule = (doc: vscode.TextDocument, delay: number) => {
     const key = doc.uri.toString();
     const existing = timers.get(key);
@@ -671,12 +691,12 @@ export function registerWebCheck(
     vscode.commands.registerCommand("abap2ui5.checkViews", () => {
       const doc = vscode.window.activeTextEditor?.document;
       if (doc) {
-        dataGate.whenOpen(() => check(doc, true));
+        whenReady(() => check(doc, true));
       }
     }),
     // The workspace sweep, sized for the browser host - see sweepWorkspaceWeb.
     vscode.commands.registerCommand("abap2ui5.checkWorkspace", () =>
-      dataGate.whenOpen(() => void sweepWorkspaceWeb(diagnostics, log))
+      whenReady(() => void sweepWorkspaceWeb(diagnostics, log))
     ),
     // The same two settings the desktop check honours. Turning live checking
     // off and still being checked on every keystroke in the browser is the
@@ -745,6 +765,7 @@ export function registerWebCheck(
       // with no config at all; this used to be the one activation-time
       // re-check, and a provider hiccup left them unchecked until edited
     }
+    configsRead.release();
     memos.clear();
     recheckOpen();
   };

@@ -8,6 +8,7 @@ import {
   sweepEntryOf,
   sweepInBatches,
   textFingerprint,
+  untilReady,
 } from "../checkschedule";
 import type { PropertyFinding } from "@abap2ui5/linter/properties";
 
@@ -250,4 +251,45 @@ test("closing a document keeps what a workspace check found in the stored file",
   shown.sweptFiles(["c"], true);
   assert.equal(shown.keepsOnClose("a", clean(1)), false);
   assert.equal(shown.keepsOnClose("c", clean(1)), true);
+});
+
+// ---------------------------------------------------------------------------
+// untilReady - a workspace sweep waits for the class index
+// ---------------------------------------------------------------------------
+
+/** An event with its listeners counted. */
+function event() {
+  const listeners = new Set<() => void>();
+  return {
+    on: (listener: () => void) => {
+      listeners.add(listener);
+      return { dispose: () => listeners.delete(listener) };
+    },
+    fire: () => [...listeners].forEach((l) => l()),
+    size: () => listeners.size,
+  };
+}
+
+test("a sweep waits for the class index, and a cancel ends the wait", async () => {
+  const change = event();
+  const cancel = event();
+  let ready = false;
+  let waited = false;
+  const wait = untilReady(() => ready, change.on, cancel.on).then(() => (waited = true));
+  change.fire(); // some other change - not ready yet
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(waited, false);
+  ready = true;
+  change.fire();
+  await wait;
+  assert.equal(change.size() + cancel.size(), 0, "nothing stays subscribed");
+
+  ready = false;
+  const cancelled = untilReady(() => ready, change.on, cancel.on);
+  cancel.fire();
+  await cancelled;
+  assert.equal(change.size() + cancel.size(), 0);
+
+  ready = true;
+  await untilReady(() => ready, change.on, cancel.on);
 });

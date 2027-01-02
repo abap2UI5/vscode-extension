@@ -48,6 +48,11 @@ export function workspaceClassIndex(): ClassIndex | undefined {
   return sync.index();
 }
 
+/** Has the first scan finished? `onDidChangeClassIndex` fires when it does. */
+export function isClassIndexReady(): boolean {
+  return sync.isReady;
+}
+
 /** What a check of the file behind `uriKey` reads out of the index - for a
  *  cache of findings to add to its stamp (`ClassIndexStore.depsOf`). */
 export function classIndexStamp(uriKey: string): string {
