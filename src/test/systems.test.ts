@@ -95,6 +95,11 @@ test("two profiles configured with one name are numbered, not merged", () => {
     ["https://a/{class}", "https://b/{class}", "https://c/{class}", "https://d/{class}"]
   );
   assert.deepEqual(withUniqueNames([]), []);
+  // a configured "DEV (2)" keeps its name - the numbering goes around it
+  const names = (...given: string[]) =>
+    withUniqueNames(given.map((name, i) => ({ name, template: `https://${i}/{class}` }))).map((s) => s.name);
+  assert.deepEqual(names("DEV", "DEV (2)", "DEV"), ["DEV", "DEV (2)", "DEV (3)"]);
+  assert.deepEqual(names("DEV", "DEV", "DEV (2)"), ["DEV", "DEV (3)", "DEV (2)"]);
 });
 
 test("the single launch URL takes the role and the logon of its host from the list", () => {

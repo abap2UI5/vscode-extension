@@ -168,11 +168,18 @@ function shadowedSystems(): SystemProfile[] {
  * twin. Rather than refuse the configuration, the later one is numbered.
  */
 export function withUniqueNames(all: SystemProfile[]): SystemProfile[] {
-  const seen = new Map<string, number>();
+  // the names as configured count as taken from the start: numbered without
+  // a look at them, the second "DEV" became the twin of a real "DEV (2)"
+  const taken = new Set(all.map((system) => system.name));
+  const seen = new Set<string>();
   return all.map((system) => {
-    const taken = seen.get(system.name) ?? 0;
-    seen.set(system.name, taken + 1);
-    return taken ? { ...system, name: `${system.name} (${taken + 1})` } : system;
+    if (!seen.has(system.name)) {
+      seen.add(system.name);
+      return system;
+    }
+    const name = uniqueName(system.name, [...taken]);
+    taken.add(name);
+    return { ...system, name };
   });
 }
 
