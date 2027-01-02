@@ -90,8 +90,13 @@ export async function startCallbackListener(options: {
       res.writeHead(403, { "content-type": "text/plain; charset=utf-8" }).end("Forbidden");
       return;
     }
-    const url = new URL(req.url ?? "/", "http://127.0.0.1");
-    if (done || req.method !== "GET" || !tokensEqual(url.pathname, `/${token}`)) {
+    let url: URL | undefined;
+    try {
+      url = new URL(req.url ?? "/", "http://127.0.0.1");
+    } catch {
+      // `GET //` does not parse - a throw in here would go unhandled
+    }
+    if (!url || done || req.method !== "GET" || !tokensEqual(url.pathname, `/${token}`)) {
       res.writeHead(404, { "content-type": "text/plain; charset=utf-8" }).end("Not found");
       return;
     }

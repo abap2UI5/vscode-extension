@@ -410,6 +410,16 @@ test("the callback listener: wrong path 404, foreign Host refused, closed after 
   assert.equal((await get(`${base}/`)).status, 404);
   assert.equal((await get(`${base}/oauth/callback?code=c&state=the-state`)).status, 404);
   assert.equal((await get(`${base}${redirect.pathname}x?code=c&state=the-state`)).status, 404);
+  // a request target that is no URL gets its 404 too, and the logon goes on
+  const odd = await new Promise<number>((resolve, reject) => {
+    http
+      .get({ host: "127.0.0.1", port: redirect.port, path: "//" }, (res) => {
+        res.resume();
+        resolve(res.statusCode ?? 0);
+      })
+      .on("error", reject);
+  });
+  assert.equal(odd, 404);
   // DNS rebinding: the right path under another name is refused outright
   const rebound = await get(`${listener.redirectUri}?code=c&state=the-state`, { host: "attacker.example:80" });
   assert.equal(rebound.status, 403);
