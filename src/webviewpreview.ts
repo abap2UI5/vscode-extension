@@ -733,8 +733,8 @@ ${BASE_CSS}
       }
       const data = filteredRestore(JSON.stringify(msg.data || null));
       if (!data) {
-        showToast('Nothing of the app\'s model in that document');
-        vscodeApi.postMessage({ type: 'modelApplied', ok: false, reason: 'nothing of the app\'s model is in that document' });
+        showToast("Nothing of the app's model in that document");
+        vscodeApi.postMessage({ type: 'modelApplied', ok: false, reason: "nothing of the app's model is in that document" });
         return;
       }
       postToApp({ __abap2ui5Cmd: 'restore', data: data });

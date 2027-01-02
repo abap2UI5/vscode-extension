@@ -702,3 +702,34 @@ test("the nav map's nodes and arrows take the keyboard", () => {
     { type: "open", file: "zcl_home.clas.abap", offset: 42 },
   ]);
 });
+
+test("every page's inline script parses", () => {
+  // the scripts are text in a template literal: neither tsc nor eslint reads
+  // them, and one lost backslash leaves a page with no script at all
+  const nonce = "n0nce";
+  const pages = {
+    preview: previewHtml({
+      frameUrl: "http://127.0.0.1:1/x",
+      externalUrl: "https://host/x",
+      className: "ZCL_APP",
+      theme: "",
+      language: "",
+      modelRoots: ["MV"],
+      reason: "the app's \"reason\"",
+      nonce,
+    }),
+    properties: propertyEditorHtml(nonce),
+    navMap: navMapHtml({ nonce, svg: "<svg></svg>", appCount: 1, edgeCount: 0 }),
+    viewPreview: viewPreviewHtml({
+      nonce, cspSource: "x", title: "t", shots: [], live: true, theme: "", viewport: "", data: "", errors: [],
+    }),
+    welcome: welcomeHtml({ ...BASE, openMode: "tab" }),
+  };
+  for (const [name, html] of Object.entries(pages)) {
+    const scripts = [...html.matchAll(/<script nonce="n0nce">([\s\S]*?)<\/script>/g)];
+    assert.ok(scripts.length, `${name} has a script`);
+    for (const [, script] of scripts) {
+      assert.doesNotThrow(() => new Function(script), `${name}: the script does not parse`);
+    }
+  }
+});
