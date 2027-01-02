@@ -330,6 +330,8 @@ export class PushFlow {
   readonly #agentAllowed = new Set<string>();
   /** Agent calls, one at a time. */
   #agentTurn: Promise<unknown> = Promise.resolve();
+  /** The push under way per class (its base path) - the next one waits. */
+  readonly #classTurn = new Map<string, Promise<unknown>>();
   readonly activations = new ActivationLog();
 
   constructor(private readonly host: PushFlowHost) {}
@@ -337,10 +339,32 @@ export class PushFlow {
   /** Push and activate the class `file` belongs to. */
   push(file: string, caller: PushCaller): Promise<PushOutcome> {
     if (caller === "user") {
-      return this.#run(file, caller);
+      return this.#inTurn(file, caller);
     }
-    const turn = this.#agentTurn.then(() => this.#run(file, caller));
+    const turn = this.#agentTurn.then(() => this.#inTurn(file, caller));
     this.#agentTurn = turn.catch(() => undefined);
+    return turn;
+  }
+
+  /**
+   * One push of a class at a time. A second Ctrl+F3 while the first is still
+   * on its way met the first one's lock - "could not be locked", about the
+   * user's own push - and its refusal replaced the record of the one that
+   * went through. It waits instead, and reads the files when its turn comes,
+   * so what was typed in between goes with it.
+   */
+  #inTurn(file: string, caller: PushCaller): Promise<PushOutcome> {
+    const key = partOfFileName(file)?.base ?? file;
+    const before = this.#classTurn.get(key) ?? Promise.resolve();
+    const turn = before.then(() => this.#run(file, caller));
+    const done = turn
+      .catch(() => undefined)
+      .then(() => {
+        if (this.#classTurn.get(key) === done) {
+          this.#classTurn.delete(key);
+        }
+      });
+    this.#classTurn.set(key, done);
     return turn;
   }
 

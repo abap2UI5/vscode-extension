@@ -361,6 +361,46 @@ test("agent calls run one at a time: the second question waits for the first ans
   assert.equal(maxOpen, 1);
 });
 
+test("a second push of a class waits for the first and sends what the file holds by then", async () => {
+  // the system's lock: whoever comes second is refused, as a real one does
+  let locked = false;
+  let source = SERVER_MAIN;
+  let local = LOCAL_MAIN;
+  const sys = system({
+    [`GET ${META}/source/main`]: () => answer(200, source),
+    [`POST ${META}?LOCK`]: () => {
+      if (locked) return answer(403, fixture("lock-held.xml"));
+      locked = true;
+      return answer(200, fixture("lock-local.xml"));
+    },
+    [`PUT ${META}/source/main`]: () => {
+      source = local;
+      return answer(200);
+    },
+    [`POST ${META}?UNLOCK`]: () => {
+      locked = false;
+      return answer(200);
+    },
+  });
+  // every answer takes a while, so two pushes overlap
+  const h = harness({
+    readClass: async () => ({ sources: { main: local }, dirty: [] }),
+    request: async (url, init) => {
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      return sys.request(url, init);
+    },
+  }, sys);
+  const first = h.flow.push(MAIN_FILE, "user");
+  const second = h.flow.push(MAIN_FILE.replace(".clas.abap", ".clas.locals_imp.abap"), "user");
+  await new Promise((resolve) => setTimeout(resolve, 3));
+  local = LOCAL_MAIN.replace("* changed", "* changed again");
+  assert.equal(sent(await first).record.outcome, "activated");
+  assert.equal(sent(await second).record.outcome, "activated");
+  assert.match(source, /changed again/);
+  assert.equal(locked, false);
+  assert.deepEqual(h.flow.activations.list().map((r) => r.outcome), ["activated"]);
+});
+
 test("the activation log keeps the last outcome per system and class, newest first", () => {
   const log = new ActivationLog();
   const rec = (className: string, system: string, time: string) =>
