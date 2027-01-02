@@ -453,7 +453,7 @@ function showOutcome(session: Session, outcome: PushOutcome, caller: PushCaller)
       `push: ${className} written (${written})${transport}${by}, activation failed - ${errors} error(s)` +
         (result.activation.inactive.length ? `, inactive: ${result.activation.inactive.join(", ")}` : "")
     );
-    if (session.currentTarget?.className === className) {
+    if (session.currentTarget?.className === className && session.currentTarget.system === system.name) {
       postToShownApp(session, staleMessage("Not activated - see the Problems view"));
     }
     if (tell) {
