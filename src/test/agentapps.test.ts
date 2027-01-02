@@ -569,6 +569,145 @@ test("app_act { window } is refused before the question, nothing sent - windowed
   assert.equal(sys.sent.length, sent);
 });
 
+/** A system whose app has a DELETE per table row AND a DELETE button for the
+ *  whole table, an amount and an editable quantity per row. */
+function orderSystem() {
+  const sent: Array<Exchange["request"]> = [];
+  const view =
+    '<mvc:View xmlns="sap.m" xmlns:mvc="sap.ui.core.mvc"><Page title="Orders">' +
+    '<Input id="amount" value="{/AMOUNT}"/>' +
+    '<Table items="{/T_TAB}"><columns><Column><Text text="Quantity"/></Column><Column/></columns>' +
+    '<items><ColumnListItem><cells><Input value="{QTY}"/>' +
+    `<Button text="Delete row" press=".eB(['DELETE'], \${ID})"/></cells></ColumnListItem></items></Table>` +
+    `<Button text="Delete everything" press=".eB(['DELETE'])"/></Page></mvc:View>`;
+  const request: SystemRequest = async (_url, init) => {
+    const value = JSON.parse(init.body ?? "{}").value;
+    sent.push(value);
+    const start = value.S_FRONT.SEARCH !== undefined;
+    return json(200, {
+      S_FRONT: {
+        ID: `D${sent.length}`,
+        APP: "ZCL_ORDERS",
+        PROTOCOL: 2,
+        ...(start ? { S_ACTION: { T_SYSTEM: [["VIEW_SLOTS", "display", "MAIN", view]] } } : {}),
+      },
+      ...(start
+        ? { MODEL: { AMOUNT: "5", T_TAB: [{ ID: "A", QTY: "1" }, { ID: "B", QTY: "2" }] } }
+        : {}),
+    });
+  };
+  return { request, sent };
+}
+
+test("the question names the action that will fire, where a row and the screen share the event", async () => {
+  const sys = orderSystem();
+  const h = harness({ request: sys.request });
+  const snap = snapOf(await h.call("app_start", { app: "zcl_orders" }));
+  assert.deepEqual(
+    snap.actions.map((a) => [a.event, a.label, a.scope]),
+    [
+      ["DELETE", "Delete row", "row"],
+      ["DELETE", "Delete everything", "screen"],
+    ]
+  );
+  // without a row the client fires the SCREEN action - the question said
+  // "Delete row", the first of that name
+  const after = snapOf(await h.call("app_act", { session: snap.session, event: "DELETE" }));
+  assert.equal(h.asked[1].action?.label, "Delete everything");
+  assert.equal(sys.sent[1].S_FRONT.T_EVENT_ARG, undefined, "and that one is what went out");
+  // with a row it is the row's
+  snapOf(await h.call("app_act", { session: after.session, event: "DELETE", row: 1 }));
+  assert.equal(h.asked[2].action?.label, "Delete row");
+  assert.deepEqual(sys.sent[2].S_FRONT.T_EVENT_ARG, ["B"]);
+});
+
+test("the question shows the values that go out: a pending cell with its value, a replaced edit once", async () => {
+  const sys = orderSystem();
+  const h = harness({ request: sys.request });
+  const snap = snapOf(await h.call("app_start", { app: "zcl_orders" }));
+  snapOf(
+    await h.call("app_act", {
+      session: snap.session,
+      values: { "/T_TAB/1/QTY": "900", "/AMOUNT": "7" },
+    })
+  );
+  const field = snap.fields.find((f) => f.path === "/AMOUNT")!;
+  snapOf(
+    await h.call("app_act", {
+      session: snap.session,
+      values: { [field.id]: "8" },
+      event: "DELETE",
+    })
+  );
+  // it said `/T_TAB/1/QTY = "(edited)"`, and the 7 nobody sends beside the 8
+  assert.deepEqual(h.asked[1].values, { "/T_TAB/1/QTY": "900", [field.id]: "8" });
+});
+
+test("nothing can be slipped into an event while the user is reading its question", async () => {
+  const sys = orderSystem();
+  let answer: ((a: ConfirmAnswer) => void) | undefined;
+  let put: () => void = () => undefined;
+  const question = new Promise<void>((resolve) => (put = resolve));
+  const asked: ConfirmRequest[] = [];
+  const h = harness({
+    request: sys.request,
+    confirm: async (request) => {
+      if (request.kind === "start") {
+        return "allow";
+      }
+      asked.push(request);
+      put();
+      return new Promise<ConfirmAnswer>((resolve) => (answer = resolve));
+    },
+  });
+  const snap = snapOf(await h.call("app_start", { app: "zcl_orders" }));
+  const fired = h.call("app_act", { session: snap.session, event: "DELETE" });
+  // one in the same batch, one while the dialog is open
+  const batched = await h.call("app_act", { session: snap.session, values: { "/AMOUNT": "99999" } });
+  await question;
+  const later = await h.call("app_act", { session: snap.session, values: { "/AMOUNT": "99999" } });
+  assert.deepEqual(asked[0].values, {}, "the user is shown: no values are sent");
+  answer!("allow");
+  const after = snapOf(await fired);
+  assert.equal(sys.sent[1].MODEL, undefined, "and none was");
+  for (const refused of [batched, later]) {
+    assert.equal(refused.isError, true);
+    assert.match(textOf(refused), /waiting for the user's answer/);
+  }
+  // once the event is through, the session takes values again
+  const filled = snapOf(
+    await h.call("app_act", { session: after.session, values: { "/AMOUNT": "6" } })
+  );
+  assert.deepEqual(filled.pending, ["/AMOUNT"]);
+});
+
+test("a declined event gives the session's values free again", async () => {
+  const sys = orderSystem();
+  const h = harness({ request: sys.request });
+  const snap = snapOf(await h.call("app_start", { app: "zcl_orders" }));
+  h.answers.push("deny");
+  await h.call("app_act", { session: snap.session, event: "DELETE" });
+  snapOf(await h.call("app_act", { session: snap.session, values: { "/AMOUNT": "6" } }));
+  assert.equal(sys.sent.length, 1);
+});
+
+test("a `row` that is no row index is refused before the question, not read as row 0", async () => {
+  const sys = orderSystem();
+  const h = harness({ request: sys.request });
+  const snap = snapOf(await h.call("app_start", { app: "zcl_orders" }));
+  for (const row of ["", true, [], "first", -1, 1.5]) {
+    await assert.rejects(
+      h.call("app_act", { session: snap.session, event: "DELETE", row }),
+      /`row` is a row index \(0-based\)/,
+      JSON.stringify(row)
+    );
+  }
+  assert.equal(h.asked.length, 1, "only the start was asked about");
+  assert.equal(sys.sent.length, 1);
+  snapOf(await h.call("app_act", { session: snap.session, event: "DELETE", row: "1" }));
+  assert.deepEqual(sys.sent[1].S_FRONT.T_EVENT_ARG, ["B"]);
+});
+
 test("the acting tools tell the agent that the user is asked, and what a refusal means", () => {
   const h = harness();
   for (const name of ["app_start", "app_act"]) {
