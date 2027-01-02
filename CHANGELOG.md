@@ -101,6 +101,12 @@
   repository's `abap2ui5lint.jsonc` that sets `abap2ui5` still wins, as in
   CI - the output log says which value applied. Before, these rules stayed
   silent in the editor even when the config set the release.
+- **Completion and hover know aggregations as elements.** Inside a Page,
+  `headerContent`, `content` and the others are offered, in XML views and in
+  the builder, and enum values complete inside `COND` and `SWITCH` results.
+- The App Navigation Map follows an app handed over in a variable
+  (`nav_app_call( lo_next )`), no longer stacks a menu with the apps that
+  navigate back to it, and works from the keyboard.
 
 ### Changed
 
@@ -150,6 +156,8 @@
 
 ### Fixed
 
+- **The embedded app preview loads again.** In 0.33.0 a syntax error in the
+  page's script kept the app from loading and the toolbar from responding.
 - **A system added in VS Code goes where your systems are.** With
   `abap2ui5.systems` in the workspace settings, *Select System* > *Add a
   system* and *Set Launch URL* wrote to your user settings instead: your own
@@ -198,6 +206,73 @@
   nested baseline directories. Local activation rebuilds the running backend.
 - The auth proxy no longer gives up a roundtrip after two quiet minutes
   while the debugger holds it at a breakpoint.
+- **Code-writing commands no longer produce code that is wrong.** *Extract to
+  View Method* keeps later controls in their container when the method goes
+  on using the chain's variable, hands the client over when the class does
+  not store it, and refuses a section that reads a local variable. *Convert
+  XML View to Builder Chain* sends a dialog fragment to `popup_display( )`
+  and a popover to `popover_display( )`. *Control Properties* no longer
+  writes a property a second time when the class sets it with `b =` or `t =`.
+- **F2 and *Find All References* on an attribute leave other things of the
+  same name alone** - a type, parameter, local variable, component or column
+  (`DATA matnr TYPE matnr`, `VALUE #( name = name )`, `WHERE name = …`). The
+  class did not compile afterwards. *Go to Definition* on a binding path
+  lands on the attribute and on the field of its own row type.
+- **Show Roundtrip shows what an event changed on current abap2UI5
+  releases.** They send only the changed part of the model, and the diff said
+  that nothing had changed.
+- **The editor and CI read the same baseline.** `abap2ui5lint-baseline.json`
+  beside the config counts without being named there. Adding to or rebuilding
+  it keeps its `falsePositives` marks, works with a baseline in a subfolder
+  and keeps the entries of files outside the open folder. On vscode.dev,
+  `extends` is followed.
+- *Check Workspace* waits for the classes its findings depend on, the
+  findings of a deleted or renamed file leave the Problems panel at once,
+  *Check Views* always says its result, and a class opened from a system
+  follows the repository's `abap2ui5lint.jsonc` even when the system is the
+  first workspace folder.
+- Logon and systems: an OAuth logon renewed in one window is no longer thrown
+  away by another, a second F9 during a browser logon opens no second
+  browser, a mistyped SAP user can be corrected after cancelling the password
+  prompt, renaming the active system in the settings keeps it active,
+  repeated system names stay distinct, and the log names `abap2ui5.systems`
+  entries that are skipped.
+- Re-entered credentials, or the system switched to, are no longer refused
+  because of a late answer to the previous logon.
+- *Check System Connection* and the preview name the cause: a wrong
+  passphrase or key of a client certificate, a system that asks for one, a
+  system without TLS 1.2, an `http://` URL on an HTTPS port, a host that
+  refuses on every address, and the reason on a compressed error page.
+- Completion and hover: fields of a row are known inside lists bound with
+  further `_bind( )` arguments, in string templates, as a composed `{path:
+  …}` or below an element binding. Signature help names every parameter
+  (`nav_app_leave` was missing `app`), one method's open containers no longer
+  run on into the next, and accepting a control in front of another XML tag
+  keeps that tag.
+- Classes with a long commented-out block no longer stall the completion
+  inside `_bind( )` and the Control Properties view, and the first view check
+  of a large workspace no longer freezes the extensions for seconds.
+- The Control Properties form keeps the focus after an edit, and shows the
+  class's value again when an edit was not possible.
+- A class's test include no longer puts its local test app into the Apps
+  view, on the navigation map or under F9.
+- The Testing view shows an assertion text of several lines in full, and a
+  test class or method that exists twice no longer breaks it.
+- Previewing a class that does not exist on the system yet no longer switches
+  off the reload on activation for every other class.
+- Menus offer what works: no *Activate* and *Show Reconstructed XML View* on
+  files they cannot work on, and no desktop-only steps on the *Get started*
+  page of vscode.dev.
+- *Add Agent Setup* keeps CRLF line endings and leaves a file that is not
+  UTF-8 alone (and says so). The chat tools accept a workspace-relative path,
+  as their answers name files.
+- Closing or reloading the window while the local backend is being built ends
+  the build - it went on installing, beside the one the reloaded window
+  started. A render gate install no longer counts as failed because an old
+  file is still in use.
+- A `files` glob with braces in `abaplint.jsonc` no longer hides the pinned
+  abap2UI5 release, and an *open in VS Code* link with a broken escape says
+  why it is refused.
 
 ### Security
 
@@ -207,6 +282,16 @@
 - *Install Render Gate* holds the downloaded bundle to the
   SHA-256 this version of the extension records for it. Until now a first
   install ran whatever the release asset held that day.
+- The question before an agent's event shows exactly what is sent. Values an
+  agent sent while the dialog was open went out with the event although the
+  dialog had not shown them; they are refused now. The dialog names the
+  button that really fires, and an invalid `row` or an unknown argument is
+  refused.
+- A `launchUrlTemplate` on a host you marked as production, or that logs on
+  without a password, keeps that role and logon.
+- *Copy Diagnostics* also removes the hostname of a system that has no name
+  of its own, and every open roundtrip tab is emptied when the proxy stops or
+  the system changes.
 
 ## 0.33.0
 

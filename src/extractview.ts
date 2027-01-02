@@ -384,7 +384,7 @@ export function planExtract(
    * the comment. */
   const headCode = code.slice(statement.start, boundary);
   const captured =
-    /^\s*(?:(?:DATA|FINAL)\(\s*(\w+)\s*\)|(\w+(?:->\w+)?))\s*=\s/i.exec(headCode);
+    /^\s*(?:(?:DATA|FINAL)\(\s*(\w+)\s*\)|(\w+(?:(?:->|=>|-)\w+)*))\s*=\s/i.exec(headCode);
   const method = methodAround(code, statement.start);
   const methodCode = method ? code.slice(method.start, method.end) : "";
   let handle = captured?.[1] ?? captured?.[2] ?? "content";
