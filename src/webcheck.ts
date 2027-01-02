@@ -26,11 +26,11 @@ import { isShadowScheme } from "./abap";
 import type { CheckOptions, SettingsOptions } from "./lintconfig";
 import {
   applyBaselineMap,
+  besideFile,
   CONFIG_FILE_NAMES,
   ConfigHost,
   DEFAULT_BASELINE_NAME,
   dirOf,
-  joinPath,
   loadConfigChain,
   nearestConfig,
   optionsFromConfig,
@@ -150,7 +150,7 @@ async function readWorkspaceConfigs(log: (m: string) => void): Promise<boolean> 
       configs.set(uri.path, { raw });
       // named, or the default file beside the config when there is one
       const baseline = raw.baseline ?? DEFAULT_BASELINE_NAME;
-      const file = joinPath(dirOf(uri.path), baseline);
+      const file = besideFile(uri.path, baseline);
       try {
         const stored = new TextDecoder().decode(
           await vscode.workspace.fs.readFile(uri.with({ path: file }))

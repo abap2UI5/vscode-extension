@@ -224,6 +224,85 @@ ENDCLASS.`;
   );
 });
 
+test("a use that only looks like a component, a column or a type is renamed too", () => {
+  const withUse = (use: string) => `CLASS zcl_app DEFINITION PUBLIC.
+  PUBLIC SECTION.
+    DATA mv_x TYPE string.
+ENDCLASS.
+CLASS zcl_app IMPLEMENTATION.
+  METHOD main.
+    ${use}
+  ENDMETHOD.
+ENDCLASS.`;
+  for (const use of [
+    "READ TABLE mt_tab TRANSPORTING NO FIELDS WITH KEY matnr = mv_x.",
+    "LOOP AT mt_tab TRANSPORTING NO FIELDS WHERE matnr = mv_x.",
+    "MODIFY mt_tab FROM ls TRANSPORTING a WHERE b = mv_x.",
+    "SELECT * FROM (mv_x) INTO TABLE @mt_tab.",
+    "SELECT (mv_x) FROM t INTO TABLE @mt_tab.",
+    "SELECT a FROM t WHERE (mv_x) INTO TABLE @mt_tab.",
+    "SELECT a FROM t ORDER BY (mv_x) INTO TABLE @mt_tab.",
+    "SELECT a FROM t WHERE b = @( to_upper( mv_x ) ) INTO TABLE @mt_tab.",
+    "MESSAGE lv_text TYPE mv_x.",
+    "MESSAGE ID lv_id TYPE mv_x NUMBER lv_no.",
+    "RAISE EXCEPTION TYPE zcx MESSAGE ID lv_id TYPE mv_x NUMBER lv_no.",
+    "DESCRIBE FIELD a TYPE mv_x.",
+  ]) {
+    assert.equal(attributeSpans(withUse(use), "mv_x").length, 2, use);
+  }
+  for (const use of [
+    "MODIFY mt_tab FROM ls TRANSPORTING mv_x.",
+    "READ TABLE mt_tab TRANSPORTING NO FIELDS WITH KEY mv_x = lv_a.",
+    "SELECT MAX( mv_x ) FROM t INTO @lv_a.",
+    "SELECT a FROM t WHERE ( mv_x = @lv_a ) INTO TABLE @mt_tab.",
+    "RAISE EXCEPTION TYPE mv_x.",
+  ]) {
+    assert.equal(attributeSpans(withUse(use), "mv_x").length, 1, use);
+  }
+});
+
+test("an attribute declared behind END OF, in the same statement, is no component", () => {
+  const source = `CLASS zcl_app DEFINITION PUBLIC.
+  PUBLIC SECTION.
+    DATA: BEGIN OF ms_a.
+    INCLUDE TYPE ty_b.
+    DATA: inner TYPE string, END OF ms_a,
+      mv_x TYPE string.
+ENDCLASS.
+CLASS zcl_app IMPLEMENTATION.
+  METHOD main.
+    mv_x = ms_a-inner.
+  ENDMETHOD.
+ENDCLASS.`;
+  assert.equal(attributeSpans(source, "mv_x").length, 2);
+  assert.deepEqual(attributeSpans(source, "inner"), []);
+  assert.equal(attributeSpans(source, "ms_a").length, 3, "BEGIN OF, END OF and the use");
+});
+
+test("a parameter of another class's method of that name hides nothing", () => {
+  const source = (own: string) => `CLASS lcl DEFINITION.
+  PUBLIC SECTION.
+    METHODS set IMPORTING mv_x TYPE string.
+ENDCLASS.
+CLASS lcl IMPLEMENTATION.
+  METHOD set.
+    a = mv_x.
+  ENDMETHOD.
+ENDCLASS.
+CLASS zcl_app DEFINITION PUBLIC INHERITING FROM lcl.
+  PUBLIC SECTION.
+    DATA mv_x TYPE string.
+    METHODS set${own}.
+ENDCLASS.
+CLASS zcl_app IMPLEMENTATION.
+  METHOD set.
+    CLEAR mv_x.
+  ENDMETHOD.
+ENDCLASS.`;
+  assert.equal(attributeSpans(source(""), "mv_x").length, 2);
+  assert.equal(attributeSpans(source(" REDEFINITION"), "mv_x").length, 1);
+});
+
 test("only a name the class declares is a rename target", () => {
   // a binding path into a nested structure, or a word that merely looks like
   // an attribute, must not offer a rename that would replace half a view

@@ -741,8 +741,8 @@ export class SapProxy {
         if (err instanceof InteractiveLogonRequired && !options.background) {
           if (this.auth === auth) {
             this.authExpired = true;
+            this.onResponse?.({ status: 401, path, expired: true, reason: err.message });
           }
-          this.onResponse?.({ status: 401, path, expired: true, reason: err.message });
         }
         throw err;
       }
@@ -820,7 +820,9 @@ export class SapProxy {
             ) {
               // a redirect to the identity provider or a logon form is no
               // answer to hand on as if it were the one asked for
-              this.onResponse?.({ status, path, expired: true });
+              if (!this.superseded(auth)) {
+                this.onResponse?.({ status, path, expired: true });
+              }
               reject(new Error((auth.texts ?? BASIC_TEXTS).expired.error));
               return;
             }
@@ -1015,8 +1017,8 @@ export class SapProxy {
         if (err instanceof InteractiveLogonRequired) {
           if (this.auth === auth) {
             this.authExpired = true;
+            this.onResponse?.({ status: 401, path, expired: true, reason: err.message });
           }
-          this.onResponse?.({ status: 401, path, expired: true, reason: err.message });
           this.answerLocally(req, res, path, (auth.texts ?? BASIC_TEXTS).expired.page);
           return;
         }
@@ -1161,7 +1163,9 @@ export class SapProxy {
         })
       ) {
         proxyRes.resume();
-        this.onResponse?.({ status, path: reportedPath, expired: true });
+        if (!this.superseded(auth)) {
+          this.onResponse?.({ status, path: reportedPath, expired: true });
+        }
         trafficLogged = true;
         this.answerLocally(req, res, reportedPath, (auth?.texts ?? BASIC_TEXTS).expired.page);
         return;

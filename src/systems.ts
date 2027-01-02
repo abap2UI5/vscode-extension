@@ -230,8 +230,9 @@ export function activeSystem(
 }
 
 /**
- * The system that was chosen, in the list as it is now: by its name, else by
- * its launch URL. A system renamed in the settings - or renumbered, "DEV (2)"
+ * The system that was chosen, in the list as it is now: by its launch URL,
+ * else by its name (the URL was edited). Entries that share a name are
+ * numbered by their order, so the name alone may be another one's by now. A system renamed in the settings - or renumbered, "DEV (2)"
  * once the first "DEV" is gone - used to count as not chosen at all, and the
  * next F9 went to the first system of the list without a word.
  */
@@ -241,8 +242,9 @@ export function chosenSystem(
   template: string | undefined
 ): SystemProfile | undefined {
   return (
-    all.find((s) => s.name === name) ??
+    all.find((s) => s.name === name && s.template === template) ??
     (template ? all.find((s) => s.template === template) : undefined) ??
+    all.find((s) => s.name === name) ??
     all[0]
   );
 }

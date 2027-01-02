@@ -234,10 +234,19 @@ export function isClientCertificateRefusal(code: string | undefined, message = "
   return (
     /ALERT_(CERTIFICATE_REQUIRED|BAD_CERTIFICATE|UNKNOWN_CA|CERTIFICATE_UNKNOWN|CERTIFICATE_EXPIRED|CERTIFICATE_REVOKED|UNSUPPORTED_CERTIFICATE|ACCESS_DENIED|HANDSHAKE_FAILURE)/.test(
       code ?? ""
-    ) || /alert[ _](certificate[ _]required|bad[ _]certificate|unknown[ _]ca|certificate[ _]unknown|handshake[ _]failure)|client certificate in the TLS handshake/i.test(
+    ) || /alert[ _](certificate[ _]required|bad[ _]certificate|unknown[ _]ca|certificate[ _]unknown|handshake[ _]failure)|client certificate in the TLS handshake|refused the TLS handshake/i.test(
       message
     )
   );
+}
+
+/**
+ * Whether the refusal is the bare `handshake_failure`: up to TLS 1.2 a system
+ * that wants a client certificate sends it - and so does one that shares no
+ * cipher with this side, which no certificate helps.
+ */
+export function isBareHandshakeFailure(code: string | undefined, message = ""): boolean {
+  return /handshake[ _]failure|refused the TLS handshake/i.test(`${code ?? ""} ${message}`);
 }
 
 /**
@@ -253,6 +262,13 @@ export function clientCertificateRefusal(
   const message = err instanceof Error ? err.message : String(err ?? "");
   if (!isClientCertificateRefusal(typeof code === "string" ? code : undefined, message)) {
     return undefined;
+  }
+  if (authKind !== "certificate" && isBareHandshakeFailure(String(code), message)) {
+    return (
+      `${host} refused the TLS handshake: it requires a client certificate - set ` +
+      '"auth": "certificate" in its abap2ui5.systems entry and choose one with ' +
+      '"abap2UI5: Choose Client Certificate" - or it has no TLS cipher in common with VS Code'
+    );
   }
   const what = /certificate[ _]required|handshake[ _]failure/i.test(`${String(code)} ${message}`)
     ? "requires a client certificate in the TLS handshake"

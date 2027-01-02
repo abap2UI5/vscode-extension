@@ -158,6 +158,17 @@ test("a system called by its host does not name it in the report", () => {
   assert.match(report, /on localhost, sap\.m\.Table and sap-client stay/);
 });
 
+test("a host without a dot takes no ordinary word with it", () => {
+  const report = buildReport({
+    ...INPUT,
+    systems: { configured: 1, active: "DEV", proxyRunning: false, hosts: ["dev", "sap", "abap"] },
+    recentLog: ["run: ZCL_APP on dev:44300/sap/bc (tab)", "no SAP system, ABAP class is activated"],
+  });
+  assert.match(report, /active: DEV/);
+  assert.match(report, /on <host>:44300/);
+  assert.match(report, /no SAP system, ABAP class is activated/);
+});
+
 /** Split a markdown table row the way a renderer does: a backslash escapes
  *  the character after it, so only an UNESCAPED pipe ends a cell. */
 function cellsOf(line: string): string[] {

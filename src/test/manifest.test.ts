@@ -163,7 +163,7 @@ test("menus and keybindings only reference contributed commands", () => {
   }
 });
 
-test("a command that needs a class file is offered on the same files everywhere", () => {
+test("Activate's button and key are offered on the same files", () => {
   /** What an entry asks of the file, without the clauses every entry has. */
   const fileCondition = (when: string | undefined): string =>
     (when ?? "")
@@ -174,17 +174,22 @@ test("a command that needs a class file is offered on the same files everywhere"
     (manifest.contributes.menus?.[menu] ?? []).filter((e) => e.command === command) as Array<{
       when?: string;
     }>;
+  // the context menu has it on every ABAP file: with the Local backend it
+  // rebuilds after an interface or a program was changed, too
+  assert.equal(
+    fileCondition(entriesOf("abap2ui5.editorContext", "abap2ui5.activate")[0]?.when),
+    ""
+  );
   const title = entriesOf("editor/title", "abap2ui5.activate");
   assert.equal(title.length, 1);
   const wanted = fileCondition(title[0].when);
   assert.match(wanted, /resourceScheme == adt/);
   const others = [
-    ...entriesOf("abap2ui5.editorContext", "abap2ui5.activate"),
     ...((manifest.contributes.keybindings ?? []) as Array<{ command: string; when?: string }>).filter(
       (k) => k.command === "abap2ui5.activate"
     ),
   ];
-  assert.equal(others.length, 2);
+  assert.equal(others.length, 1);
   for (const other of others) {
     assert.equal(fileCondition(other.when), wanted);
   }

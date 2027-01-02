@@ -139,6 +139,10 @@ test("the chosen system stays chosen when it is renamed or renumbered", () => {
   assert.equal(chosenSystem([prd, qas], undefined, undefined), prd);
   assert.equal(chosenSystem([prd, renamed], "QAS", undefined), prd);
   assert.equal(chosenSystem([], "QAS", qas.template), undefined);
+  // two entries of one name, swapped in the settings: the number moved on
+  const first = { ...qas, name: "DEV" };
+  const second = { ...prd, name: "DEV (2)" };
+  assert.equal(chosenSystem([first, second], "DEV (2)", qas.template), first);
 });
 
 test("a newly added system is numbered past the names already taken", () => {

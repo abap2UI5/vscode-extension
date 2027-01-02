@@ -82,6 +82,7 @@ function harness(over: Partial<PushFlowHost> = {}, sys = system()) {
     trusted: () => true,
     readClass: async () => ({ sources: { main: LOCAL_MAIN }, dirty: [] }),
     system: async () => ({ name: "DEV", launchUrlFor: (c) => `https://dev.example:44300/sap/bc/z2ui5?app_start=${c}&sap-client=100` }),
+    activeSystemKey: () => "DEV",
     isProduction: () => false,
     connect: async () => {
       note("connect");
@@ -412,6 +413,41 @@ test("a second push of a class waits for the first and sends what the file holds
   assert.match(source, /changed again/);
   assert.equal(locked, false);
   assert.deepEqual(h.flow.activations.list().map((r) => r.outcome), ["activated"]);
+});
+
+test("a waiting push never goes to a system chosen in between", async () => {
+  // both systems had their first push, so neither asks a question any more
+  for (const caller of ["user", "agent"] as const) {
+    let active = "DEV";
+    const sys = system();
+    const h = harness({
+      // every answer takes a while, so the second push has to wait
+      request: async (url, init) => {
+        await new Promise((resolve) => setTimeout(resolve, 1));
+        return sys.request(url, init);
+      },
+      activeSystemKey: () => active,
+      confirmActions: () => false,
+      system: async () => ({
+        name: active,
+        launchUrlFor: (c) => `https://${active.toLowerCase()}.example/sap/bc/z2ui5?app_start=${c}`,
+      }),
+    });
+    sent(await h.flow.push(MAIN_FILE, caller));
+    active = "QAS";
+    sent(await h.flow.push(MAIN_FILE, caller));
+    active = "DEV";
+    const first = h.flow.push(MAIN_FILE, caller);
+    const second = h.flow.push(MAIN_FILE, caller);
+    await new Promise((resolve) => setImmediate(resolve));
+    const before = h.flow.activations.list().find((r) => r.system === "QAS");
+    active = "QAS";
+    sent(await first);
+    const refused = await second;
+    assert.equal(refused.kind, "refused");
+    assert.match((refused as { reason: string }).reason, /active system changed/);
+    assert.deepEqual(h.flow.activations.list().find((r) => r.system === "QAS"), before);
+  }
 });
 
 test("the activation log keeps the last outcome per system and class, newest first", () => {

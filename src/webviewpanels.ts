@@ -32,9 +32,9 @@ ${BASE_CSS}
     margin: 0 0 2px;
     font-size: 1.05em;
     font-weight: 600;
-    cursor: pointer;
   }
-  h2:hover { text-decoration: underline; }
+  #title { cursor: pointer; }
+  #title:hover { text-decoration: underline; }
   h3 {
     margin: 14px 0 6px;
     padding-top: 10px;

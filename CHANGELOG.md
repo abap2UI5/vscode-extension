@@ -249,9 +249,9 @@
   (`nav_app_leave` was missing `app`), one method's open containers no longer
   run on into the next, and accepting a control in front of another XML tag
   keeps that tag.
-- Classes with a long commented-out block no longer stall the completion
-  inside `_bind( )` and the Control Properties view, and the first view check
-  of a large workspace no longer freezes the extensions for seconds.
+- A long commented-out block in a class no longer stalls the completion inside
+  `_bind( )`, and the first view check of a large workspace no longer freezes
+  the extensions for seconds.
 - The Control Properties form keeps the focus after an edit, and shows the
   class's value again when an edit was not possible.
 - A class's test include no longer puts its local test app into the Apps
@@ -260,9 +260,10 @@
   test class or method that exists twice no longer breaks it.
 - Previewing a class that does not exist on the system yet no longer switches
   off the reload on activation for every other class.
-- Menus offer what works: no *Activate* and *Show Reconstructed XML View* on
-  files they cannot work on, and no desktop-only steps on the *Get started*
-  page of vscode.dev.
+- Ctrl+F3 and *Activate* are there for a class on disk in WSL, SSH and Dev
+  Container windows too.
+- Menus offer what works: no *Show Reconstructed XML View* on an XML file, and
+  no desktop-only steps on the *Get started* page of vscode.dev.
 - *Add Agent Setup* keeps CRLF line endings and leaves a file that is not
   UTF-8 alone (and says so). The chat tools accept a workspace-relative path,
   as their answers name files.

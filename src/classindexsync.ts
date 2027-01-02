@@ -294,7 +294,12 @@ export class ClassIndexSync {
       return;
     }
     this.ready = true;
-    this.lastGeneration = this.store.generation;
+    try {
+      this.lastGeneration = this.store.generation;
+    } catch {
+      // the linter threw over a class (see `settle`) - said all the same, or
+      // a workspace check waiting for the index would wait forever
+    }
     this.deps.onChange();
   }
 

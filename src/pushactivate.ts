@@ -244,6 +244,10 @@ function hostFor(session: Session): PushFlowHost {
       }
       return { sources, dirty };
     },
+    activeSystemKey: () => {
+      const profile = activeSystem(session.ctx);
+      return profile && `${profile.name}|${profile.template}`;
+    },
     system: async (caller) => {
       if (caller === "user") {
         const profile = await ensureSystem(session.ctx);

@@ -142,9 +142,9 @@ The manual with pictures of every feature is on the documentation site:
   editable copy of it; run on that copy, it puts your values into the app.
 - **Adopt the check in an existing project**: the repository's
   `abap2ui5lint.jsonc` decides what the editor and CI report, with completion
-  and validation while you edit it. When it names a `baseline` file, *Rebuild
-  the View-Check Baseline* records today's findings there, so that only new
-  ones are reported.
+  and validation while you edit it. *Rebuild the View-Check Baseline* records
+  today's findings in the `baseline` file it names, or in
+  `abap2ui5lint-baseline.json` beside it, so that only new ones are reported.
 - **Open a class from a link**: `vscode://abap2ui5.abap2ui5/open?code=…`
   or `?src=<raw GitHub URL>` opens the class unsaved, ready for F9 - the
   link the browser tools' *Export ▾ Open in… ▸ VS Code* writes.

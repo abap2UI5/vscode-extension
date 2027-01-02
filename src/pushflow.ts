@@ -118,6 +118,9 @@ export interface PushFlowHost {
   readClass(base: string, caller: PushCaller, compareOnly?: boolean): Promise<ClassFiles>;
   /** The system to push to; undefined when the user backed out. */
   system(caller: PushCaller): Promise<PushSystem | Refusal | undefined>;
+  /** What tells the active system from another one, without asking for one;
+   *  undefined while none is chosen. */
+  activeSystemKey(): string | undefined;
   /** Whether the system, or any profile on its origin, is production. */
   isProduction(system: PushSystem, origin: string): boolean;
   /** Certificate trust, logon and the proxy for `origin`: the proxy's base
@@ -338,10 +341,11 @@ export class PushFlow {
 
   /** Push and activate the class `file` belongs to. */
   push(file: string, caller: PushCaller): Promise<PushOutcome> {
+    const meant = this.host.activeSystemKey();
     if (caller === "user") {
-      return this.#inTurn(file, caller);
+      return this.#inTurn(file, caller, meant);
     }
-    const turn = this.#agentTurn.then(() => this.#inTurn(file, caller));
+    const turn = this.#agentTurn.then(() => this.#inTurn(file, caller, meant));
     this.#agentTurn = turn.catch(() => undefined);
     return turn;
   }
@@ -351,12 +355,13 @@ export class PushFlow {
    * on its way met the first one's lock - "could not be locked", about the
    * user's own push - and its refusal replaced the record of the one that
    * went through. It waits instead, and reads the files when its turn comes,
-   * so what was typed in between goes with it.
+   * so what was typed in between goes with it - but never to a system chosen
+   * in between (`meant`).
    */
-  #inTurn(file: string, caller: PushCaller): Promise<PushOutcome> {
+  #inTurn(file: string, caller: PushCaller, meant: string | undefined): Promise<PushOutcome> {
     const key = partOfFileName(file)?.base ?? file;
     const before = this.#classTurn.get(key) ?? Promise.resolve();
-    const turn = before.then(() => this.#run(file, caller));
+    const turn = before.then(() => this.#run(file, caller, { meant }));
     const done = turn
       .catch(() => undefined)
       .then(() => {
@@ -402,10 +407,15 @@ export class PushFlow {
   }
 
   compare(file: string): Promise<PushOutcome> {
-    return this.#run(file, "user", true);
+    return this.#run(file, "user", { compareOnly: true });
   }
 
-  async #run(file: string, caller: PushCaller, compareOnly = false): Promise<PushOutcome> {
+  /** `meant` is the system that was active when the push was asked for. */
+  async #run(
+    file: string,
+    caller: PushCaller,
+    { compareOnly = false, meant }: { compareOnly?: boolean; meant?: string } = {}
+  ): Promise<PushOutcome> {
     const host = this.host;
     if (!host.trusted()) {
       return { kind: "refused", reason: RESTRICTED_PUSH };
@@ -446,6 +456,14 @@ export class PushFlow {
       };
     }
 
+    if (meant !== undefined && host.activeSystemKey() !== meant) {
+      return {
+        kind: "refused",
+        reason:
+          `The active system changed while the push of ${className} was waiting - nothing was ` +
+          "pushed. Push again to send the class to the system that is active now.",
+      };
+    }
     const picked = await host.system(caller);
     if (!picked) {
       return { kind: "declined", reason: "No system was chosen - nothing was pushed.", silent: true };

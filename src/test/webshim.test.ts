@@ -476,6 +476,10 @@ export const load = (file: string, files: Record<string, string>) =>
     assert.equal(config.rules["icon-too-new"], "hint");
     assert.equal(config.rules["chain-house-layout"], "warning", "the preset's");
 
+    // a workspace mounted at the root: nothing is left of the directory
+    const root = { "/abap2ui5lint.jsonc": '{ "extends": "./base.jsonc" }', "/base.jsonc": '{ "ui5": "1.96" }' };
+    assert.equal((await load("/abap2ui5lint.jsonc", root)).minUi5, "1.96");
+
     // a base that went away is the error CI reports, not the last one seen
     delete files["/repo/base.jsonc"];
     await assert.rejects(load(app, files), /'extends' names \.\.\/base\.jsonc, which does not exist/);

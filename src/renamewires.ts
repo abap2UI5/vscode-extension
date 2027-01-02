@@ -142,12 +142,24 @@ class Lexed {
           }
           return [];
         }
-        const inBlock = depth > 0;
-        for (const edge of code.matchAll(/\b(BEGIN|END)\s+OF\b/gi)) {
-          depth = Math.max(0, depth + (edge[1].toUpperCase() === "BEGIN" ? 1 : -1));
-        }
-        const declared = declaredNames(statement.text);
-        return inBlock ? declared.map((name) => ({ ...name, component: true })) : declared;
+        const edges = [...code.matchAll(/\b(BEGIN|END)\s+OF\b/gi)];
+        // `END OF ms_a, mv_x TYPE string.` leaves the block midway, so the
+        // nesting is asked per name. The structure's own name stands behind
+        // its `BEGIN OF`, which is not a level above it.
+        const before = depth;
+        let passed = 0;
+        const pass = (upTo: number): void => {
+          for (; passed < edges.length && edges[passed].index < upTo; passed++) {
+            depth = Math.max(0, depth + (edges[passed][1].toUpperCase() === "BEGIN" ? 1 : -1));
+          }
+        };
+        const declared = declaredNames(statement.text).map((name) => {
+          pass(name.at);
+          const opens = /\bBEGIN\s+OF\s+(?:(?:ENUM|MESH)\s+)?$/i.test(code.slice(0, name.at));
+          return before > 0 && depth - (opens ? 1 : 0) > 0 ? { ...name, component: true } : name;
+        });
+        pass(Infinity);
+        return declared;
       });
     }
     return this.names[index];
@@ -283,8 +295,10 @@ function idLiteralScan(source: string, includeEmpty: boolean): IdLiteral[] {
     // A bracket closed on the way: the id was no literal (`( mv_id )
     // ( \`setBusy\` )` - the method is not it), or the marker is an event
     // named like an action (`_event( \`SET_FOCUS\` )`) and the literal
-    // belongs to whatever the chain writes next.
-    if (!declaring && blanked.slice(at, literal.start).includes(")")) {
+    // belongs to whatever the chain writes next. Not so in front of a THEN:
+    // `by_id = COND #( WHEN a( ) = 1 THEN \`id\` )`.
+    const way = blanked.slice(at, literal.start).split(/\b(?:THEN|ELSE)\b/i).pop() ?? "";
+    if (!declaring && way.includes(")")) {
       continue;
     }
     // An EMPTY literal is nobody's id, so the readers skip it - but it is
@@ -480,6 +494,9 @@ function ownMember(code: string, at: number, ownClasses: Set<string>): boolean {
 const BEHIND_TYPE =
   /\bTYPE\s+(?:(?:STANDARD|SORTED|HASHED|INDEX|ANY)\s+)?(?:(?:TABLE|RANGE|LINE)\s+OF\s+)?(?:REF\s+TO\s+)?$/i;
 
+/** `MESSAGE … TYPE mv_type`, `DESCRIBE FIELD a TYPE mv_kind` - a variable. */
+const TYPE_IS_A_VALUE = /^\s*(?:(?:MESSAGE|DESCRIBE)\b|RAISE\b[\s\S]*\bMESSAGE\b)/i;
+
 /** `CONV matnr( … )` - the type of a constructor expression. */
 const BEHIND_CONSTRUCTOR =
   /\b(?:CONV|VALUE|NEW|CAST|EXACT|CORRESPONDING|COND|SWITCH|REDUCE|FILTER)\s+$/i;
@@ -551,7 +568,7 @@ function otherName(lexed: Lexed, code: string, at: number, end: number): boolean
   const statement = lexed.statements[index];
   const before = code.slice(statement.start, at);
   const after = code.slice(end, statement.start + statement.text.length);
-  if (BEHIND_TYPE.test(before) || (after[0] === "(" && BEHIND_CONSTRUCTOR.test(before))) {
+  if ((BEHIND_TYPE.test(before) && !TYPE_IS_A_VALUE.test(before)) || (after[0] === "(" && BEHIND_CONSTRUCTOR.test(before))) {
     return true;
   }
   if (/(?:->|=>)\s*$/.test(before)) {
@@ -568,8 +585,15 @@ function otherName(lexed: Lexed, code: string, at: number, end: number): boolean
     return true;
   }
   const open = openBracket(before);
-  if (open >= 0 && (keyword !== "SELECT" || before[open - 1] === "@")) {
-    return false;
+  if (open >= 0) {
+    if (keyword !== "SELECT" || (/(?:^|[^\w(])\($/.test(before) && after[0] === ")")) {
+      return false; // `FROM (mv_table)` is a variable with the name in it
+    }
+    for (let at = open; at >= 0; at = openBracket(before.slice(0, at))) {
+      if (before[at - 1] === "@") {
+        return false; // a host expression, however deep inside
+      }
+    }
   }
   switch (keyword) {
     case "SORT":
@@ -582,7 +606,7 @@ function otherName(lexed: Lexed, code: string, at: number, end: number): boolean
     case "DELETE":
     case "MODIFY":
       return (
-        /\b(?:COMPARING|TRANSPORTING)\b/i.test(before) ||
+        /\b(?:COMPARING|TRANSPORTING)\b(?![\s\S]*\b(?:WHERE|KEY)\b)/i.test(before) ||
         (/\b(?:WHERE|KEY)\b/i.test(before) && !/@\s*$/.test(before) && COMPARED.test(after))
       );
   }
@@ -601,17 +625,29 @@ function shadowedRanges(lexed: Lexed, name: string): Array<[number, number]> {
     "i"
   );
   const inline = new RegExp(String.raw`\b(?:DATA|FINAL)\(\s*${word}\s*\)`, "i");
+  // per class: another class of the file may have a method of the same name.
+  // A redefinition repeats no signature, so it takes any class's.
   const withParameter = new Set<string>();
+  const redefined = new Set<string>();
+  let owner = "";
   const out: Array<[number, number]> = [];
   let method: { start: number; shadowed: boolean } | undefined;
   lexed.statements.forEach((statement, index) => {
     const code = lexed.blanked.slice(statement.start, statement.start + statement.text.length);
+    const opened = /^\s*(?:CLASS|INTERFACE)\s+([\w~/]+)/i.exec(code);
+    if (opened) {
+      owner = opened[1].toUpperCase();
+      return;
+    }
     const signature = /^\s*(?:CLASS-)?METHODS\b\s*:?([\s\S]*)$/i.exec(code);
     if (signature) {
       for (const entry of signature[1].split(",")) {
         const own = /^\s*([\w~/]+)/.exec(entry);
         if (own && parameter.test(entry.slice(own[0].length))) {
+          withParameter.add(`${owner} ${own[1].toUpperCase()}`);
           withParameter.add(own[1].toUpperCase());
+        } else if (own && /\bREDEFINITION\b/i.test(entry)) {
+          redefined.add(`${owner} ${own[1].toUpperCase()}`);
         }
       }
       return;
@@ -620,7 +656,10 @@ function shadowedRanges(lexed: Lexed, name: string): Array<[number, number]> {
     if (opening) {
       method = {
         start: statement.start,
-        shadowed: withParameter.has(opening[1].toUpperCase()),
+        shadowed:
+          withParameter.has(`${owner} ${opening[1].toUpperCase()}`) ||
+          (redefined.has(`${owner} ${opening[1].toUpperCase()}`) &&
+            withParameter.has(opening[1].toUpperCase())),
       };
     } else if (method && /^\s*ENDMETHOD\b/i.test(code)) {
       if (method.shadowed) {

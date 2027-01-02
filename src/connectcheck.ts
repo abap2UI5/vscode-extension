@@ -15,7 +15,7 @@
 
 import { URL } from "url";
 import { shortUrl } from "./urls";
-import { isClientCertificateRefusal } from "./clientcert";
+import { isBareHandshakeFailure, isClientCertificateRefusal } from "./clientcert";
 
 /** One probe of the check: what was looked at, what was found, what fixes it. */
 export interface CheckStep {
@@ -110,6 +110,20 @@ export function describeConnectFailure(failure: {
   const label = "Host reachable";
   const code = failure.code ?? "";
   const message = failure.message || "connection failed";
+  if (failure.auth !== "certificate" && isBareHandshakeFailure(code, message)) {
+    return {
+      label: "Client certificate",
+      ok: false,
+      detail:
+        "the system refused the TLS handshake - it requires a client certificate, " +
+        "or has no TLS cipher in common with VS Code",
+      fix:
+        'If the system logs on with client certificates, set "auth": "certificate" in ' +
+        'its abap2ui5.systems entry and choose one with "abap2UI5: Choose Client ' +
+        'Certificate". Otherwise enable current ciphers on the system (profile ' +
+        "parameter ssl/ciphersuites).",
+    };
+  }
   if (isClientCertificateRefusal(code, message)) {
     return {
       label: "Client certificate",

@@ -98,6 +98,12 @@ export function nearestConfig(
   return best;
 }
 
+/** The path of `name` beside the file `file` - at the root of a mount too,
+ *  where `dirOf` has nothing left and the result would be relative. */
+export function besideFile(file: string, name: string): string {
+  return joinPath(dirOf(file) || (file.startsWith("/") ? "/" : ""), name);
+}
+
 /** A validated config, plus the one key `parseConfig` keeps that `loadConfig`
  *  resolves away: `extends`. */
 export type ParsedLintConfig = LintConfig & { extends?: string };
@@ -155,7 +161,7 @@ export async function loadConfigChain(
     } catch {
       base = undefined; // `loadConfig` says what is wrong with it
     }
-    current = base ? joinPath(dirOf(current), base) : undefined;
+    current = base ? besideFile(current, base) : undefined;
   }
   return loadConfig(file);
 }
@@ -289,7 +295,7 @@ export function optionsFromConfig(
      * nobody else's business.
      */
     rules: mergeRules(settings.rules, raw.rules),
-    baseline: baseline ? joinPath(dirOf(configFile), baseline) : undefined,
+    baseline: baseline ? besideFile(configFile, baseline) : undefined,
     configFile,
     // `render: false` switches CI's render gate off - the editor's must not
     // announce a pass for a gate the repository does not run

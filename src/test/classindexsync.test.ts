@@ -346,6 +346,30 @@ test("a class the linter's builder throws over is left out, not the end of the s
   assert.deepEqual(names(h.sync.index()), [], "the class that now throws is out");
 });
 
+test("a class the linter throws over while reading the others still ends the first scan", async () => {
+  // a workspace check waits for the index (`untilReady`): with the throw on
+  // the way to `onChange` it waited forever
+  const h = harness(
+    { "file:///a": `${cls("zcl_a")}* TYPE REF TO zcl_b`, "file:///b": cls("zcl_b") },
+    {
+      indexOf: (sources) => {
+        if (sources.length > 1) {
+          throw new Error("boom");
+        }
+        return factsOnly(sources);
+      },
+    }
+  );
+  try {
+    h.sync.index();
+  } catch {
+    // its callers answer for it
+  }
+  await settle();
+  assert.equal(h.sync.isReady, true);
+  assert.equal(h.changes.length, 1);
+});
+
 test("what the files read of each other is computed in slices too, not in one go at the end", async () => {
   // the `classIndexOf` calls with stubs beside the file are the reads; the
   // most of them between two turns is how long the host is held

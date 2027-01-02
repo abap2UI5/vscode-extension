@@ -763,7 +763,7 @@
         },
         {
           "command": "abap2ui5.activate",
-          "when": "resourceLangId == abap && !isWeb && (resourceScheme == adt || resourceScheme == file && resourceFilename =~ /\\.clas\\.(locals_def\\.|locals_imp\\.|testclasses\\.)?abap$/i)",
+          "when": "resourceLangId == abap && !isWeb && (resourceScheme == adt || resourceScheme =~ /^(file|vscode-remote)$/ && resourceFilename =~ /\\.clas\\.(locals_def\\.|locals_imp\\.|testclasses\\.)?abap$/i)",
           "group": "navigation@2"
         },
         {
@@ -872,7 +872,7 @@
         {
           "command": "abap2ui5.activate",
           "group": "1_run@2",
-          "when": "resourceLangId == abap && !isWeb && (resourceScheme == adt || resourceScheme == file && resourceFilename =~ /\\.clas\\.(locals_def\\.|locals_imp\\.|testclasses\\.)?abap$/i)"
+          "when": "!isWeb && resourceLangId == abap"
         },
         {
           "command": "abap2ui5.debugLocalApp",
@@ -966,7 +966,7 @@
         "command": "abap2ui5.activate",
         "key": "ctrl+f3",
         "mac": "cmd+f3",
-        "when": "editorTextFocus && editorLangId == abap && !isWeb && (resourceScheme == adt || resourceScheme == file && resourceFilename =~ /\\.clas\\.(locals_def\\.|locals_imp\\.|testclasses\\.)?abap$/i)"
+        "when": "editorTextFocus && editorLangId == abap && !isWeb && (resourceScheme == adt || resourceScheme =~ /^(file|vscode-remote)$/ && resourceFilename =~ /\\.clas\\.(locals_def\\.|locals_imp\\.|testclasses\\.)?abap$/i)"
       }
     ],
     "viewsContainers": {

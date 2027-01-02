@@ -194,6 +194,9 @@ export class ClassIndexStore {
       if (n++ === limit) {
         return true;
       }
+      // computed against the classes of this moment: the next `index( )` has
+      // to compare every file, not trust the set of the last merge
+      this.known = new Set();
       this.readAgainst(entry, known);
     }
     return false;
