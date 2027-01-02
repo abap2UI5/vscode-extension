@@ -109,7 +109,7 @@ export function describeConnectFailure(failure: {
 }): CheckStep {
   const label = "Host reachable";
   const code = failure.code ?? "";
-  const message = failure.message ?? "connection failed";
+  const message = failure.message || "connection failed";
   if (isClientCertificateRefusal(code, message)) {
     return {
       label: "Client certificate",
@@ -178,7 +178,47 @@ export function describeConnectFailure(failure: {
         "changed it, something sits between this machine and the system.",
     };
   }
-  if (/^(CERT_|ERR_TLS_|DEPTH_ZERO|SELF_SIGNED|UNABLE_TO_|ERR_SSL)/.test(code) ||
+  // A handshake that failed before any certificate was looked at. Node's code
+  // is `EPROTO` or `ERR_SSL_<reason>` depending on when the failure surfaced;
+  // as a "rejected certificate" it came with the advice to trust one.
+  if (
+    (code === "EPROTO" || code.startsWith("ERR_SSL_")) &&
+    /(unsupported|alert)[ _]protocol|protocol[ _]version/i.test(`${code} ${message}`)
+  ) {
+    return {
+      label,
+      ok: false,
+      detail: "the system and VS Code have no TLS version in common",
+      fix:
+        "VS Code needs TLS 1.2 or later. Enable it on the system (profile " +
+        "parameter ssl/ciphersuites, with a current CommonCryptoLib), or use " +
+        "the http:// port in the launch URL if the system offers one.",
+    };
+  }
+  if (code === "EPROTO" || code.startsWith("ERR_SSL_")) {
+    return {
+      label,
+      ok: false,
+      detail:
+        "the port does not speak the expected protocol" +
+        (code === "EPROTO" ? "" : ` (${code})`),
+      fix:
+        "https:// against a plain-HTTP port fails like this (and the other " +
+        "way round) - check that scheme and port belong together.",
+    };
+  }
+  if (code === "ECONNRESET") {
+    return {
+      label,
+      ok: false,
+      detail: `the system closed the connection without an answer (${message})`,
+      fix:
+        "http:// against an HTTPS port fails like this - check that scheme " +
+        "and port of the launch URL belong together. If they do, a firewall " +
+        "or a proxy in between is cutting the connection.",
+    };
+  }
+  if (/^(CERT_|ERR_TLS_|DEPTH_ZERO|SELF_SIGNED|UNABLE_TO_)/.test(code) ||
     code === "HOSTNAME_MISMATCH"
   ) {
     return {
@@ -195,16 +235,6 @@ export function describeConnectFailure(failure: {
         "a valid certificate, fix the trust chain instead. " +
         "abap2ui5.allowUnauthorizedCerts accepts every certificate of every " +
         "system, unasked.",
-    };
-  }
-  if (code === "EPROTO") {
-    return {
-      label,
-      ok: false,
-      detail: "the port does not speak the expected protocol",
-      fix:
-        "https:// against a plain-HTTP port fails like this (and the other " +
-        "way round) - check that scheme and port belong together.",
     };
   }
   return {
