@@ -347,6 +347,46 @@ test("an aggregation bound via client->_bind( ) still names its path", () => {
   assert.deepEqual(context?.aggregations, ["/MT_TRAVELS"]);
 });
 
+test("an aggregation bound in any spelling the corpus uses names its path", () => {
+  const rowsOf = (items: string) =>
+    bindingAt(
+      HEAD +
+        `    )->ele( \`List\` )->a( n = \`items\` v = ${items}\n` +
+        "    )->tag( `Text` )->a( n = `text` v = `{‸` )"
+    )?.aggregations;
+  for (const items of [
+    "client->_bind( val = travels omit_initial = abap_true )",
+    "client->_bind( val = travels omit_initial_paths = VALUE #( ( `A` ) ) )",
+    "me->client->_bind( me->travels )",
+    "mo_client->_bind( travels )",
+    "|{ client->_bind( travels ) }|",
+    "|\\{/TRAVELS\\}|",
+    "|\\{path: '/TRAVELS'\\}|",
+    "|\\{path: '{ client->_bind_path( travels ) }', templateShareable: false\\}|",
+    "`{path:'` && client->_bind( val = travels path = abap_true ) && `', sorter: {path: 'X'} }`",
+  ]) {
+    assert.deepEqual(rowsOf(items), ["/TRAVELS"], items);
+  }
+});
+
+test("an aggregation whose path cannot be read still hands a row down", () => {
+  // the inner list's rows are unknown - not those of the list around it
+  const nested = (items: string) =>
+    bindingAt(
+      HEAD +
+        "    )->ele( `List` )->a( n = `items` v = `{/TRAVELS}`\n" +
+        `    )->ele( \`List\` )->a( n = \`items\` v = ${items}\n` +
+        "    )->tag( `Text` )->a( n = `text` v = `{‸` )"
+    )?.aggregations;
+  assert.deepEqual(nested("lv_items"), ["/TRAVELS", "?"]);
+  assert.deepEqual(
+    nested("client->_bind( val = travels custom_mapper = lo_mapper )"),
+    ["/TRAVELS", "?"]
+  );
+  // a named model's rows leave the default model's context alone
+  assert.deepEqual(nested("`{other>/ROWS}`"), ["/TRAVELS"]);
+});
+
 test("a structure component bound via _bind flattens like the framework does", () => {
   const context = bindingAt(
     HEAD +

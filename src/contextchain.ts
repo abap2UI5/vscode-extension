@@ -383,19 +383,111 @@ function boundPathOf(value: string): string | undefined {
   return plain ? plain[1] : undefined;
 }
 
-/** The path a `v = client->_bind( x )` argument addresses - the idiomatic
- *  way an aggregation is bound. The framework derives the client path from
- *  the ABAP name itself: `me->` drops away, `-` becomes `/`, upper-cased,
- *  with a leading `/` (the same rule the linter's reconstruction applies). */
-function bindCallPathOf(args: string): string | undefined {
-  const m =
-    /\bv\s*=\s*client->_bind(?:_edit)?\(\s*(?:val\s*=\s*)?((?:me->)?\w+(?:-\w+)*)\s*(?:path\s*=\s*abap_\w+\s*)?\)/i.exec(
-      args
-    );
-  if (!m) {
+/** What the client's binding calls may be handed beside `val` without changing
+ *  the path - the list the linter's reconstruction keeps. `tab`, a mapper or a
+ *  filter address something else. */
+const PATH_NEUTRAL_ARGUMENTS = [
+  "val",
+  "path",
+  "view",
+  "json",
+  "omit_initial",
+  "omit_initial_paths",
+];
+
+const BIND_CALL = "(?:me->)?\\w*client->_bind(?:_edit|_path)?\\(";
+
+/** A binding call at the start of the value, alone or as all a template
+ *  embeds there. */
+const BIND_VALUE = new RegExp(`^(?:\\|\\{\\s*)?${BIND_CALL}`, "i");
+
+/** The `path:` of a complex binding, whatever the value is composed of: the
+ *  path itself, or the binding call spliced in for it. */
+const COMPOSED_PATH = new RegExp(
+  "\\bpath\\s*:\\s*['\"](?:(\\/?[A-Za-z_][\\w/]*)['\"]|" +
+    "(?:\\{\\s*|[`|]\\s*&&\\s*)" +
+    BIND_CALL +
+    ")",
+  "i"
+);
+
+/** The path of the binding call whose argument list starts at `from`. The
+ *  framework derives the client path from the ABAP name itself: `me->` drops
+ *  away, `-` becomes `/`, upper-cased, with a leading `/` (the same rule the
+ *  linter's reconstruction applies). */
+function bindCallPath(text: string, from: number): string | undefined {
+  const code = blankNonCode(text.slice(from));
+  let depth = 1;
+  let own = ""; // the call's own arguments, nested parentheses left out
+  for (let i = 0; i < code.length && depth > 0; i++) {
+    if (code[i] === "(") {
+      depth++;
+    } else if (code[i] === ")") {
+      depth--;
+    } else if (depth === 1) {
+      own += code[i];
+    }
+  }
+  for (const named of own.matchAll(/(\w+)\s*=(?!>)/g)) {
+    if (!PATH_NEUTRAL_ARGUMENTS.includes(named[1].toLowerCase())) {
+      return undefined;
+    }
+  }
+  const val =
+    /(?:^\s*|\bval\s*=\s*)((?:me->)?\w+(?:-\w+)*)(?![\w-])\s*(?:$|\w+\s*=)/i.exec(own);
+  return val
+    ? "/" + val[1].replace(/^me->/i, "").replace(/-/g, "/").toUpperCase()
+    : undefined;
+}
+
+/** What {@link boundAggregationPath} answers for a binding it cannot follow.
+ *  No model has a field of that name, so the row comes out unknown - leaving
+ *  the level out instead had its children resolved against the row of the
+ *  aggregation AROUND it, or told that none is in effect. */
+const UNKNOWN_PATH = "?";
+
+/**
+ * The path an aggregation's `a( n = … v = … )` binds, in the spellings the
+ * corpus uses:
+ *
+ *     v = `{/TRAVELS}`                     and `{path: '/TRAVELS', …}`
+ *     v = client->_bind( travels )         and with omit_initial = …
+ *     v = `{path:'` && client->_bind( val = travels path = abap_true ) && `', …}`
+ *     v = |\\{path: '{ client->_bind_path( travels ) }', …\\}|
+ *
+ * Undefined when nothing is bound here, or only a named model's rows - those
+ * leave the default model's context as it is.
+ */
+function boundAggregationPath(args: string): string | undefined {
+  const at = /\bv\s*=\s*/i.exec(args);
+  if (!at) {
     return undefined;
   }
-  return "/" + m[1].replace(/^me->/i, "").replace(/-/g, "/").toUpperCase();
+  const text = args.slice(at.index + at[0].length);
+  const literal = argLiteral(args, "v");
+  const plain = literal ? boundPathOf(literal) : undefined;
+  if (plain) {
+    return plain;
+  }
+  const direct = BIND_VALUE.exec(text);
+  if (direct) {
+    return bindCallPath(text, direct[0].length) ?? UNKNOWN_PATH;
+  }
+  const composed = COMPOSED_PATH.exec(text);
+  if (composed) {
+    return (
+      composed[1] ??
+      bindCallPath(text, composed.index + composed[0].length) ??
+      UNKNOWN_PATH
+    );
+  }
+  const template = /^\|\\\{\s*(\/?[A-Za-z_][\w/]*)\s*\\\}\|/.exec(text);
+  if (template) {
+    return template[1];
+  }
+  return /^[`'|]\\?\{[^}]*>/.test(text) || /^(?:``|'')/.test(text)
+    ? undefined
+    : UNKNOWN_PATH;
 }
 
 /** The calls that end one control's attribute run - the builder's structure,
@@ -491,8 +583,7 @@ export function abapBindingContextAt(
       if (!member || !isAggregation(control, member)) {
         continue;
       }
-      const value = argLiteral(args, "v");
-      const path = value ? boundPathOf(value) : bindCallPathOf(args);
+      const path = boundAggregationPath(args);
       if (path) {
         aggregations.push(path);
         break;
