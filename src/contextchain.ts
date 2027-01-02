@@ -958,6 +958,40 @@ export function controlCallAt(
 // The write position
 // ---------------------------------------------------------------------------
 
+/**
+ * The `a( )` whose value is the conditional expression the literal at
+ * `literalAt` is a RESULT of: `v = COND #( WHEN … THEN \`Error\` ELSE
+ * \`None\` )`, `SWITCH` alike and nested ones too. Each result is written
+ * into the attribute like a literal standing there alone; a literal of the
+ * condition (`WHEN lv = \`X\``) is not.
+ */
+function conditionalOwner(
+  source: string,
+  stack: Call[],
+  literalAt: number
+): Call | undefined {
+  const code = blankNonCode(source);
+  let at = literalAt;
+  for (let i = stack.length - 1; i > 0; i--) {
+    const call = stack[i];
+    const head = /\b(?:COND|SWITCH)\s+(?:#|[\w~/-]+)$/i.exec(
+      code.slice(Math.max(0, call.open - 100), call.open)
+    );
+    if (!head || !/\b(?:THEN|ELSE)\s*$/i.test(code.slice(call.open + 1, at))) {
+      return undefined;
+    }
+    at = call.open - head[0].length;
+    const outer = stack[i - 1];
+    if (outer.name.toLowerCase() === "a") {
+      // the expression is the value itself, not a part of one
+      return /\bv\s*=\s*$/i.test(code.slice(outer.open + 1, at))
+        ? outer
+        : undefined;
+    }
+  }
+  return undefined;
+}
+
 /** The write position at `offset` in an ABAP source, or undefined when the
  *  cursor is not in a place the view metadata has anything to say about. */
 export function abapContextAt(
@@ -965,12 +999,16 @@ export function abapContextAt(
   offset: number
 ): WriteContext | undefined {
   const { stack, calls, literal } = scanAbap(source, offset);
-  const call = stack[stack.length - 1];
-  if (!literal || !call) {
+  const innermost = stack[stack.length - 1];
+  if (!literal || !innermost) {
     return undefined;
   }
+  const conditional = conditionalOwner(source, stack, literal.start - 1);
+  const call = conditional ?? innermost;
   const name = call.name.toLowerCase();
-  const arg = argNameBefore(source, call.open + 1, literal.start - 1);
+  const arg = conditional
+    ? "v"
+    : argNameBefore(source, call.open + 1, literal.start - 1);
   const ns = abapNsMap(source);
   const span = { prefix: source.slice(literal.start, offset), ...literal };
 

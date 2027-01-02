@@ -90,6 +90,26 @@ test("a value knows both the control and the member it belongs to", () => {
   assert.equal(context?.member, "type");
 });
 
+test("a result of COND / SWITCH is a value position, its condition is not", () => {
+  const valueAt = (value: string) => {
+    const context = abapAt(
+      HEAD + "    )->tag( `Button` )->a( n = `type` v = " + value + " )."
+    );
+    return context && [context.kind, context.control, context.member, context.prefix];
+  };
+  const type = (prefix: string) => ["value", "sap.m.Button", "type", prefix];
+  assert.deepEqual(valueAt("COND #( WHEN a = b THEN `Em‸` ELSE `Default` )"), type("Em"));
+  assert.deepEqual(valueAt("COND string( WHEN a = `x` THEN `Default` ELSE `‸` )"), type(""));
+  assert.deepEqual(valueAt("SWITCH #( lv WHEN `x`\n THEN `‸` )"), type(""));
+  assert.deepEqual(
+    valueAt("COND #( WHEN a = b THEN COND #( WHEN c = d THEN `‸` ) )"),
+    type("")
+  );
+  assert.equal(valueAt("COND #( WHEN a = `‸` THEN `Default` )"), undefined);
+  assert.equal(valueAt("lv && COND #( WHEN a = b THEN `‸` )"), undefined);
+  assert.equal(valueAt("lo->get( `‸` )"), undefined);
+});
+
 test("an a( ) after end( ) belongs to the closed container, not the last tag", () => {
   // the builder (and the linter's reconstruction) pops on end( ): what
   // follows is an attribute of the container - reading it lexically offered
