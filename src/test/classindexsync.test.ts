@@ -253,6 +253,41 @@ test("a file created during the first scan is in the index once the scan is thro
   assert.equal(h.sync.index()?.get("zcl_b")?.superclass, null, "the disk's text stays");
 });
 
+test("a class opened, saved or closed while the scan runs keeps its editor's state", async () => {
+  // a window restoring its tabs opens system classes one by one, and the first
+  // one starts the scan: the scan ended with retain( ) over what it had seen
+  // when it began, so the later ones were dropped until they were saved
+  const files: Record<string, string> = { "file:///a": cls("zcl_a") };
+  for (let i = 0; i < SCAN_SLICE; i++) {
+    files[`file:///f${i}`] = cls(`zcl_f${i}`);
+  }
+  const yielded = deferred<void>();
+  const h = harness(files, { yieldTurn: () => yielded.promise });
+  h.editors.set("adt:///gone", cls("zcl_gone"));
+  h.sync.index(); // starts the scan, which stops at its first slice
+  await settle();
+  h.sync.opened("adt:///b", cls("zcl_b"));
+  h.sync.saved("file:///a", cls("zcl_a", "INHERITING FROM zcl_b"));
+  h.sync.closed("adt:///gone");
+  yielded.resolve();
+  await settle();
+  const index = h.sync.index();
+  assert.ok(index, "the scan is through");
+  assert.ok(index.has("zcl_b"), "the class opened meanwhile was dropped");
+  assert.equal(index.has("zcl_gone"), false, "the class closed meanwhile came back");
+  assert.equal(index.get("zcl_a")?.superclass, "zcl_b");
+});
+
+test("a save during the scan is not overwritten by what the scan had read", async () => {
+  const h = harness({ "file:///a": cls("zcl_a") });
+  const held = h.hold();
+  h.sync.index();
+  h.sync.saved("file:///a", cls("zcl_a", "INHERITING FROM zcl_b")); // the scan read the old text
+  held.resolve();
+  await settle();
+  assert.equal(h.sync.index()?.get("zcl_a")?.superclass, "zcl_b");
+});
+
 test("a workspace that cannot be read still ends the wait - with what it had", async () => {
   const h = harness({ "file:///a": cls("zcl_a") });
   h.failNextScan();

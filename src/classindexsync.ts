@@ -61,6 +61,12 @@ export class ClassIndexSync {
   private rescan = false;
   /** File events that arrived during a scan - replayed after it. */
   private readonly afterScan = new Set<string>();
+  /** What the editor said while a scan ran - applied over the scan's result.
+   *  The scan puts what it read when it BEGAN and ends with `retain( )` over
+   *  that list: a system class opened meanwhile was dropped (a window
+   *  restoring its tabs opens them while the first one's scan runs), a closed
+   *  one came back, and a save was overwritten with the text before it. */
+  private readonly duringScan = new Map<string, { saved?: string; open?: string }>();
   private started = false;
   private ready = false;
   private disposed = false;
@@ -144,6 +150,9 @@ export class ClassIndexSync {
     if (!this.started || this.disposed) {
       return;
     }
+    if (this.scanning) {
+      this.duringScan.set(key, { saved: text, open: text });
+    }
     this.put(key, text);
     this.settle();
   }
@@ -154,6 +163,9 @@ export class ClassIndexSync {
     if (!this.started || this.disposed || this.onDisk.has(key)) {
       return;
     }
+    if (this.scanning) {
+      this.duringScan.set(key, { saved: this.duringScan.get(key)?.saved, open: text });
+    }
     this.put(key, text);
     this.settle();
   }
@@ -162,6 +174,9 @@ export class ClassIndexSync {
   closed(key: string): void {
     if (!this.started || this.disposed || this.onDisk.has(key)) {
       return;
+    }
+    if (this.scanning) {
+      this.duringScan.set(key, { saved: this.duringScan.get(key)?.saved });
     }
     this.store.delete(key);
     this.settle();
@@ -195,6 +210,7 @@ export class ClassIndexSync {
     }
     const run = this.scanOnce().finally(() => {
       this.scanning = undefined;
+      this.duringScan.clear();
       if (this.disposed) {
         this.afterScan.clear();
         return;
@@ -242,6 +258,15 @@ export class ClassIndexSync {
       }
     }
     this.store.retain(seen);
+    for (const [key, { saved, open }] of this.duringScan) {
+      // a file the scan found is the disk's business: only a save moved it
+      const text = this.onDisk.has(key) ? saved ?? null : open;
+      if (text === undefined) {
+        this.store.delete(key);
+      } else if (text !== null) {
+        this.put(key, text);
+      }
+    }
     this.finishFirstScan();
     this.settle();
   }
