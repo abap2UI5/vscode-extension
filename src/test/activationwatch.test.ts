@@ -168,6 +168,54 @@ test("a 401 does not latch, a 403 does", async () => {
   );
 });
 
+/*
+ * 404 is about the CLASS: a new app shown before it exists on the system. It
+ * used to be remembered as "no ADT on this system", which switched the
+ * reload off for every class there until the window was reloaded.
+ */
+test("a 404 ends this watch only - the next save asks again", async () => {
+  const h = harness([
+    new AdtStatusError(404),
+    { version: "inactive" },
+    { version: "active" },
+  ]);
+  h.watch.start();
+  await until(() => h.logs.some((l) => l.includes("404")));
+  await sleep(20);
+  assert.equal(h.source.calls, 1, "the class is not polled for until it exists");
+  h.watch.start();
+  await until(() => h.reloads.length > 0);
+  h.watch.dispose();
+  assert.deepEqual(h.reloads, ["Reloaded after activation"]);
+});
+
+test("a refusal that lands after a system switch is not the new system's", async () => {
+  let refuse: (err: Error) => void = () => undefined;
+  const logs: string[] = [];
+  let calls = 0;
+  const source = {
+    isRunning: true,
+    systemOrigin: "https://sys-a:44300",
+    fetchClassState: () => {
+      calls++;
+      return new Promise<AdtClassState>((_resolve, reject) => (refuse = reject));
+    },
+  };
+  const watch = new ActivationWatch(
+    { source, current: () => ({ className: "ZCL_APP" }), log: (m) => logs.push(m), reload: () => undefined },
+    TIMING
+  );
+  watch.start();
+  await until(() => calls === 1);
+  source.systemOrigin = "https://sys-b:44300";
+  refuse(new AdtStatusError(403));
+  await sleep(10);
+  watch.start();
+  await until(() => calls === 2);
+  watch.dispose();
+  assert.equal(calls, 2, logs.join("\n"));
+});
+
 test("a network error is retried, not fatal", async () => {
   const h = harness([
     new Error("socket hang up"),
