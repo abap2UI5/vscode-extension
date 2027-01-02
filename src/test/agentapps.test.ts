@@ -708,6 +708,25 @@ test("a `row` that is no row index is refused before the question, not read as r
   assert.deepEqual(sys.sent[1].S_FRONT.T_EVENT_ARG, ["B"]);
 });
 
+test("an argument the acting tools do not have is refused, not dropped", async () => {
+  const sys = orderSystem();
+  const h = harness({ request: sys.request });
+  const start = await h.call("app_start", { app: "zcl_orders", value: { AMOUNT: "6" } });
+  assert.equal(start.isError, true);
+  assert.match(textOf(start), /app_start has no argument 'value' - it takes app, values,/);
+  assert.equal(sys.sent.length, 0);
+  const snap = snapOf(await h.call("app_start", { app: "zcl_orders" }));
+  const act = await h.call("app_act", {
+    session: snap.session,
+    event: "DELETE",
+    value: { "/AMOUNT": "6" },
+  });
+  assert.equal(act.isError, true);
+  assert.match(textOf(act), /app_act has no argument 'value' - it takes session, values,/);
+  assert.equal(h.asked.length, 1);
+  assert.equal(sys.sent.length, 1);
+});
+
 test("the acting tools tell the agent that the user is asked, and what a refusal means", () => {
   const h = harness();
   for (const name of ["app_start", "app_act"]) {

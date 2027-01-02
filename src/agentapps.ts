@@ -1078,7 +1078,29 @@ export function createAgentAppTools(deps: AgentAppsDeps): McpTool[] {
     });
   };
 
-  return [
+  /**
+   * The refusal of an argument an acting tool does not declare, or
+   * undefined. Dropped without a word, `value` for `values` fired the event
+   * without the values - done, as far as the agent could tell.
+   */
+  const unknownArgument = (
+    tool: string,
+    args: Record<string, unknown>
+  ): McpToolResult | undefined => {
+    const schema = tools.find((t) => t.name === tool)?.inputSchema as
+      | { properties: Record<string, unknown> }
+      | undefined;
+    const known = Object.keys(schema?.properties ?? {});
+    const unknown = Object.keys(args).find((key) => !known.includes(key));
+    return unknown === undefined
+      ? undefined
+      : textResult(
+          `${tool} has no argument '${unknown}' - it takes ${known.join(", ")}. Nothing was sent.`,
+          true
+        );
+  };
+
+  const tools: McpTool[] = [
     {
       name: "app_list",
       description:
@@ -1174,6 +1196,10 @@ export function createAgentAppTools(deps: AgentAppsDeps): McpTool[] {
       handler: async (args) => {
         if (!deps.enabled()) {
           return disabled();
+        }
+        const unknown = unknownArgument("app_start", args);
+        if (unknown) {
+          return unknown;
         }
         const cls = classNameOf(args.app);
         const maxRows = boundedInt(args.max_rows, {
@@ -1315,6 +1341,10 @@ export function createAgentAppTools(deps: AgentAppsDeps): McpTool[] {
         if (args.window !== undefined && args.window !== null) {
           return textResult(WINDOW_REFUSAL, true);
         }
+        const unknown = unknownArgument("app_act", args);
+        if (unknown) {
+          return unknown;
+        }
         const maxRows = boundedInt(args.max_rows, {
           name: "max_rows",
           dflt: undefined,
@@ -1408,4 +1438,5 @@ export function createAgentAppTools(deps: AgentAppsDeps): McpTool[] {
       },
     },
   ];
+  return tools;
 }
