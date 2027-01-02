@@ -1,6 +1,6 @@
 import * as vscode from "vscode";
 import { CONFIG_SECTION } from "./settings";
-import { recheckSchedule } from "./checkschedule";
+import { PublishedFindings, recheckSchedule } from "./checkschedule";
 import { DataGate } from "./web/startup";
 import type { PropertyFinding } from "@abap2ui5/linter/properties";
 import { GateOptions, runGate, VIEW_XML_RE } from "./gate";
@@ -8,6 +8,7 @@ import { cliCollects, isAllClassesFile, isCheckableSource, mayBeCheckable } from
 import { preparedAbapOf } from "./language";
 import { onDidChangeClassIndex, registerClassIndex, workspaceClassIndex } from "./classindexfeed";
 import {
+  dropFindingsOnClose,
   showProblemsMessage,
   textSource,
   toDiagnostics,
@@ -376,9 +377,16 @@ async function sweepWorkspaceWeb(
           }
         }
         diagnostics.set(result.uri, [...result.diags, ...result.unread]);
+        if (result.version !== undefined) {
+          publishedFindings.published(result.uri.toString(), result.version);
+        }
         published.add(result.uri.toString());
         problems += result.diags.length;
       }
+      publishedFindings.sweptFiles(
+        [...published].filter((key) => known.has(key)),
+        !cancelled
+      );
       if (!cancelled) {
         /* What the sweep did not find is no longer a problem - a fixed or
          * deleted file must not keep its squiggles forever. Reconciled rather
@@ -473,6 +481,9 @@ function walkReaches(uri: vscode.Uri, opts: CheckOptions): boolean {
  *  back is one gate run, not two. */
 const memos = new Map<string, { version: number; findings: PropertyFinding[] }>();
 
+/** What closing a document may take away - see `PublishedFindings`. */
+const publishedFindings = new PublishedFindings();
+
 /** Opened by the web entry once its data reads are in (`src/web/startup.ts`):
  *  a gate run before them would memoise an empty icon registry in the
  *  linter for the session. Open from the start when nobody holds it. */
@@ -563,6 +574,7 @@ export function registerWebCheck(
     }
     const waived = applyBaselineFor(opts, doc, gate.findings);
     memos.set(doc.uri.toString(), { version: doc.version, findings: gate.findings });
+    publishedFindings.published(doc.uri.toString(), doc.version);
     if (gate.nothingChecked) {
       diagnostics.delete(doc.uri);
       if (announce) {
@@ -691,7 +703,8 @@ export function registerWebCheck(
         clearTimeout(pending);
       }
       timers.delete(key);
-      diagnostics.delete(doc.uri);
+      dropFindingsOnClose(doc, diagnostics, publishedFindings);
+      publishedFindings.forget(key);
       memos.delete(key);
     }),
 

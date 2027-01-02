@@ -61,6 +61,10 @@ export async function refreshSystemRelease(
   options: { force?: boolean } = {}
 ): Promise<void> {
   if (!options.force && readThisSession.has(origin)) {
+    // read already - but the status bar may have shown another system since
+    // (A, then B, then A again): it drops the release on a change of system,
+    // and nothing put it back
+    showSystemRelease(context, origin, cacheOf(context)[origin]?.release);
     return;
   }
   readThisSession.add(origin);
@@ -68,6 +72,13 @@ export async function refreshSystemRelease(
     (path, accept, opts) => proxy.fetchFromSystem(path, accept, opts),
     sapClient
   );
+  if (proxy.systemOrigin !== origin) {
+    // the proxy forwards to another system by now (a switch while the read
+    // was under way): the answer is not `origin`'s to keep
+    readThisSession.delete(origin);
+    log(`system-release: ${origin} is no longer the system the proxy serves - answer dropped`);
+    return;
+  }
   const before = cacheOf(context);
   const after = withAnswer(before, origin, answer, Date.now());
   if (answer.kind === "unknown") {

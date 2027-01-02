@@ -6,6 +6,7 @@ import { classNameOf } from "./abap";
 import { CONFIG_SECTION } from "./settings";
 import { SERVER_DIRS } from "./repolayout";
 import { proxiedUrl } from "./urls";
+import { hideSystemStatus } from "./ui5detect";
 import { FOCUS_BOUNCE_MS, PreviewSurface, Session } from "./session";
 import { postToShownApp, reloadShownApp, showInTab } from "./preview";
 import { AppTarget, staleMessage } from "./previewcore";
@@ -411,6 +412,7 @@ export function runLocal(
     }
     session.currentTarget = target;
     session.updateStatusItem();
+    hideSystemStatus();
     if (mode === "panel") {
       await provider.show(target);
     } else {

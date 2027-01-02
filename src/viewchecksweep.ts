@@ -3,6 +3,7 @@ import * as path from "path";
 import { checkSettings, checkTargetGeneration } from "./checktarget";
 import { CONFIG_SECTION } from "./settings";
 import type { UnreadSpot } from "./unread";
+import { RENDER_RULE } from "@abap2ui5/linter/findings";
 import { PropertyFinding } from "@abap2ui5/linter/properties";
 import { GateResult, runGate, VIEW_XML_RE } from "./gate";
 import { labelOf, noWorkspaceFolders } from "./abapsources";
@@ -27,7 +28,12 @@ import { sweepEntryOf, sweepInBatches, textFingerprint } from "./checkschedule";
 import { baselineWriteRefusal, rebuildBaseline } from "./baselinefile";
 import { applyBaselineTo, clearBaselineCache, resolveOptions } from "./lintconfig";
 import { baselineRootOfConfig, discoveryDirOf, isCheckable } from "./viewcheckoptions";
-import { dropCachesIfConfigChanged, sweepCache } from "./viewcheckcaches";
+import {
+  dropCachesIfConfigChanged,
+  keptRender,
+  publishedFindings,
+  sweepCache,
+} from "./viewcheckcaches";
 
 /*
  * viewchecksweep - the view check over the WHOLE workspace: the sweep itself
@@ -410,8 +416,14 @@ export async function checkWorkspace(
               untouched.add(file.uri.toString());
               continue;
             }
-            diags = toDiagnostics(doc, file.findings, []);
+            // the render gate's verdict on this very text stays (it is not
+            // re-run here; the waiver was applied when it was published)
+            const shown = keptRender(file.uri.toString(), file.version)
+              ? diagnostics.get(file.uri)?.filter((d) => d.code === RENDER_RULE) ?? []
+              : [];
+            diags = [...toDiagnostics(doc, file.findings, []), ...shown];
             unread = showUnread ? unreadDiagnostics(doc, file.unread) : [];
+            publishedFindings.published(file.uri.toString(), file.version);
           } else {
             if (file.findings.length && file.placed) {
               diags = toDiagnosticsPlaced(file.findings, file.placed);
@@ -427,6 +439,10 @@ export async function checkWorkspace(
         // What the sweep did not find is no longer a problem: a file that was
         // fixed, reverted or deleted since the last run kept its diagnostics
         // forever, because only the files it DID report were written.
+        publishedFindings.sweptFiles(
+          [...published].filter((key) => key.startsWith("file:")),
+          !swept.cancelled
+        );
         if (!swept.cancelled) {
           const stale: vscode.Uri[] = [];
           diagnostics.forEach((uri) => {

@@ -150,6 +150,26 @@
 
 ### Fixed
 
+- **A system added in VS Code goes where your systems are.** With
+  `abap2ui5.systems` in the workspace settings, *Select System* > *Add a
+  system* and *Set Launch URL* wrote to your user settings instead: your own
+  list was replaced by a copy of the workspace's, the new system was not in
+  effect, and the next F9 went to the first system of the workspace's list
+  while the message named the new one.
+- **The results of *Check Workspace* stay while you walk through them.**
+  Every file you left took its problems out of the Problems panel and the
+  Findings view, though nothing was fixed. They now stay until the file is
+  fixed, checked again or deleted - on vscode.dev too.
+- **A render error stays until the view changes.** With
+  `abap2ui5.viewCheck.render` on, a re-check that was not a save (a changed
+  class index, a baselined finding, a switch of system, *Check Workspace*)
+  removed it, or threw away the render still under way.
+- The Findings view no longer counts every finding twice while the
+  reconstructed XML is open, *Extract View Method* and *Fix All* no longer
+  report a change you discarded, the inline `@since` hints follow an edited
+  `abap2ui5lint.jsonc` at once, and the logon commands say that the local
+  backend needs no logon. The status bar no longer keeps a system's UI5
+  version beside an app on the local backend.
 - Local backend: after a build that failed, the next save rebuilds again
   (one build error used to end rebuild-on-save and Ctrl+F3 until the next
   F9), and the preview says that the build failed instead of "Rebuilding".

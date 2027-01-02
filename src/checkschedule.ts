@@ -200,3 +200,47 @@ export class GateMemo<R> {
     return this.entries.size;
   }
 }
+
+/**
+ * Which findings survive the closing of their document.
+ *
+ * Closing a document removes its diagnostics - except the ones a workspace
+ * check put there. Walking through its result opens one file after the other
+ * in the preview tab; each close deleted that file's problems, and the
+ * answer to "will the gate pass before I push" shrank to what was still
+ * open. They stay when they describe the file as it is on disk: the buffer
+ * was not dirty and the last publication was for the version that closed.
+ * Anything else (closed without saving, closed before its check finished) is
+ * removed as before - a stale finding is worse than a missing one.
+ *
+ * Shared by the desktop check and the web check, one instance each.
+ */
+export class PublishedFindings {
+  private readonly swept = new Set<string>();
+  private readonly versions = new Map<string, number>();
+
+  /** The stored files a workspace check reported on: a finished one replaces
+   *  the set, a cancelled one only adds to it. */
+  sweptFiles(keys: Iterable<string>, complete: boolean): void {
+    if (complete) {
+      this.swept.clear();
+    }
+    for (const key of keys) {
+      this.swept.add(key);
+    }
+  }
+
+  /** The findings shown for `key` are those of this document version. */
+  published(key: string, version: number): void {
+    this.versions.set(key, version);
+  }
+
+  keepsOnClose(key: string, doc: { version: number; isDirty: boolean }): boolean {
+    return !doc.isDirty && this.swept.has(key) && this.versions.get(key) === doc.version;
+  }
+
+  /** A closed document: its versions restart at 1 when it is opened again. */
+  forget(key: string): void {
+    this.versions.delete(key);
+  }
+}

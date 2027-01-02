@@ -1,6 +1,6 @@
 import type { GateResult } from "./gate";
 import type { PlacedFindings } from "./diagnostics";
-import { GateMemo, SweepEntry } from "./checkschedule";
+import { GateMemo, PublishedFindings, SweepEntry } from "./checkschedule";
 import { configGeneration } from "./lintconfig";
 
 /*
@@ -70,4 +70,66 @@ export const sweepCache = new Map<string, SweepEntry<PlacedFindings>>();
 
 export function clearSweepCache(): void {
   sweepCache.clear();
+}
+
+/**
+ * What the render gate last said about a document, per version. The gate
+ * runs on save only - and every other check of the same text (the class
+ * index moving 300 ms after that save, a baselined finding, a switch of
+ * system, the workspace check) published its findings with NO render
+ * errors, so a view that fails `XMLView.create` looked clean again without
+ * anything having changed. Kept raw: the repository's waiver
+ * (`rules['render-error']`) is applied when the answer is used, so an edited
+ * config is honoured.
+ */
+export interface KeptRender {
+  version: number;
+  errors: string[];
+  /** The render ran and reported no error - what a stale waiver is judged on. */
+  clean: boolean;
+}
+
+const renders = new Map<string, KeptRender>();
+
+/** The render runs under way: the run's generation and the version it reads. */
+const rendersInFlight = new Map<string, { generation: number; version: number }>();
+
+export function keepRender(key: string, render: KeptRender): void {
+  renders.set(key, render);
+}
+
+/** The render verdict for exactly this version of the document, if any. */
+export function keptRender(key: string, version: number): KeptRender | undefined {
+  const kept = renders.get(key);
+  return kept?.version === version ? kept : undefined;
+}
+
+export function renderStarted(key: string, generation: number, version: number): void {
+  rendersInFlight.set(key, { generation, version });
+}
+
+/** Ends the run of `generation` - a newer run's entry stays. */
+export function renderEnded(key: string, generation: number): void {
+  if (rendersInFlight.get(key)?.generation === generation) {
+    rendersInFlight.delete(key);
+  }
+}
+
+/**
+ * A check that would not render finds a render of the SAME text under way:
+ * it supersedes that run, whose answer is then thrown away - so it has to
+ * render itself, or the save's render verdict never arrives.
+ */
+export function rendersThisVersion(key: string, version: number): boolean {
+  return rendersInFlight.get(key)?.version === version;
+}
+
+/** What closing a document may take away - see `PublishedFindings`. */
+export const publishedFindings = new PublishedFindings();
+
+/** A closed document: its versions restart at 1 when it is opened again. */
+export function forgetDocument(key: string): void {
+  renders.delete(key);
+  rendersInFlight.delete(key);
+  publishedFindings.forget(key);
 }

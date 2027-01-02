@@ -16,7 +16,7 @@ import {
   storedOAuthText,
 } from "./oauth";
 import { logOnInBrowser, postForm } from "./oauthflow";
-import { ensureSystem, rememberOrigin, SystemProfile } from "./systems";
+import { ensureSystem, needsNoLogon, rememberOrigin, SystemProfile } from "./systems";
 import { originOf } from "./urls";
 import type { Session } from "./session";
 
@@ -247,7 +247,7 @@ export async function loadServiceKey(
   restart: (system: SystemProfile, origin: string) => Promise<void>
 ): Promise<void> {
   const system = await ensureSystem(session.ctx);
-  if (!system) {
+  if (!system || needsNoLogon(system)) {
     return;
   }
   const origin = originOf(session.urlFor(system, "PROBE"));

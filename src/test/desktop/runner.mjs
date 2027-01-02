@@ -78,6 +78,7 @@ function makeWorkspace(scenario) {
     );
   } else {
     fs.writeFileSync(path.join(dir, "smoke.view.xml"), BAD_VIEW);
+    fs.writeFileSync(path.join(dir, "walked.view.xml"), BAD_VIEW);
   }
   fs.mkdirSync(path.join(dir, ".vscode"), { recursive: true });
   fs.writeFileSync(

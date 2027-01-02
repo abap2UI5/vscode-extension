@@ -270,6 +270,8 @@ export async function run(): Promise<void> {
     );
   }
 
+  await sweptFindingsSurviveClosing(vscode.Uri.joinPath(folder.uri, "walked.view.xml"));
+
   // Opt in with an absolute path to a local linter CLI with its render runtime.
   const cli = process.env.ABAP2UI5_TEST_RENDER_CLI;
   if (cli) {
@@ -287,6 +289,48 @@ export async function run(): Promise<void> {
     } finally {
       clearTimeout(watchdog);
     }
+  }
+}
+
+/**
+ * 4. What *Check Workspace* found stays when the file is opened and closed
+ * again - when VS Code closes the DOCUMENT is its own decision, which is why
+ * this runs in a host - and goes once the file is gone.
+ */
+async function sweptFindingsSurviveClosing(uri: vscode.Uri): Promise<void> {
+  const shown = () => vscode.languages.getDiagnostics(uri).length || undefined;
+  void vscode.commands.executeCommand("abap2ui5.checkWorkspace");
+  await waitFor("the workspace check to report the file nobody opened", shown);
+
+  // `vscode.open`, not openTextDocument: that one keeps a reference of its
+  // own, and the document would outlive its tab by minutes
+  const openAndClose = async (between: () => Thenable<void>) => {
+    const closed = new Promise<void>((resolve) => {
+      const listener = vscode.workspace.onDidCloseTextDocument((doc) => {
+        if (doc.uri.toString() === uri.toString()) {
+          listener.dispose();
+          resolve();
+        }
+      });
+    });
+    await vscode.commands.executeCommand("vscode.open", uri);
+    await waitFor("the editor on the walked file", () =>
+      vscode.window.activeTextEditor?.document.uri.toString() === uri.toString() || undefined
+    );
+    await new Promise((resolve) => setTimeout(resolve, 500)); // its check on open
+    await between();
+    await vscode.commands.executeCommand("workbench.action.closeActiveEditor");
+    await closed;
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  };
+
+  await openAndClose(async () => {});
+  if (!shown()) {
+    throw new Error("closing a file took away what the workspace check had found in it");
+  }
+  await openAndClose(() => vscode.workspace.fs.delete(uri));
+  if (shown()) {
+    throw new Error("a deleted file kept its findings after it was closed");
   }
 }
 

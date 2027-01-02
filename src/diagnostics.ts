@@ -1,6 +1,7 @@
 import * as vscode from "vscode";
 import { PropertyFinding } from "@abap2ui5/linter/properties";
 import { describe, RENDER_RULE, RULES } from "@abap2ui5/linter/findings";
+import type { PublishedFindings } from "./checkschedule";
 import { diagnosticSeverityKey, FindingSeverity } from "./checkcore";
 import { renderErrorOffset } from "./renderloc";
 import { UNREAD_CODE, UNREAD_SOURCE, unreadMessage, unreadSpan, UnreadSpot } from "./unread";
@@ -295,4 +296,22 @@ export function showProblemsMessage(message: string, warn: boolean): void {
       void vscode.commands.executeCommand("workbench.actions.view.problems");
     }
   });
+}
+
+/**
+ * A document was closed: takes its findings away, unless a workspace check
+ * put them there and they still describe the file (`PublishedFindings`). A
+ * document also closes because its file was deleted or renamed - nothing is
+ * left to fix then, so a kept entry is dropped once the file turns out gone.
+ */
+export function dropFindingsOnClose(
+  doc: vscode.TextDocument,
+  diagnostics: vscode.DiagnosticCollection,
+  published: PublishedFindings
+): void {
+  if (!published.keepsOnClose(doc.uri.toString(), doc)) {
+    diagnostics.delete(doc.uri);
+    return;
+  }
+  vscode.workspace.fs.stat(doc.uri).then(undefined, () => diagnostics.delete(doc.uri));
 }

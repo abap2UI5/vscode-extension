@@ -1,7 +1,7 @@
 import * as vscode from "vscode";
 import { CONFIG_SECTION } from "./settings";
 import { isUsableTemplate, originOf, shortUrl } from "./urls";
-import { ProfileFields, profileFieldsOf, tightenAuth, tightenRoles } from "./systemprofile";
+import { ProfileFields, profileFieldsOf, tightenAuth, tightenRoles, writeScopeOf } from "./systemprofile";
 import { CLIENT_CERTIFICATES_KEY, withChoice } from "./clientcert";
 import { secretKeysFor } from "./logon";
 import { browserSessions } from "./browserlogon";
@@ -174,6 +174,23 @@ export function uniqueName(name: string, taken: readonly string[]): string {
   return unique;
 }
 
+/**
+ * The built-in local profile has nothing to log on to and no
+ * `abap2ui5.systems` entry an `auth` could be set in: the logon commands
+ * said to edit one, and opened their pickers for `127.0.0.1`. Says so and
+ * answers true when `system` is that profile.
+ */
+export function needsNoLogon(system: SystemProfile): boolean {
+  if (!system.local) {
+    return false;
+  }
+  void vscode.window.showInformationMessage(
+    `abap2UI5: ${system.name} runs on your machine and needs no logon. ` +
+      'Pick a system with "abap2UI5: Select System" first.'
+  );
+  return true;
+}
+
 /** The system F9 launches against. */
 export function activeSystem(
   context: vscode.ExtensionContext
@@ -244,6 +261,13 @@ export function replaceTemplateIn(
   return next;
 }
 
+/** The settings scope a write to `key` has to go to - see `writeScopeOf`. */
+function targetOf(key: string): vscode.ConfigurationTarget {
+  return writeScopeOf(config().inspect<unknown>(key), vscode.workspace.isTrusted) === "workspace"
+    ? vscode.ConfigurationTarget.Workspace
+    : vscode.ConfigurationTarget.Global;
+}
+
 /** Stores a launch URL. Editing (`replacing` = the edited system's current
  *  URL) changes that profile in place, wherever it lives - the list or the
  *  single setting. A new URL goes into the profile list when one is already
@@ -259,11 +283,11 @@ export async function storeTemplate(
   if (replacing !== undefined) {
     const edited = replaceTemplateIn(list, replacing, template);
     if (edited) {
-      await cfg.update(SYSTEMS_KEY, edited, vscode.ConfigurationTarget.Global);
+      await cfg.update(SYSTEMS_KEY, edited, targetOf(SYSTEMS_KEY));
       return;
     }
     if (textOf(cfg.get<unknown>(TEMPLATE_KEY, "")) === replacing) {
-      await cfg.update(TEMPLATE_KEY, template, vscode.ConfigurationTarget.Global);
+      await cfg.update(TEMPLATE_KEY, template, targetOf(TEMPLATE_KEY));
       return;
     }
   }
@@ -271,11 +295,11 @@ export async function storeTemplate(
     await cfg.update(
       SYSTEMS_KEY,
       [...list, { name, url: template }],
-      vscode.ConfigurationTarget.Global
+      targetOf(SYSTEMS_KEY)
     );
     return;
   }
-  await cfg.update(TEMPLATE_KEY, template, vscode.ConfigurationTarget.Global);
+  await cfg.update(TEMPLATE_KEY, template, targetOf(TEMPLATE_KEY));
 }
 
 /** Makes the system with this URL the active one - after an edit that may
@@ -393,8 +417,19 @@ export async function pickSystem(
       }
     }
     existing.push({ name: unique, url: template });
-    await cfg.update(SYSTEMS_KEY, existing, vscode.ConfigurationTarget.Global);
-    const added = { name: unique, template };
+    // where the list lives (targetOf): written to the user settings while a
+    // workspace defines the list, the new system was not in effect - F9 went
+    // to the first system of the workspace's list while the message named
+    // the new one - and the user's own list was replaced by a copy
+    await cfg.update(SYSTEMS_KEY, existing, targetOf(SYSTEMS_KEY));
+    const added = allSystems().find((system) => system.name === unique);
+    if (!added) {
+      void vscode.window.showWarningMessage(
+        `abap2UI5: ${unique} was saved, but it is not among the systems in effect - ` +
+          "another settings scope defines abap2ui5.systems."
+      );
+      return undefined;
+    }
     await setActive(context, added);
     return added;
   }

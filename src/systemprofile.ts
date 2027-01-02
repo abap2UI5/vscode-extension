@@ -262,6 +262,22 @@ export function withDetectedUi5(
   return next;
 }
 
+/**
+ * Where a change to a setting has to be written so that it takes effect:
+ * the scope that DEFINES its effective value. A workspace's value shadows
+ * the user's, so a list that lives in `.vscode/settings.json` and was
+ * edited in the user settings changed nothing on screen - and the write
+ * replaced the user's own list with a copy of the workspace's. In an
+ * untrusted workspace the restricted settings (the systems, the launch
+ * URL) are read from the user settings only, so that is where they go.
+ */
+export function writeScopeOf(
+  inspected: { workspaceFolderValue?: unknown; workspaceValue?: unknown } | undefined,
+  trusted: boolean
+): "workspace" | "user" {
+  return trusted && inspected?.workspaceValue !== undefined ? "workspace" : "user";
+}
+
 /** Whether `template` is an entry of the `systems` list (as opposed to the
  *  single `launchUrlTemplate`). */
 export function isListedSystem(list: unknown, template: string): boolean {

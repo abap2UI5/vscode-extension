@@ -27,7 +27,7 @@ import { findChromium } from "./screenshot";
 import { renderGateBrowsers } from "./rendergate";
 import { CONFIG_SECTION } from "./settings";
 import * as path from "path";
-import { ensureCredentials, ensureSystem, rememberOrigin, SystemProfile } from "./systems";
+import { ensureCredentials, ensureSystem, needsNoLogon, rememberOrigin, SystemProfile } from "./systems";
 import { originOf } from "./urls";
 import type { Session } from "./session";
 
@@ -170,7 +170,7 @@ export async function logOnInBrowser(
   restart: (system: SystemProfile, origin: string) => Promise<void>
 ): Promise<void> {
   const system = await ensureSystem(session.ctx);
-  if (!system) {
+  if (!system || needsNoLogon(system)) {
     return;
   }
   const origin = originOf(session.urlFor(system, "PROBE"));
@@ -314,7 +314,7 @@ export async function chooseClientCertificate(
   restart: (system: SystemProfile, origin: string) => Promise<void>
 ): Promise<void> {
   const system = await ensureSystem(session.ctx);
-  if (!system) {
+  if (!system || needsNoLogon(system)) {
     return;
   }
   const origin = originOf(session.urlFor(system, "PROBE"));

@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   GateMemo,
+  PublishedFindings,
   RECHECK_STAGGER_MS,
   recheckSchedule,
   sweepEntryOf,
@@ -227,4 +228,26 @@ test("one gate run per document version, whichever of findingsNow and checkDocum
     })
   );
   assert.equal(memos.get(key, 10, 2), undefined);
+});
+
+test("closing a document keeps what a workspace check found in the stored file", () => {
+  const shown = new PublishedFindings();
+  const clean = (version: number) => ({ version, isDirty: false });
+  shown.published("a", 1);
+  assert.equal(shown.keepsOnClose("a", clean(1)), false, "no workspace check reported it");
+  shown.sweptFiles(["a", "b"], true);
+  assert.equal(shown.keepsOnClose("a", clean(1)), true);
+  assert.equal(shown.keepsOnClose("a", { version: 1, isDirty: true }), false, "closed without saving");
+  assert.equal(shown.keepsOnClose("a", clean(2)), false, "closed before its check finished");
+  assert.equal(shown.keepsOnClose("b", clean(1)), false, "nothing was published for this document");
+  shown.forget("a");
+  assert.equal(shown.keepsOnClose("a", clean(1)), false);
+  // a cancelled check adds to the set, a finished one replaces it
+  shown.published("a", 1);
+  shown.published("c", 1);
+  shown.sweptFiles(["c"], false);
+  assert.equal(shown.keepsOnClose("a", clean(1)), true);
+  shown.sweptFiles(["c"], true);
+  assert.equal(shown.keepsOnClose("a", clean(1)), false);
+  assert.equal(shown.keepsOnClose("c", clean(1)), true);
 });

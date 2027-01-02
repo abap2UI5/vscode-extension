@@ -13,6 +13,7 @@ import {
   statusText,
   tightenRoles,
   withDetectedUi5,
+  writeScopeOf,
 } from "../systemprofile";
 import { settingsForSystem } from "../configcore";
 import { clearConfigCache, resolveOptions } from "../lintconfig";
@@ -221,4 +222,16 @@ test("switching the active system changes which too-new findings a view gets", (
   fs.writeFileSync(path.join(dir, "abap2ui5lint.jsonc"), '{ "minUi5": "1.71" }');
   clearConfigCache();
   assert.notDeepEqual(tooNew(dir, { name: "NEW", minUi5: "1.120" }), []);
+});
+
+test("a setting is written where its effective value is defined", () => {
+  // a workspace's list shadows the user's: "Add a system" wrote to the user
+  // settings, the new system was not in effect, and the user's own list was
+  // replaced by a copy of the workspace's
+  assert.equal(writeScopeOf({ workspaceValue: [{ name: "DEV" }] }, true), "workspace");
+  assert.equal(writeScopeOf({ workspaceValue: [] }, true), "workspace");
+  assert.equal(writeScopeOf({}, true), "user");
+  assert.equal(writeScopeOf(undefined, true), "user");
+  // Restricted Mode reads the systems from the user settings only
+  assert.equal(writeScopeOf({ workspaceValue: [{ name: "DEV" }] }, false), "user");
 });

@@ -1,6 +1,17 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cachedUnderConfig, dropCachesIfConfigChanged, sweepCache, clearSweepCache } from "../viewcheckcaches";
+import {
+  cachedUnderConfig,
+  clearSweepCache,
+  dropCachesIfConfigChanged,
+  forgetDocument,
+  keepRender,
+  keptRender,
+  renderEnded,
+  rendersThisVersion,
+  renderStarted,
+  sweepCache,
+} from "../viewcheckcaches";
 import { configGeneration } from "../lintconfig";
 
 /*
@@ -24,4 +35,25 @@ test("a changed check target drops the caches, an unchanged one keeps them", () 
   assert.equal(cachedUnderConfig, configGeneration(), "the caches are filled under the current config generation");
   clearSweepCache();
   assert.equal(sweepCache.size, 0);
+});
+
+test("a render verdict holds for the version it was given for, and for no other", () => {
+  const key = "file:///r/render.clas.abap";
+  keepRender(key, { version: 7, errors: ["boom"], clean: false });
+  assert.deepEqual(keptRender(key, 7)?.errors, ["boom"], "a re-check of the same text shows it again");
+  assert.equal(keptRender(key, 8), undefined, "an edited text has not been rendered");
+  forgetDocument(key);
+  assert.equal(keptRender(key, 7), undefined, "versions restart when a document is reopened");
+});
+
+test("a re-check that supersedes a render of the same text has to render", () => {
+  const key = "file:///r/flight.clas.abap";
+  renderStarted(key, 1, 3);
+  assert.equal(rendersThisVersion(key, 3), true);
+  assert.equal(rendersThisVersion(key, 4), false, "typed in meanwhile: the render is void anyway");
+  renderStarted(key, 2, 3); // the superseding run renders
+  renderEnded(key, 1); // ... and the superseded one comes back late
+  assert.equal(rendersThisVersion(key, 3), true, "the newer run is still under way");
+  renderEnded(key, 2);
+  assert.equal(rendersThisVersion(key, 3), false);
 });

@@ -23,6 +23,18 @@ const changed = new vscode.EventEmitter<void>();
  *  active system was switched, or the `systems` setting edited. */
 export const onDidChangeCheckTarget = changed.event;
 
+const configChanged = new vscode.EventEmitter<void>();
+
+/** Fires when an `abap2ui5lint.jsonc` was created, edited or deleted - after
+ *  the config cache was emptied. For what is computed from the options but
+ *  does not ride on a diagnostic: the inline `@since` notes kept the floor
+ *  of the old config when the edit changed no finding. */
+export const onDidChangeLintConfig = configChanged.event;
+
+export function lintConfigChanged(): void {
+  configChanged.fire();
+}
+
 /** Wires the reader of the active system's profile. */
 export function setCheckTargetSource(source: () => SystemTarget | undefined): void {
   activeTarget = source;

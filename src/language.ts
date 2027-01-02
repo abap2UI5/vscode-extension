@@ -1173,7 +1173,12 @@ async function extractViewMethod(
       { needsConfirmation: true, label: e.label }
     );
   }
-  await vscode.workspace.applyEdit(edit);
+  // every edit asks for confirmation, so the Refactor Preview opens: Discard
+  // there resolves to false, and "extracted" would be untrue
+  if (!(await vscode.workspace.applyEdit(edit))) {
+    log(`extract: ${name}( ${plan.handle} ) not applied - the edit was discarded`);
+    return;
+  }
   log(`extract: ${name}( ${plan.handle} ) created`);
   vscode.window.showInformationMessage(
     `abap2UI5: extracted into ${name}( ${plan.handle} ).`

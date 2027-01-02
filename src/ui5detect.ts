@@ -132,6 +132,16 @@ function showStatus(
   renderStatus(context);
 }
 
+/** Takes the version item away: what is shown now is no system's app (the
+ *  local backend) - the previous system's UI5 and release stayed in the
+ *  status bar beside it. */
+export function hideSystemStatus(): void {
+  statusItem?.hide();
+  statusOrigin = undefined;
+  statusUi5 = undefined;
+  statusRelease = undefined;
+}
+
 /** Shows the abap2UI5 release a system runs next to its UI5 version - or
  *  takes it away (undefined) when the system answered without one. */
 export function showSystemRelease(
@@ -200,6 +210,12 @@ export async function suggestSystemUi5(
       statusUi5 = undefined;
       statusRelease = undefined;
     }
+    return;
+  }
+  if (proxy.systemOrigin !== origin) {
+    // a switch of system while the probes ran: the answer came through a
+    // proxy that forwards elsewhere by now, and is not `origin`'s to keep
+    log(`ui5-detect: ${origin} is no longer the system the proxy serves - answer dropped`);
     return;
   }
   detected.set(origin, info);
