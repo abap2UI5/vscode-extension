@@ -4,6 +4,7 @@ import {
   createNonce,
   navMapHtml,
   previewHtml,
+  propertyEditorHtml,
   scriptJson,
   viewPreviewHtml,
   welcomeHtml,
@@ -557,4 +558,147 @@ test("live pictures use a nonce, escape control labels and identify the source v
   assert.match(html, /data-start="5"/);
   assert.match(html, /version: 42/);
   assert.ok(!html.includes("<script>unexpected"));
+});
+
+// ---------------------------------------------------------------------------
+// the panels' page scripts, run against just enough of a document
+// ---------------------------------------------------------------------------
+
+type Listener = (event: unknown) => void;
+
+class FakeElement {
+  textContent = "";
+  focused = 0;
+  attributes: Record<string, string> = {};
+  listeners: Record<string, Listener> = {};
+  constructor(
+    readonly tagName = "DIV",
+    readonly dataset: Record<string, string> = {},
+    readonly id = ""
+  ) {}
+  get innerHTML(): string {
+    return this.textContent;
+  }
+  set innerHTML(html: string) {
+    this.textContent = html;
+  }
+  addEventListener(type: string, run: Listener): void {
+    this.listeners[type] = run;
+  }
+  setAttribute(name: string, value: string): void {
+    this.attributes[name] = value;
+  }
+  querySelectorAll(): FakeElement[] {
+    return [];
+  }
+  querySelector(_selector: string): FakeElement | null {
+    return null;
+  }
+  contains(): boolean {
+    return true;
+  }
+  focus(): void {
+    this.focused++;
+  }
+}
+
+/** Runs a page's inline script; `doc` is what its `document` answers. */
+function runPage(html: string, doc: Record<string, unknown>) {
+  const script = /<script nonce="n0nce">([\s\S]*)<\/script>/.exec(html)![1];
+  const posted: unknown[] = [];
+  const timers: Array<() => void> = [];
+  const listeners: Record<string, Listener> = {};
+  new Function("document", "window", "acquireVsCodeApi", "setTimeout", "CSS", script)(
+    Object.assign(doc, { createElement: () => new FakeElement() }),
+    { addEventListener: (type: string, run: Listener) => (listeners[type] = run) },
+    () => ({ postMessage: (message: unknown) => posted.push(message) }),
+    (run: () => void) => timers.push(run),
+    { escape: (text: string) => text }
+  );
+  return { posted, listeners, runTimers: () => timers.splice(0).forEach((run) => run()) };
+}
+
+const inputWith = (value: string) => ({
+  data: {
+    type: "control",
+    tokenStart: 7,
+    label: "Input",
+    control: "sap.m.Input",
+    canAppend: false,
+    rows: [{ name: "value", value, literal: true, accepts: "any" }],
+  },
+});
+
+function propertyPage() {
+  const root = new FakeElement();
+  const title = new FakeElement("SPAN", {}, "title");
+  const doc = {
+    activeElement: null as FakeElement | null,
+    hasFocus: () => true,
+    getElementById: (id: string) => ({ root, title })[id] ?? null,
+  };
+  return { root, title, doc, ...runPage(propertyEditorHtml("n0nce"), doc) };
+}
+
+test("a form queued during an edit never replaces the newer one", () => {
+  const page = propertyPage();
+  page.doc.activeElement = new FakeElement("INPUT", { name: "value" });
+  page.listeners.message(inputWith("older")); // arrives mid-edit: queued
+  // Tab onto a button: the change is posted, and its answer is here before
+  // the queue is looked at
+  page.doc.activeElement = new FakeElement("BUTTON", { bind: "value" });
+  page.listeners.focusout({});
+  page.listeners.message(inputWith("newer"));
+  page.runTimers();
+  assert.match(page.root.innerHTML, /value="newer"/);
+});
+
+test("a re-rendered property form gives the focus back to the same field", () => {
+  const page = propertyPage();
+  const again = new FakeElement("BUTTON");
+  const asked: string[] = [];
+  page.root.querySelector = (selector: string) => {
+    asked.push(selector);
+    return again;
+  };
+  page.doc.activeElement = new FakeElement("BUTTON", { remove: "value" });
+  page.listeners.message(inputWith("a"));
+  assert.deepEqual(asked, ['[data-remove="value"]']);
+  assert.equal(again.focused, 1);
+  // the cursor moving in the editor re-renders the form too - the focus
+  // stays in the editor then
+  page.doc.hasFocus = () => false;
+  page.listeners.message(inputWith("b"));
+  assert.equal(again.focused, 1);
+});
+
+test("the property form's glyph buttons have names, its title takes the keyboard", () => {
+  const page = propertyPage();
+  page.listeners.message(inputWith("a"));
+  assert.match(page.root.innerHTML, /aria-label="Bind value" aria-expanded="false"/);
+  assert.match(page.root.innerHTML, /aria-label="Remove value"/);
+  page.title.listeners.keydown({ key: "Enter", preventDefault() {} });
+  assert.deepEqual(page.posted, [{ type: "reveal", tokenStart: 7 }]);
+});
+
+test("the nav map's nodes and arrows take the keyboard", () => {
+  const node = new FakeElement("g", { file: "zcl_home.clas.abap" });
+  const edge = new FakeElement("path", { file: "zcl_home.clas.abap", offset: "42" });
+  const page = runPage(navMapHtml({ nonce: "n0nce", svg: "<svg></svg>", appCount: 2, edgeCount: 1 }), {
+    querySelectorAll: (selector: string) => (selector.startsWith(".node") ? [node] : [edge]),
+    getElementById: () => null,
+  });
+  for (const shape of [node, edge]) {
+    assert.deepEqual(shape.attributes, { tabindex: "0", role: "button" });
+  }
+  let prevented = 0;
+  const press = (key: string) => ({ key, preventDefault: () => prevented++ });
+  node.listeners.keydown(press("Tab"));
+  node.listeners.keydown(press("Enter"));
+  edge.listeners.keydown(press(" "));
+  assert.equal(prevented, 2);
+  assert.deepEqual(page.posted, [
+    { type: "open", file: "zcl_home.clas.abap" },
+    { type: "open", file: "zcl_home.clas.abap", offset: 42 },
+  ]);
 });

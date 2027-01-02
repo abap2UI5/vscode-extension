@@ -166,7 +166,30 @@ ${BASE_CSS}
     return html;
   }
 
+  // Every message replaces the whole form, and the element that had the focus
+  // with it: after each edit the Tab key started over at the top. The same
+  // field or button of the new form gets it back - only while the form has
+  // the focus at all, never out of the editor.
+  function focusedSelector() {
+    const el = document.activeElement;
+    if (!el || !document.hasFocus() || !root.contains(el)) { return null; }
+    if (el.id) { return '#' + el.id; }
+    for (const name of ['name', 'bind', 'remove', 'bindsel', 'event']) {
+      if (el.dataset[name] !== undefined) {
+        return '[data-' + name + '="' + CSS.escape(el.dataset[name]) + '"]';
+      }
+    }
+    return null;
+  }
+
   function render() {
+    const focused = focusedSelector();
+    renderForm();
+    const again = focused && root.querySelector(focused);
+    if (again) { again.focus(); }
+  }
+
+  function renderForm() {
     if (!state) { return; }
     if (state.type === 'none') {
       root.innerHTML = '<p class="empty">' + esc(state.reason || 'No builder control under the cursor.') + '</p>';
@@ -183,7 +206,7 @@ ${BASE_CSS}
       pickedAggregation = null;
       openFor = tokenStart;
     }
-    let html = '<h2 id="title" title="Go to the builder call">' + esc(state.label) + '</h2>';
+    let html = '<h2><span id="title" role="button" tabindex="0" title="Go to the builder call">' + esc(state.label) + '</span></h2>';
     html += '<p class="qname">' + esc(state.control || 'unknown control - is the namespace declared?') +
       (state.floor ? ' · UI5 floor ' + esc(state.floor) : '') + '</p>';
     html += '<div class="rows">';
@@ -202,9 +225,9 @@ ${BASE_CSS}
       }
       const bindable = row.accepts && (row.literal || row.bound);
       html += bindable
-        ? '<button class="bind' + (openBind === row.name ? ' open' : '') + '" data-bind="' + esc(row.name) + '" title="Bind to an attribute of the class…">⛓</button>'
+        ? '<button class="bind' + (openBind === row.name ? ' open' : '') + '" data-bind="' + esc(row.name) + '" aria-label="Bind ' + esc(row.name) + '" aria-expanded="' + (openBind === row.name) + '" title="Bind to an attribute of the class…">⛓</button>'
         : '<span class="spacer"></span>';
-      html += '<button class="remove" data-remove="' + esc(row.name) + '" title="Remove this attribute">✕</button>';
+      html += '<button class="remove" data-remove="' + esc(row.name) + '" aria-label="Remove ' + esc(row.name) + '" title="Remove this attribute">✕</button>';
       if (bindable && openBind === row.name) {
         html += '<div class="bindline"><span class="hint">client->_bind( )</span>' +
           '<select data-bindsel="' + esc(row.name) + '" aria-label="Attribute to bind ' + esc(row.name) + ' to">' + bindOptions(row.accepts, row.bound) + '</select></div>';
@@ -215,7 +238,7 @@ ${BASE_CSS}
       html += '<div class="add">' +
         '<input id="add-name" list="members" placeholder="property" aria-label="Property to add">' +
         '<input id="add-value" list="member-values" placeholder="value" aria-label="Value of the property to add">' +
-        '<button class="bind' + (openBind === '+' ? ' open' : '') + '" id="add-bind" title="Bind the property instead of typing a value…">⛓</button>' +
+        '<button class="bind' + (openBind === '+' ? ' open' : '') + '" id="add-bind" aria-label="Bind the property to add" aria-expanded="' + (openBind === '+') + '" title="Bind the property instead of typing a value…">⛓</button>' +
         '<button class="primary" id="add-btn">Add</button>' +
         (openBind === '+' ? '<div class="bindline"><span class="hint">client->_bind( )</span><select id="add-bindsel" aria-label="Attribute to bind the new property to"></select></div>' : '') +
         '</div>';
@@ -237,7 +260,7 @@ ${BASE_CSS}
           html += '<span class="expr" title="' + esc(ev.wired) + '">' + esc(ev.wired) + '</span><span></span>';
         } else {
           html += '<span class="muted">' + (ev.tooNew ? esc('since ' + ev.since) : '') + '</span>' +
-            '<button data-event="' + esc(ev.name) + '"' +
+            '<button data-event="' + esc(ev.name) + '" aria-label="Add handler for ' + esc(ev.name) + '"' +
             (ev.tooNew || !state.canAppend ? ' disabled title="' + esc(ev.tooNew ? newer(ev) : 'the chain layout does not allow adding an attribute here') + '"' : ' title="Wire this event to a new handler"') +
             '>Add handler…</button>';
         }
@@ -270,8 +293,11 @@ ${BASE_CSS}
     }
     root.innerHTML = html;
 
-    document.getElementById('title').addEventListener('click', () => {
-      vscodeApi.postMessage({ type: 'reveal', tokenStart: tokenStart });
+    const title = document.getElementById('title');
+    const reveal = () => vscodeApi.postMessage({ type: 'reveal', tokenStart: tokenStart });
+    title.addEventListener('click', reveal);
+    title.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); reveal(); }
     });
     for (const el of root.querySelectorAll('[data-name]')) {
       el.addEventListener('change', () => {
@@ -383,6 +409,9 @@ ${BASE_CSS}
     const msg = event.data || {};
     if (msg.type !== 'control' && msg.type !== 'none') { return; }
     if (editing()) { queued = msg; return; } // do not yank the form mid-edit
+    // what is still queued is older than this - rendered after it, the form
+    // went back to values the source no longer has
+    queued = null;
     state = msg;
     render();
   });
@@ -590,6 +619,9 @@ ${BASE_CSS}
   .edge[data-file] { cursor: pointer; pointer-events: stroke; }
   .edge[data-file]:hover { stroke: var(--vscode-focusBorder); opacity: 1; }
   .node[data-file] { cursor: pointer; }
+  .node[data-file]:focus-visible, .edge[data-file]:focus-visible { outline: none; }
+  .edge[data-file]:focus-visible { stroke: var(--vscode-focusBorder); stroke-width: 3; opacity: 1; }
+  .node[data-file]:focus-visible rect { stroke: var(--vscode-focusBorder); stroke-width: 2; }
   .node[data-file]:hover rect {
     stroke: var(--vscode-focusBorder);
     fill: var(--vscode-toolbar-hoverBackground, rgba(128,128,128,0.25));
@@ -626,15 +658,25 @@ ${BASE_CSS}
 <script nonce="${nonce}">
 (function () {
   const vscodeApi = acquireVsCodeApi();
+  // SVG shapes take neither focus nor keys by themselves. Their <title> is
+  // the name a screen reader announces.
+  function onActivate(el, run) {
+    el.setAttribute('tabindex', '0');
+    el.setAttribute('role', 'button');
+    el.addEventListener('click', run);
+    el.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); run(); }
+    });
+  }
   for (const node of document.querySelectorAll('.node[data-file]')) {
-    node.addEventListener('click', () => {
+    onActivate(node, () => {
       vscodeApi.postMessage({ type: 'open', file: node.dataset.file });
     });
   }
   // an edge carries the nav_app_call( ) that draws it - clicking the arrow
   // jumps to that call rather than to the top of the class
   for (const edge of document.querySelectorAll('.edge[data-file]')) {
-    edge.addEventListener('click', () => {
+    onActivate(edge, () => {
       vscodeApi.postMessage({
         type: 'open',
         file: edge.dataset.file,
