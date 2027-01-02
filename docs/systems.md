@@ -1,5 +1,26 @@
 # Systems and logon
 
+## Adding a system
+
+A system is a name and a **launch URL**: the address that starts an abap2UI5
+app in the browser, with `{class}` where the class name goes.
+
+```
+https://host:44300/sap/bc/z2ui5?app_start={class}&sap-client=100
+```
+
+- *Connect SAP System* in the abap2UI5 activity bar (the command *Set Launch
+  URL*) asks for it. One system needs no more than that.
+- *Select System* > *Add a system...* adds another one and switches between
+  them. They are kept in `abap2ui5.systems`, where each entry can also say
+  how to log on, which UI5 version the system runs and that it is a
+  production system ([all fields](settings.md#abap2ui5systems)).
+- *Check System Connection* walks the route F9 takes - URL, host,
+  certificate, logon, ICF path, page - and names the step that fails and its
+  fix. Run it when the preview stays white.
+
+## How the extension logs on
+
 F9 loads the app through a local auth proxy that logs on to the system for
 the preview, so the inspector, the live model, the traffic log, screenshots
 and the system MCP tools all work. Each entry of `abap2ui5.systems` names how

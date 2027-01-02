@@ -50,7 +50,7 @@ The manual with pictures of every feature is on the documentation site:
   The class must already exist on the system. For a class that is not an app
   (a helper, an exception) run *Push and Activate* from the Command Palette.
   You are asked before the first
-  push of a class to a system, shown a diff when the server changed since your
+  push of a class to a system in this window, shown a diff when the server changed since your
   last push or F9, and asked for a transport request when the system wants
   one; production systems and Restricted Mode are refused. Activation errors
   land in the Problems view on their line, in the file they belong to.
@@ -100,6 +100,11 @@ The manual with pictures of every feature is on the documentation site:
   machine, in the same preview: events, the inspector, the live model and
   the traffic log work as against a system
   ([details](running-without-a-system.md)).
+- **Debug the app without a system** — *Debug App (No System)*, or F5 with
+  the launch configuration of that name, runs the app on *Local
+  (transpiled)* and stops at breakpoints in your classes: stepping, the call
+  stack, variables, watches
+  ([details](running-without-a-system.md#debugging-an-app-without-a-system)).
 - **Test without a system** — *Run Unit Tests (No System)* runs the app's
   ABAP Unit tests in the transpiled abap2UI5 backend through
   [mcp-server](https://github.com/abap2UI5/mcp-server)'s `abap2ui5-unit`, in
@@ -116,6 +121,30 @@ The manual with pictures of every feature is on the documentation site:
   between an event and its `WHEN`, F2 renaming every literal an app is wired
   together with, Find All References (Shift+F12) listing the same places, and
   a navigation map of the workspace's apps.
+- **Start an app you do not have open**: *Run an App from the System*
+  searches the classes of the active system by name, *Run a Recently Launched
+  App* lists this window's, *Toggle Favorite App* keeps one in the
+  Development view.
+- **See it at the line**: above an app class, *Run*, *Activate & reload*,
+  *Check views* and *Autofix n findings* (`abap2ui5.codeLens`); at the end
+  of a line, the finding (`abap2ui5.inlineFindings`), the UI5 version a
+  control arrived in (`abap2ui5.inlineSince`), its deprecation
+  (`abap2ui5.inlineDeprecated`) and what a public attribute adds to every
+  roundtrip (`abap2ui5.inlineRoundtripCost`).
+- **Snippets**: type `z2ui5` in an ABAP file - `z2ui5app` is a whole app
+  class, `z2ui5table`, `z2ui5popup`, `z2ui5navto` or `z2ui5toast` a part of
+  one, `z2ui5test` a test class for the `.clas.testclasses.abap` include.
+- **Examples**: *Show Examples for This Control* finds the sample apps that
+  use the control under the cursor - in your checkouts under
+  `abap2ui5.mcp.reposRoot`, else in the catalogues on GitHub.
+- **Change the running app's data**: the `{ }` button in the preview toolbar
+  shows its model. *Apply the Model Document to the Running App* opens an
+  editable copy of it; run on that copy, it puts your values into the app.
+- **Adopt the check in an existing project**: the repository's
+  `abap2ui5lint.jsonc` decides what the editor and CI report, with completion
+  and validation while you edit it. When it names a `baseline` file, *Rebuild
+  the View-Check Baseline* records today's findings there, so that only new
+  ones are reported.
 - **Open a class from a link**: `vscode://abap2ui5.abap2ui5/open?code=…`
   or `?src=<raw GitHub URL>` opens the class unsaved, ready for F9 - the
   link the browser tools' *Export ▾ Open in… ▸ VS Code* writes.
@@ -160,5 +189,11 @@ The manual with pictures of every feature is on the documentation site:
   every agent, the Claude Code plugin among them, is on the
   [AI page](https://abap2ui5.github.io/docs/get_started/ai.html) of the
   documentation.
+  The editor's own chat gets three read-only tools on top, `#abap2ui5Findings`,
+  `#abap2ui5View` and `#abap2ui5Model`
+  ([details](agents.md#chat-tools-in-the-editor)).
+- **Report a problem**: *Copy Diagnostics for a Bug Report* collects the
+  versions, the settings and the recent log, with host names and credentials
+  removed.
 - **Works in the browser** — vscode.dev, github.dev and browser-based SAP
   Business Application Studio get the language half.

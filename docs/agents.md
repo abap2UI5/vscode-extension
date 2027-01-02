@@ -4,6 +4,43 @@ What an agent can do through the extension, and what it is asked before.
 The setup for every agent is on the
 [AI page](https://abap2ui5.github.io/docs/get_started/ai.html) of the documentation.
 
+## The two MCP servers
+
+Both are registered for every MCP client in the window and appear in `MCP:
+List Servers`; *Show MCP Status* says what is running.
+
+- **abap2UI5** (`abap2ui5.mcp.enabled`) is the
+  [abap2UI5 MCP server](https://github.com/abap2UI5/mcp-server): looking up
+  the API and samples, checking a view, building and running an app in a
+  sandbox, without an SAP system. It is started with `npx`, so it needs
+  Node.js.
+- **abap2UI5 System** (`abap2ui5.mcp.system`) is part of the extension and
+  works with your configured systems and your stored logon. An agent can use
+  these tools without further permission:
+
+| Tool | What it does |
+| --- | --- |
+| `list_systems` | The configured systems and which one is active. No system contact. |
+| `search_apps` | Class names on the active system that start with `query` (ADT quick search, at most 50). |
+| `run_app_on_system` | Starts a class on the active system in headless Chromium and returns a screenshot. That runs the app's start code there, so it is refused on a production system. Needs *Install Render Gate*. |
+| `check_view_source` | The editor's view check over source the agent passes in, with your VS Code settings. No system contact. |
+| `get_traffic` | The recent lines of the traffic log: path, status and time of each request, no bodies. |
+
+Everything that operates an app or writes code is in the next two sections
+and off until you allow it.
+
+## Chat tools in the editor
+
+The editor's own chat (Copilot and others) gets three read-only tools for
+what only this window knows. Name them in a prompt with `#`, or let the agent
+pick them; `abap2ui5.chatTools` switches them off.
+
+| Tool | What it answers |
+| --- | --- |
+| `#abap2ui5Findings` | The view check's findings of the active file, as the Problems panel shows them |
+| `#abap2ui5View` | The XML view the active app class builds, reconstructed from its source |
+| `#abap2ui5Model` | The live JSON model of the app in the preview (desktop only). It can hold business data. |
+
 ## Agent app tools on the system
 
 The **abap2UI5 System** MCP server offers four tools that operate an

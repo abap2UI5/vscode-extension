@@ -59,6 +59,8 @@ What to know:
 "Debug App (No System)", debugger type `abap2ui5-local`) starts the app in
 the active editor on the **Local (transpiled)** backend with a debugger:
 
+- set a breakpoint with a click left of the line number - in an app class
+  **F9** runs the app instead of toggling one;
 - breakpoints in the `.abap` files of the built folder - the class and its
   local-class include - with a condition if wanted (`lv_x = 5`,
   `lv_a > lv_b`, `lv_x IS INITIAL`). A breakpoint on a comment, a `DATA` or

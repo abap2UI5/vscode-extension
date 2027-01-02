@@ -23,7 +23,7 @@ Also on [Open VSX](https://open-vsx.org/extension/abap2ui5/abap2ui5)
 [release](https://github.com/abap2UI5/vscode-extension/releases/latest)
 carries the `.vsix` for an installation without Marketplace access.
 
-`*.abap` files are recognised without anything else installed. For syntax
+Needs VS Code 1.101 or later. `*.abap` files are recognised without anything else installed. For syntax
 colors, add an ABAP language extension such as
 [ABAP](https://marketplace.visualstudio.com/items?itemName=larshp.vscode-abap).
 
@@ -39,6 +39,10 @@ colors, add an ABAP language extension such as
    ```
    https://host:44300/sap/bc/z2ui5?app_start={class}&sap-client=100
    ```
+
+   If the preview stays white, **Check System Connection** names the step
+   that fails and what fixes it. Single sign-on, a client certificate or a
+   BTP service key: see [Systems and logon](docs/systems.md).
 
 ## What you get
 
@@ -65,7 +69,8 @@ colors, add an ABAP language extension such as
   from an event to its `WHEN`, rename and Find All References across the
   literals an app is wired with, Extract to View Method, XML view to
   builder chain.
-- **Start and migrate**: app and project templates, and a converter from a
+- **Start and migrate**: app and project templates, snippets (type
+  `z2ui5`), examples for the control under the cursor, and a converter from a
   classic report to an abap-cloud-gui class.
 - **For AI agents**: the abap2UI5 MCP server for every MCP client in the
   window, chat tools, and - once you allow it - tools that operate an app on
