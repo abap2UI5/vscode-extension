@@ -237,7 +237,10 @@ export function xmlContextAt(
   }
   // the namespaces in scope at THIS element - its own declarations included
   const ns = xmlNsMapAt(source, offset);
-  const tagEnd = /[\s/>]/.exec(source.slice(open + 1))?.index;
+  // The name also ends at the next tag's `<`: with the cursor in
+  // `<Page><‸</Page>` the span ran on over it, and the accepted control took
+  // it away - `<Page><Button/Page>`.
+  const tagEnd = /[\s/><]/.exec(source.slice(open + 1))?.index;
   const nameEnd = open + 1 + (tagEnd ?? offset - open - 1);
 
   // Inside the tag name itself.
@@ -273,6 +276,11 @@ export function xmlContextAt(
   if (openQuote) {
     const start = nameEnd + attrs.lastIndexOf(openQuote) + 1;
     const closeQuote = source.indexOf(openQuote, start);
+    /* Never past the cursor's line: a value whose closing quote is not typed
+     * yet "ended" at the next attribute's OPENING one a line below, and a
+     * completion cannot replace more than one line. */
+    const eol = /\r?\n/.exec(source.slice(offset));
+    const lineEnd = eol ? offset + eol.index : source.length;
     const member = new RegExp(
       `([\\w:.]+)\\s*=\\s*${openQuote}[^${openQuote}]*$`
     ).exec(attrs)?.[1];
@@ -283,7 +291,7 @@ export function xmlContextAt(
           member,
           prefix: source.slice(start, offset),
           start,
-          end: closeQuote < 0 ? offset : closeQuote,
+          end: closeQuote < 0 || closeQuote > lineEnd ? offset : closeQuote,
         }
       : undefined;
   }

@@ -177,6 +177,29 @@ test("raw XML: the tag name, an attribute and a value", () => {
   assert.equal(value?.member, "type");
 });
 
+test("raw XML: a name being typed in front of a tag leaves that tag alone", () => {
+  for (const [marked, prefix] of [
+    ['<Page xmlns="sap.m"><‸</Page>', ""],
+    ['<Page xmlns="sap.m"><Bu‸</Page>', "Bu"],
+    ['<Page xmlns="sap.m"><Bu‸<Text/></Page>', "Bu"],
+  ]) {
+    const { source } = at(marked);
+    const context = xmlAt(marked);
+    assert.equal(context?.kind, "control");
+    assert.equal(source.slice(context!.start, context!.end), prefix);
+  }
+});
+
+test("raw XML: a value without its closing quote ends on its own line", () => {
+  const marked = '<Button xmlns="sap.m" type="Em‸\n  text="Save"/>';
+  const context = xmlAt(marked);
+  assert.equal(context?.member, "type");
+  assert.equal(at(marked).source.slice(context!.start, context!.end), "Em");
+  // one that is closed on a later line still is a value position
+  const multi = xmlAt('<Button xmlns="sap.m" text="a‸\n  b" type="x"/>');
+  assert.equal(multi?.member, "text");
+});
+
 test("raw XML: between two tags there is nothing to offer", () => {
   assert.deepEqual(xmlNsMap('<mvc:View xmlns="sap.m">'), { "": "sap.m" });
   assert.equal(xmlAt('<mvc:View xmlns="sap.m">\n  ‸\n</mvc:View>'), undefined);
