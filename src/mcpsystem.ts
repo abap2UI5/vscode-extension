@@ -208,7 +208,8 @@ function buildTools(deps: SystemMcpDeps): McpTool[] {
             .join("\n") +
             "\n\n* = active system" +
             (systems.some((s) => s.role === "production")
-              ? "\n[production] = app_start and app_act are refused there"
+              ? "\n[production] = nothing is started, operated or pushed there: " +
+                "run_app_on_system, app_start, app_act and push_and_activate are refused"
               : "")
         );
       },
