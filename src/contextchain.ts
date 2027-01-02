@@ -217,8 +217,11 @@ interface ChainStatement {
   end: number;
   handle?: string;
   assigns?: string;
+  /** `METHOD …` / `ENDMETHOD`: no chain runs on across it. */
+  boundary?: boolean;
 }
 
+const METHOD_BOUNDARY = /^\s*(?:END)?METHOD\b/i;
 const ASSIGNED_CHAIN =
   /^\s*(?:DATA\(\s*(\w+)\s*\)|(\w+))\s*=\s*(?:(\w+)\s*->|\w+\s*=>\s*factory\s*\()/i;
 const HANDLE_CHAIN = /^\s*(\w+)\s*->/;
@@ -250,6 +253,9 @@ function chainStatementsUncached(source: string): ChainStatement[] {
   return abapStatements(source).map((statement) => {
     const end = statement.start + statement.text.length;
     const text = code.slice(statement.start, end);
+    if (METHOD_BOUNDARY.test(text)) {
+      return { start: statement.start, end, boundary: true };
+    }
     const assigned = ASSIGNED_CHAIN.exec(text);
     if (assigned) {
       return {
@@ -271,6 +277,13 @@ function chainStatementsUncached(source: string): ChainStatement[] {
  * returned is called with each call's offset, in source order, and begins
  * the call's statement on `stack` whenever it is a new one. The index only
  * ever moves forward, so a walk pays one pass over the statement table.
+ *
+ * A method starts on the root: a view helper written on its parameter
+ * (`io_page->ele( \`List\` )`) says nothing about where it goes, and walked
+ * on from the method above it the List landed inside the last container that
+ * method had left open - in the outline, and as the owner an `a( )` completed
+ * against. The handles stay: a helper that names its parameter like the
+ * variable it is passed is still resolved through it.
  */
 function statementEntry<T>(
   source: string,
@@ -283,6 +296,10 @@ function statementEntry<T>(
     while (ix + 1 < statements.length && statements[ix + 1].start <= offset) {
       ix++;
       moved = true;
+      if (statements[ix].boundary) {
+        stack.endStatement();
+        stack.push("factory");
+      }
     }
     if (moved) {
       stack.beginStatement(statements[ix].handle, statements[ix].assigns);

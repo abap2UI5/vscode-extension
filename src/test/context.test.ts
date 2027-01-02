@@ -966,6 +966,38 @@ test("the outline agrees with the linter's reconstruction of the starter class",
   assert.deepEqual(labelTree(viewOutline(source)), linterTree(docs[0].children));
 });
 
+test("a view helper starts on the root, not inside the method above it", () => {
+  const { viewOutline } = require("../context") as typeof import("../context");
+  const helpers =
+    "METHOD render_header.\n" +
+    "  io_page->ele( `headerContent` )->ele( `Toolbar`\n" +
+    "      )->tag( `Button` )->a( n = `text` v = `New` ).\n" +
+    "ENDMETHOD.\n" +
+    "METHOD render_table.\n";
+  assert.deepEqual(
+    labelTree(
+      viewOutline(helpers + "  io_page->ele( `List` )->tag( `StandardListItem` ).\nENDMETHOD.\n")
+    ),
+    [
+      { headerContent: [{ Toolbar: [{ Button: [] }] }] },
+      { List: [{ StandardListItem: [] }] },
+    ]
+  );
+  // what `io_page` points at is not in this method: no control, rather than
+  // the Button the method above ended on
+  assert.equal(abapAt(helpers + "  io_page->a( n = `‸` ).\n"), undefined);
+  // a parameter named like the variable it is passed still resolves
+  assert.equal(
+    abapAt(
+      "METHOD main.\n  DATA(view) = z2ui5_cl_ui5_view_builder=>factory( ).\n" +
+        "  DATA(page) = view->ele( `Shell` )->ele( `Page` ).\n" +
+        "  render( page ).\nENDMETHOD.\n" +
+        "METHOD render.\n  page->a( n = `‸` ).\nENDMETHOD.\n"
+    )?.control,
+    "sap.m.Page"
+  );
+});
+
 test("a member written on the handle belongs to the handle's element", () => {
   // right after the capture, Page has no children yet: page->a( ) is Page's
   const head = STARTER.slice(0, STARTER.indexOf("page->tag( `Input`"));
