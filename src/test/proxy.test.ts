@@ -2608,3 +2608,12 @@ test("HTML the app itself fetches is handed over as the system sent it", async (
     server.close();
   }
 });
+
+test("injectRuntimeHook: a page full of unclosed `<head` is read once", () => {
+  const page = "<head ".repeat(50_000);
+  const started = Date.now();
+  assert.ok(injectRuntimeHook(page).endsWith(page));
+  assert.ok(Date.now() - started < 2000, `took ${Date.now() - started} ms`);
+  // no `>` behind any `<head`: the `<html>` in front of it takes the hook
+  assert.ok(injectRuntimeHook(`<html>${page}`).startsWith("<html><script>"));
+});
