@@ -105,6 +105,32 @@ export interface LoadedClientCertificate {
 }
 
 /**
+ * What to tell the user about files the TLS library would not take. The
+ * reason is read from the library's own words, in both spellings: OpenSSL
+ * (a remote host's Node) writes "bad decrypt", BoringSSL (the Electron VS
+ * Code itself runs on) `BAD_DECRYPT` - and `INCORRECT_PASSWORD` for a
+ * PKCS#12 that OpenSSL calls a "mac verify failure".
+ */
+export function unusableCertificateMessage(reason: string): string {
+  if (/mac verify failure|bad[ _]decrypt|bad password|incorrect[ _]password|interrupted or cancelled/i.test(reason)) {
+    return (
+      "the passphrase does not open the client certificate - choose it again " +
+      'with "abap2UI5: Choose Client Certificate" and enter the passphrase'
+    );
+  }
+  if (/key[ _]values[ _]mismatch/i.test(reason)) {
+    return (
+      "the private key does not belong to the client certificate - choose " +
+      'the matching pair with "abap2UI5: Choose Client Certificate"'
+    );
+  }
+  return (
+    `the client certificate cannot be used (${reason}) - choose a ` +
+    '.pfx/.p12 file or a PEM certificate and key with "abap2UI5: Choose Client Certificate"'
+  );
+}
+
+/**
  * Reads the chosen files and checks that they make a usable certificate:
  * the passphrase opens it, certificate and key belong together, and it has
  * not expired. Throws a {@link ClientCertificateError} that says which of
@@ -147,22 +173,8 @@ export async function loadClientCertificate(
     // not public API: read when it is there, the expiry check is skipped when not
     der = context.context?.getCertificate?.() ?? undefined;
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    if (/mac verify failure|bad decrypt|bad password|interrupted or cancelled/i.test(message)) {
-      throw new ClientCertificateError(
-        "the passphrase does not open the client certificate - choose it again " +
-          'with "abap2UI5: Choose Client Certificate" and enter the passphrase'
-      );
-    }
-    if (/key values mismatch/i.test(message)) {
-      throw new ClientCertificateError(
-        "the private key does not belong to the client certificate - choose " +
-          'the matching pair with "abap2UI5: Choose Client Certificate"'
-      );
-    }
     throw new ClientCertificateError(
-      `the client certificate cannot be used (${message}) - choose a ` +
-        '.pfx/.p12 file or a PEM certificate and key with "abap2UI5: Choose Client Certificate"'
+      unusableCertificateMessage(err instanceof Error ? err.message : String(err))
     );
   }
 
@@ -212,13 +224,19 @@ export async function loadClientCertificate(
  * Whether a TLS error is the SYSTEM refusing the client side of the handshake
  * - it wants a client certificate, or does not accept the one presented.
  * These are the alerts a server sends (`ERR_SSL_..._ALERT_...`); a server
- * certificate this side cannot verify is `certtrust.ts`'s business.
+ * certificate this side cannot verify is `certtrust.ts`'s business. Before
+ * TLS 1.3 the alert arrives while the request is being written and Node's code
+ * is a bare `EPROTO`: then the message names the alert, in OpenSSL's words or
+ * as BoringSSL's identifier - or it is `clientCertificateRefusal`'s sentence
+ * already, which is what the proxy hands the connection check.
  */
 export function isClientCertificateRefusal(code: string | undefined, message = ""): boolean {
   return (
     /ALERT_(CERTIFICATE_REQUIRED|BAD_CERTIFICATE|UNKNOWN_CA|CERTIFICATE_UNKNOWN|CERTIFICATE_EXPIRED|CERTIFICATE_REVOKED|UNSUPPORTED_CERTIFICATE|ACCESS_DENIED|HANDSHAKE_FAILURE)/.test(
       code ?? ""
-    ) || /alert (certificate required|bad certificate|unknown ca|certificate unknown)/i.test(message)
+    ) || /alert[ _](certificate[ _]required|bad[ _]certificate|unknown[ _]ca|certificate[ _]unknown|handshake[ _]failure)|client certificate in the TLS handshake/i.test(
+      message
+    )
   );
 }
 
@@ -236,7 +254,7 @@ export function clientCertificateRefusal(
   if (!isClientCertificateRefusal(typeof code === "string" ? code : undefined, message)) {
     return undefined;
   }
-  const what = /CERTIFICATE_REQUIRED|certificate required/i.test(`${String(code)} ${message}`)
+  const what = /certificate[ _]required|handshake[ _]failure/i.test(`${String(code)} ${message}`)
     ? "requires a client certificate in the TLS handshake"
     : "refused the client certificate in the TLS handshake";
   return authKind === "certificate"
