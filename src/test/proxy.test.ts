@@ -2379,3 +2379,67 @@ test("a quiet request is given up after the forward timeout - unless the debugge
     await new Promise((r) => system.close(r));
   }
 });
+
+// ---------------------------------------------------------------------------
+// A late answer, a pending logon, a compressed rejection
+// ---------------------------------------------------------------------------
+
+test("a late 401 to the previous logon does not stop the one entered since", async () => {
+  const held: http.ServerResponse[] = [];
+  const system = await scriptedSystem((req, res) => {
+    if (req.headers.authorization === `Basic ${Buffer.from("u:old").toString("base64")}`) {
+      held.push(res); // the slow rejection of a burst
+      return;
+    }
+    res.writeHead(200, { "content-type": "text/plain" }).end("welcome");
+  });
+  const proxy = new SapProxy();
+  const reported: number[] = [];
+  proxy.onResponse = ({ status }) => reported.push(status);
+  try {
+    await proxy.start(system.origin, "u", "old");
+    const forwarded = throughProxy(proxy, "/a");
+    const looked = proxy.fetchFromSystem("/b");
+    while (held.length < 2) {
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    await proxy.start(system.origin, "u", "new");
+    for (const res of held) {
+      res.writeHead(401, { "www-authenticate": 'Basic realm="SAP"' }).end("no");
+    }
+    assert.equal((await forwarded).status, 401);
+    assert.equal((await looked).status, 401);
+    assert.deepEqual(reported, [], "nobody is asked to re-enter a logon that was replaced");
+    const answer = await throughProxy(proxy, "/c");
+    assert.equal(answer.status, 200, answer.body);
+  } finally {
+    await proxy.stop();
+    system.close();
+  }
+});
+
+test("a 401 of the system switched away from does not stop the next one", async () => {
+  let late: http.ServerResponse | undefined;
+  const old = await scriptedSystem((_req, res) => {
+    late = res;
+  });
+  const next = await scriptedSystem((_req, res) => {
+    res.writeHead(200, { "content-type": "text/plain" }).end("welcome");
+  });
+  const proxy = new SapProxy();
+  try {
+    await proxy.start(old.origin, "u", "old");
+    const looked = proxy.fetchFromSystem("/sap/bc/adt/x");
+    while (!late) {
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    await proxy.start(next.origin, "u", "new");
+    late.writeHead(401).end("no");
+    assert.equal((await looked).status, 401);
+    assert.equal((await throughProxy(proxy, "/c")).status, 200);
+  } finally {
+    await proxy.stop();
+    old.close();
+    next.close();
+  }
+});

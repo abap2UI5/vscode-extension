@@ -400,19 +400,32 @@ export class SapProxy {
 
   /**
    * What a 401 from the system does to the breaker - the strategy's answer:
-   * `"rejected"` trips `authRejected`, `"expired"` trips `authExpired`. A
-   * proxy stopped while the request was under way has no strategy left; the
-   * answer then counts as rejected, as it always did. True when the logon
-   * EXPIRED (for the report).
+   * `"rejected"` trips `authRejected`, `"expired"` trips `authExpired`. Only
+   * for an answer to the CURRENT logon (`superseded`): a late one is about a
+   * logon nobody uses any more. True when the logon EXPIRED (for the report).
    */
-  private tripBy401(authenticate: string | undefined): boolean {
-    const verdict = this.auth ? this.auth.onUnauthorized({ authenticate }) : "rejected";
+  private tripBy401(auth: AuthStrategy | undefined, authenticate: string | undefined): boolean {
+    if (!auth || this.superseded(auth)) {
+      return false;
+    }
+    const verdict = auth.onUnauthorized({ authenticate });
     if (verdict === "rejected") {
       this.authRejected = true;
     } else if (verdict === "expired") {
       this.authExpired = true;
     }
     return verdict === "expired";
+  }
+
+  /**
+   * Whether the logon a request was sent with has been replaced since - by
+   * re-entered credentials, or by a switch of system. A page sends dozens of
+   * requests at once and a rejection may take seconds: one that arrived after
+   * the new logon was handed in stopped THAT one, and asked the user for
+   * the credentials they had just entered.
+   */
+  private superseded(auth: AuthStrategy | undefined): boolean {
+    return this.auth !== auth;
   }
 
   /** Whether a non-401 answer means the logon ran out (`classifyAnswer`) -
@@ -774,8 +787,12 @@ export class SapProxy {
             const authenticate = headerValue(res.headers["www-authenticate"]);
             // a sliding session renews here too
             this.withoutOwnCookies(res.headers["set-cookie"], auth);
-            if ((status === 401 || status === 403) && !options.background) {
-              const expired = status === 401 && this.tripBy401(authenticate);
+            if (
+              (status === 401 || status === 403) &&
+              !options.background &&
+              !this.superseded(auth)
+            ) {
+              const expired = status === 401 && this.tripBy401(auth, authenticate);
               this.onResponse?.({
                 status,
                 path,
@@ -1128,7 +1145,8 @@ export class SapProxy {
         // anything. A 401 also stops the burst of retries (`authRejected`).
         const expired =
           status === 401 &&
-          this.tripBy401(headerValue(proxyRes.headers["www-authenticate"]));
+          this.tripBy401(auth, headerValue(proxyRes.headers["www-authenticate"]));
+        const current = !this.superseded(auth);
         let sniff = "";
         const sniffDecoder = new StringDecoder("utf8");
         proxyRes.on("data", (chunk: Buffer) => {
@@ -1141,7 +1159,7 @@ export class SapProxy {
         });
         let reported = false;
         const reportRejection = () => {
-          if (reported) {
+          if (reported || !current) {
             return;
           }
           reported = true;
@@ -1565,19 +1583,21 @@ export class SapProxy {
       const status = proxyRes.statusCode ?? 502;
       const expired =
         status === 401
-          ? this.tripBy401(headerValue(proxyRes.headers["www-authenticate"]))
+          ? this.tripBy401(auth, headerValue(proxyRes.headers["www-authenticate"]))
           : this.expiredBy(auth, {
               status,
               location: headerValue(proxyRes.headers.location),
               contentType: headerValue(proxyRes.headers["content-type"]),
               expectsData: true,
             });
-      this.onResponse?.({
-        status,
-        path,
-        authenticate: headerValue(proxyRes.headers["www-authenticate"]),
-        ...(expired ? { expired } : {}),
-      });
+      if (!this.superseded(auth)) {
+        this.onResponse?.({
+          status,
+          path,
+          authenticate: headerValue(proxyRes.headers["www-authenticate"]),
+          ...(expired ? { expired } : {}),
+        });
+      }
       // Ended AND destroyed once the refusal is out: nothing reads this socket
       // any more, and a WebSocket client has its first frame ready to send -
       // unread bytes keep a half-open socket from ever closing, and
