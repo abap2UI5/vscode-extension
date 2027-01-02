@@ -356,6 +356,16 @@ export function driftMessage(drift: LinterDrift, folder?: string): string {
   );
 }
 
+/** The drift the one notice of a window is about: the first folder's whose
+ *  drift was not put away with "Don't Show Again" - taking the first of all,
+ *  one dismissed folder silenced every folder after it. */
+export function driftToShow<T extends { drift: LinterDrift }>(
+  found: readonly T[],
+  dismissed: readonly string[]
+): T | undefined {
+  return found.find(({ drift }) => !dismissed.includes(driftKey(drift)));
+}
+
 /** The key "Don't Show Again" stores: the bundled release and the project's
  *  statement - a later, different drift (an extension update, a bump that
  *  went the wrong way) is news again. */

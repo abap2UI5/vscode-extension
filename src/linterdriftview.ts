@@ -1,6 +1,6 @@
 import * as vscode from "vscode";
 import { LINTER_RELEASE } from "./linterrelease";
-import { driftKey, driftMessage, driftOf, LinterDrift, ProjectFiles } from "./linterdrift";
+import { driftKey, driftMessage, driftOf, driftToShow, LinterDrift, ProjectFiles } from "./linterdrift";
 
 /*
  * The plumbing around `linterdrift.ts`: reads a workspace folder's linter
@@ -80,12 +80,9 @@ export function registerLinterDrift(
         found.push({ folder, drift });
       }
     }
-    const first = found[0];
-    if (!first || notified) {
-      return;
-    }
     const dismissed = context.workspaceState.get<string[]>(DISMISSED_KEY, []);
-    if (dismissed.includes(driftKey(first.drift))) {
+    const first = driftToShow(found, dismissed);
+    if (!first || notified) {
       return;
     }
     notified = true; // one notice per workspace and session

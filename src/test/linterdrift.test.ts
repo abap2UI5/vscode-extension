@@ -4,6 +4,7 @@ import {
   declaredSpec,
   differs,
   driftKey,
+  driftToShow,
   driftMessage,
   driftOf,
   installedVersion,
@@ -134,6 +135,20 @@ test("a consumer app pinned behind: the notice names both versions and what it m
   assert.match(message, /differ from what CI reports/);
   assert.match(driftMessage(drift, "app"), /\(app\/package\.json\)/);
   assert.equal(driftKey(drift), "0.13.2|package.json|^0.11.3");
+});
+
+test("a dismissed drift of one folder does not silence the next folder's", () => {
+  const of = (spec: string) => ({
+    folder: spec,
+    drift: driftOf(BUNDLED, {
+      packageJson: `{"devDependencies":{"@abap2ui5/linter":"${spec}"}}`,
+      workflows: [],
+    })!,
+  });
+  const found = [of("^0.11.3"), of("^0.10.0")];
+  assert.equal(driftToShow(found, [])?.folder, "^0.11.3");
+  assert.equal(driftToShow(found, [driftKey(found[0].drift)])?.folder, "^0.10.0");
+  assert.equal(driftToShow(found, found.map((f) => driftKey(f.drift))), undefined);
 });
 
 test("only a workflow speaks: an old npx pin is drift, a tag or a major tag is not", () => {
