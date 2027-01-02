@@ -117,3 +117,19 @@ test("bump: a run that left no pull request behind is an issue, every other run 
     assert.match(report(failed, "7")[0], /^issue comment 7 /);
   }
 });
+
+test("release: every gate of ci.yml runs in a job the release waits for", () => {
+  const release = jobsOf(read("release.yml"));
+  const needs = /^ {4}needs: \[(.+)\]$/m.exec(release.get("release")!)![1].split(", ");
+  /** What a job runs, as far as it is a gate - `test:coverage` repeats
+   *  `npm test` for a table and gates nothing. */
+  const gatesOf = (job: string): string[] =>
+    [...job.matchAll(/\bnpm (?:test|run [\w:-]+)/g)]
+      .map((m) => m[0])
+      .filter((command) => command !== "npm run test:coverage");
+  for (const [name, job] of jobsOf(read("ci.yml"))) {
+    assert.ok(gatesOf(job).length > 0, `the scan reads nothing out of ${name}`);
+    assert.ok(needs.includes(name), `the release job does not wait for ${name}`);
+    assert.deepEqual(gatesOf(release.get(name) ?? ""), gatesOf(job), name);
+  }
+});

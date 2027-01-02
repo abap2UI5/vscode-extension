@@ -49,12 +49,12 @@ name: Release
 # other's "already exists" as done.
 #
 # ---------------------------------------------------------------------------
-# Four jobs, because of what the token can do in each. The build runs
+# Five jobs, because of what the token can do in each. The build runs
 # `npm ci`, the tests and two VS Code downloads - hundreds of packages and
 # their install scripts - and none of that needs to write to the repository.
 # It used to run with a `contents: write` GITHUB_TOKEN that actions/checkout
 # had persisted into .git/config, so every dependency in the tree could have
-# pushed a tag or cut a release. Now `build` and `desktop` get a read token
+# pushed a tag or cut a release. Now `build`, `desktop` and `windows` get a read token
 # and keep it out of the checkout, `release` is the only job with
 # `contents: write` and runs no npm at all - it downloads the .vsix the build
 # uploaded, tags, and creates the release - and `publish` installs the tree
@@ -223,8 +223,7 @@ jobs:
           path: ${{ steps.meta.outputs.vsix }}
           if-no-files-found: error
 
-  # The desktop half of the same question the web smoke test answers, and the
-  # one ci.yml gate a release still skipped: `src/extension.ts`, the Session
+  # The desktop half of the same question the web smoke test answers: `src/extension.ts`, the Session
   # wiring and `dist/properties.json` resolved next to the packaged bundle
   # only prove themselves in a real VS Code. Same job as ci.yml's `desktop`,
   # step for step, so the two cannot drift apart.
@@ -285,11 +284,31 @@ jobs:
           ABAP2UI5_VSCODE_VERSION: minimum
         run: xvfb-run -a npm run test:desktop
 
+  # ci.yml's `windows` job: a tag can point at a commit CI never saw, and the
+  # shell quoting, the process trees and the paths the suite covers are only
+  # proven for Windows on Windows. src/test/workflows.test.ts fails when
+  # ci.yml grows a job or a gate that a release does not wait for.
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+      - run: npm test
+
   # The only job that writes. No npm here: it needs the manifest's changelog
   # and the commit to tag, both of which the checkout has, and the .vsix,
   # which the build uploaded.
   release:
-    needs: [build, desktop]
+    needs: [build, desktop, windows]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
