@@ -246,12 +246,17 @@ export function allowFraming(html: string): string {
 }
 
 export function injectRuntimeHook(html: string): string {
-  const head = /<head[^>]*>/i.exec(html);
+  // Looked for outside comments (blanked, so the positions stay) and as whole
+  // tag names: a `<head>` inside a comment would take the hook with it, and
+  // in a page that leaves the optional tag out `<head` used to match
+  // `<header>` - far behind the bootstrap the hook has to precede.
+  const markup = html.replace(/<!--[\s\S]*?-->/g, (comment) => " ".repeat(comment.length));
+  const head = /<head(?![\w:-])[^>]*>/i.exec(markup);
   if (head) {
     const at = head.index + head[0].length;
     return html.slice(0, at) + RUNTIME_HOOK + html.slice(at);
   }
-  const root = /<html[^>]*>/i.exec(html);
+  const root = /<html(?![\w:-])[^>]*>/i.exec(markup);
   if (root) {
     const at = root.index + root[0].length;
     return html.slice(0, at) + RUNTIME_HOOK + html.slice(at);

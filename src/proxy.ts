@@ -1104,7 +1104,13 @@ export class SapProxy {
       (/text\/html/i.test(String(req.headers.accept ?? "")) ||
         req.headers["sec-fetch-dest"] === "document" ||
         req.headers["sec-fetch-dest"] === "iframe");
-    if (expectsHtml) {
+    // HTML the app fetches itself (jQuery's dataType "html" sends the same
+    // `Accept`) is its data, no document: the hook inside a fragment ran once
+    // more when the app inserted it. A browser says which of the two it is;
+    // `Accept` decides only for a client that does not.
+    const dest = headerValue(req.headers["sec-fetch-dest"]);
+    const plantsHook = expectsHtml && (!dest || /^(document|iframe|frame)$/.test(dest));
+    if (plantsHook) {
       headers["accept-encoding"] = "identity";
     }
 
@@ -1322,7 +1328,7 @@ export class SapProxy {
       // body is streamed through untouched.
       const contentType = String(proxyRes.headers["content-type"] ?? "");
       const injectable =
-        expectsHtml &&
+        plantsHook &&
         /text\/html/i.test(contentType) &&
         !proxyRes.headers["content-encoding"] &&
         (proxyRes.statusCode ?? 0) !== 304;

@@ -2553,3 +2553,58 @@ test("the reason of a compressed rejection is read, not quoted as bytes", async 
     system.close();
   }
 });
+
+// ---------------------------------------------------------------------------
+// Where the hook goes, and where it does not
+// ---------------------------------------------------------------------------
+
+test("a <header>, or a <head> inside a comment, is not the document's head", () => {
+  const headless =
+    `<!doctype html><html><title>x</title><script src="sap-ui-core.js"></script>` +
+    `<body><header>h</header></body></html>`;
+  assert.ok(injectRuntimeHook(headless).startsWith("<!doctype html><html><script>/*abap2ui5-runtime-hook*/"));
+
+  const commented =
+    `<!-- keep this above <head> --><html><head lang="en"><title>x</title></head></html>`;
+  const out = injectRuntimeHook(commented);
+  assert.ok(out.includes(`<head lang="en"><script>/*abap2ui5-runtime-hook*/`), out.slice(0, 120));
+});
+
+test("HTML the app itself fetches is handed over as the system sent it", async () => {
+  // jQuery's dataType "html" asks for text/html as a navigation does - the
+  // hook in a fragment would run a second time once the app inserts it
+  const fragment = `<div data-sap-ui-frameOptions="trusted">template</div>`;
+  const server = await htmlSystem(fragment);
+  const proxy = new SapProxy();
+  try {
+    await proxy.start(server.origin, "user", "pass");
+    const headers = { accept: "text/html, */*; q=0.01" };
+    const path = `${tokenPath(proxy)}/fragment.html`;
+    const fetched = await rawGet(proxy, path, { ...headers, "sec-fetch-dest": "empty" });
+    assert.equal(fetched.body, fragment);
+    for (const dest of ["document", "iframe", "frame"]) {
+      const navigated = await rawGet(proxy, path, { ...headers, "sec-fetch-dest": dest });
+      assert.ok(navigated.body.includes("abap2ui5-runtime-hook"), dest);
+    }
+    // it still is HTML that was asked for - a logon that reads a form in
+    // reply to a data request as its expiry must not read this one so
+    const asked: boolean[] = [];
+    await proxy.start(server.origin, {
+      kind: "test",
+      requestHeaders: () => ({}),
+      onUnauthorized: () => "ignore",
+      classifyAnswer: ({ expectsData }) => {
+        asked.push(expectsData);
+        return "ok";
+      },
+    });
+    await rawGet(proxy, path, { ...headers, "sec-fetch-dest": "empty" });
+    assert.deepEqual(asked, [false]);
+    // a client that is no browser says nothing about the destination
+    const silent = await rawGet(proxy, path, headers);
+    assert.ok(silent.body.includes("abap2ui5-runtime-hook"));
+  } finally {
+    await proxy.stop();
+    server.close();
+  }
+});
