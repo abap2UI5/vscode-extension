@@ -134,6 +134,30 @@ test("the whole report goes through the redaction, not just the log", () => {
   assert.ok(!report.includes("acme.corp"), "no hostname anywhere in the report");
 });
 
+test("a system called by its host does not name it in the report", () => {
+  // an unnamed system goes by `shortUrl`: host, port and path, no scheme
+  const name = "sap.internal.acme.corp:44300/sap/bc/z2ui5";
+  const report = buildReport({
+    ...INPUT,
+    systems: {
+      configured: 2,
+      active: name,
+      proxyRunning: true,
+      logon: [{ name, auth: "basic" }],
+      hosts: ["sap.internal.acme.corp", "acme", "sap", "localhost"],
+    },
+    recentLog: [
+      `run: ZCL_APP on ${name} (tab)`,
+      "connection check: getaddrinfo ENOTFOUND SAP.internal.acme.corp",
+      "proxy: on localhost, sap.m.Table and sap-client stay, acme.",
+    ],
+  });
+  assert.ok(!/acme/i.test(report), report);
+  assert.match(report, /active: <host>:44300\/sap\/bc\/z2ui5/);
+  assert.match(report, /ENOTFOUND <host>/);
+  assert.match(report, /on localhost, sap\.m\.Table and sap-client stay/);
+});
+
 /** Split a markdown table row the way a renderer does: a backslash escapes
  *  the character after it, so only an UNESCAPED pipe ends a cell. */
 function cellsOf(line: string): string[] {

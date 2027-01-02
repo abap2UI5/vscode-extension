@@ -63,6 +63,24 @@ function changedSettings(keys: string[]): Record<string, unknown> {
   return out;
 }
 
+/** The hostnames of every system this window knows - an unnamed system is
+ *  called by its host, so they stand bare in the log and have to be named to
+ *  be taken out (`redactHosts`). */
+function knownHosts(context: vscode.ExtensionContext, session: Session): string[] {
+  return [
+    ...allSystems().map((system) => system.template),
+    ...Object.keys(certificatePins(context)),
+    session.proxy.systemOrigin,
+    session.currentTarget?.externalUrl,
+  ].flatMap((url) => {
+    try {
+      return url ? [new URL(url.replace(/\{class\}/gi, "X")).hostname] : [];
+    } catch {
+      return [];
+    }
+  });
+}
+
 export function registerDiagnosticsReport(
   context: vscode.ExtensionContext,
   session: Session
@@ -131,6 +149,7 @@ export function registerDiagnosticsReport(
             auth: system.auth ?? "basic",
           })),
           proxyLogon: session.proxy.authKind,
+          hosts: knownHosts(context, session),
         },
         relatedExtensions: relatedExtensions(),
         recentLog: session.recentLog(),

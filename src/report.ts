@@ -57,6 +57,9 @@ export interface ReportInput {
     logon?: Array<{ name: string; auth: string }>;
     /** The mechanism the running proxy logs on with. */
     proxyLogon?: string;
+    /** The hostnames this window knows - never shown, taken OUT of the
+     *  report wherever they stand without a url around them. */
+    hosts?: readonly string[];
   };
   /** Other extensions that matter here - the ADT ones above all. */
   relatedExtensions: string[];
@@ -177,6 +180,24 @@ export function redact(text: string): string {
         "$1<token>"
       )
   );
+}
+
+/**
+ * The known hostnames of a text, blanked where no url gives them away. An
+ * unnamed system is called by its host (`shortUrl`), so the log lines and the
+ * "active" cell carry it bare - and so does `getaddrinfo ENOTFOUND <host>`.
+ */
+export function redactHosts(text: string, hosts: readonly string[]): string {
+  const names = [...new Set(hosts.map((host) => host.toLowerCase()))]
+    .filter((host) => host && !/^(127\.0\.0\.1|localhost|\[::1\])$/.test(host))
+    .sort((a, b) => b.length - a.length)
+    .map((host) => host.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  return names.length
+    ? text.replace(
+        new RegExp(`(?<![\\w/-])(?<!\\w\\.)(?:${names.join("|")})(?![\\w-]|\\.\\w)`, "gi"),
+        "<host>"
+      )
+    : text;
 }
 
 /**
@@ -325,5 +346,5 @@ export function buildReport(input: ReportInput): string {
   out.push(...(input.recentLog.length ? input.recentLog : ["(nothing logged yet)"]));
   out.push("```");
 
-  return redact(out.join("\n")) + "\n";
+  return redactHosts(redact(out.join("\n")), input.systems.hosts ?? []) + "\n";
 }
