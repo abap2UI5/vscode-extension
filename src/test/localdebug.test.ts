@@ -266,6 +266,11 @@ test("a session: launch, breakpoints, a stop, the stack, the variables, a step, 
   assert.equal(set.body.value, "7");
   assert.deepEqual(h.host.sent.filter((m) => m.cmd === "set").at(-1)!.args, { index: 1, path: "lv_x", value: "7" });
 
+  // a row past the first block can be changed as well
+  const row = await h.request("setVariable", { variablesReference: locals[0].variablesReference, name: "75", value: "new" });
+  assert.equal(row.success, true, row.message);
+  assert.deepEqual(h.host.sent.filter((m) => m.cmd === "set").at(-1)!.args, { index: 1, path: "lt[75]", value: "new" });
+
   // a step: the host is told "over", the stop is gone
   await h.request("next", { threadId: 1 });
   assert.deepEqual(h.host.sent.filter((m) => m.cmd === "resume").at(-1)!.args, { how: "over" });

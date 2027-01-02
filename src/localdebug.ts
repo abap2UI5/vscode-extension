@@ -817,7 +817,9 @@ export class LocalDebugSession {
     if (h.kind === "scope") {
       parent = (await this.frameVariables(h.frame))[h.scope] ?? [];
     } else {
-      parent = ((await this.command("expand", { index: h.frame, path: h.node.path, offset: 0 })) as { children?: ValueNode[] }).children ?? [];
+      // a table's rows are named by their number and come in blocks: start at the one asked for
+      const offset = h.node.open === "rows" ? Math.max(0, (Number(name) || 1) - 1) : 0;
+      parent = ((await this.command("expand", { index: h.frame, path: h.node.path, offset })) as { children?: ValueNode[] }).children ?? [];
     }
     const target = parent.find((n) => n.name === name);
     if (!target) {
