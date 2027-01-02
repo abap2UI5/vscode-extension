@@ -77,6 +77,12 @@ test("a field of the wrong type or with an unknown value is ignored - the rest s
   assert.match(notes[1], /^system 'PRD': "minUi5": 1\.12 is not a string - ignored$/);
   assert.match(notes[2], /^system 'PRD': "distribution": "sapui6" is not "sapui5" or "openui5" - ignored$/);
   assert.match(notes[3], /^system #3: "minUi5": "latest" is not a UI5 version/);
+  // an entry that is skipped as a whole is named too, without its URL
+  for (const url of [undefined, 7, "https://host/x?sap-password=secret", "host/{class}", "ftp://host/{class}"]) {
+    assert.deepEqual(profileNotes([{ name: "QAS", url }]), [
+      `system 'QAS': "url" is not an http(s) URL with the {class} placeholder - the system is skipped`,
+    ]);
+  }
   assert.deepEqual(profileNotes(undefined), []);
   assert.deepEqual(profileNotes({ role: 1 }), []);
 });

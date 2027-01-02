@@ -1,4 +1,4 @@
-import { originOf } from "./urls";
+import { isUsableTemplate, originOf } from "./urls";
 
 /*
  * systemprofile - what one entry of `abap2ui5.systems` may say about its
@@ -122,7 +122,9 @@ export function profileFieldsOf(entry: unknown): ProfileFields {
 }
 
 /**
- * What was ignored in a `systems` value, one line per field, for the log.
+ * What was ignored in a `systems` value, one line per field - and per entry
+ * that is no system at all, which is otherwise just missing from the picker -
+ * for the log. The URL itself is not quoted: it may carry a password.
  * Apart from `profilesFrom` on purpose: the profiles are read on every F9,
  * status-bar update and check, the notes once per change of the setting.
  */
@@ -136,6 +138,14 @@ export function profileNotes(raw: unknown): string[] {
       entry && typeof entry === "object" && typeof (entry as { name?: unknown }).name === "string"
         ? `'${String((entry as { name: string }).name).trim()}'`
         : `#${index + 1}`;
+    if (entry && typeof entry === "object" && !Array.isArray(entry)) {
+      const url = (entry as { url?: unknown }).url;
+      if (typeof url !== "string" || !isUsableTemplate(url)) {
+        out.push(
+          `system ${name}: "url" is not an http(s) URL with the {class} placeholder - the system is skipped`
+        );
+      }
+    }
     for (const note of read(entry).notes) {
       out.push(`system ${name}: ${note}`);
     }
