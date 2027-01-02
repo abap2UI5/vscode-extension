@@ -186,3 +186,21 @@ test("the question shows subject, issuer, validity, fingerprint and the reason",
   assert.ok(lines.includes(FP_A));
   assert.match(lines, /DEPTH_ZERO_SELF_SIGNED_CERT/);
 });
+
+test("a connection refused on every address still says what happened", () => {
+  // a dual-stack name (localhost) that nobody listens on: Node's
+  // AggregateError carries an empty message of its own
+  const both = Object.assign(
+    new AggregateError([
+      Object.assign(new Error("connect ECONNREFUSED ::1:8000"), { code: "ECONNREFUSED" }),
+      Object.assign(new Error("connect ECONNREFUSED 127.0.0.1:8000"), { code: "ECONNREFUSED" }),
+    ]),
+    { code: "ECONNREFUSED" }
+  );
+  const explained = explainTlsError(both, "http://localhost:8000");
+  assert.equal(
+    explained.message,
+    "connect ECONNREFUSED ::1:8000, connect ECONNREFUSED 127.0.0.1:8000"
+  );
+  assert.equal((explained as { code?: string }).code, "ECONNREFUSED", "what the check classifies by");
+});

@@ -224,8 +224,9 @@ export function changedMessage(
 /**
  * A request error as the caller should see it: a certificate Node refused to
  * verify becomes the refusal that says how to trust it, with Node's code
- * kept (the connection check classifies by it). Everything else passes
- * through untouched.
+ * kept (the connection check classifies by it). A name whose every address
+ * refused gets the message Node leaves empty. Everything else passes through
+ * untouched.
  */
 export function explainTlsError(err: unknown, origin: string): Error {
   if (err instanceof CertificateTrustError) {
@@ -234,6 +235,15 @@ export function explainTlsError(err: unknown, origin: string): Error {
   const code = (err as { code?: unknown } | undefined)?.code;
   if (typeof code === "string" && isCertificateErrorCode(code)) {
     return new CertificateTrustError(code, untrustedMessage(origin, code));
+  }
+  if (err instanceof AggregateError && !err.message) {
+    // Node tries every address of a name (`localhost` is ::1 and 127.0.0.1)
+    // and, when all of them fail, says so with an EMPTY message - the page in
+    // the preview and the log line then ended after "proxy error:"
+    const each = err.errors.map((e) => (e instanceof Error ? e.message : String(e)));
+    return Object.assign(new Error([...new Set(each)].join(", ") || "connection failed"), {
+      code,
+    });
   }
   return err instanceof Error ? err : new Error(String(err));
 }
