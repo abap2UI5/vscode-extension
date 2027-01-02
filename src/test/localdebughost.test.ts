@@ -367,6 +367,31 @@ test("a step that stops again at once keeps its stop, and is answered before it"
   });
 });
 
+test("after the session ended nothing stops the app: no pending pause, no BREAK-POINT - and the next session stops again", async () => {
+  await overRuntime(async ({ request, session, out, settle, method, operationEnded }) => {
+    await request("launch");
+    await request("pause", { threadId: 1 }); // the app is idle: it waits for the next statement
+    await request("disconnect");
+    out.length = 0;
+    let done = false;
+    const run = method([1, 2, 3], (line) => (line === 2 ? 2 : 0)).then(() => (done = true));
+    await settle();
+    assert.equal(done, true, "the app hangs at a stop no debugger shows");
+    await run;
+    operationEnded();
+    assert.equal(session.isPaused, false);
+  });
+  await overRuntime(async ({ request, session, settle, method, operationEnded }) => {
+    await request("launch");
+    const run = method([1, 2, 3], (line) => (line === 2 ? 2 : 0));
+    await settle();
+    assert.equal(session.isPaused, true);
+    await request("continue", { threadId: 1 });
+    await run;
+    operationEnded();
+  });
+});
+
 // --------------------------------------------------------- the gate
 
 class FakeRes extends EventEmitter {

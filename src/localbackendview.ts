@@ -31,6 +31,7 @@ import {
   sourceFolderFor,
   startLocalHost,
 } from "./localbackend";
+import { silenceHost } from "./localdebug";
 
 /*
  * The "Local (transpiled)" system - the plumbing around `localbackend.ts`.
@@ -327,8 +328,11 @@ async function ensureHost(
       host.onDebugEvent((event) => debugController?.event(event));
       if (host.debug.unavailable) {
         log.appendLine(`debugger: unavailable - ${host.debug.unavailable}`);
+      } else if (debugController) {
+        debugController.attached(host);
       } else {
-        debugController?.attached(host);
+        // the session was stopped while the host was built
+        silenceHost(host);
       }
     }
     return running;

@@ -307,6 +307,26 @@ const STOP_REASON: Record<string, string> = {
 
 const RESUME_HOW: Record<string, string> = { continue: "run", next: "over", stepIn: "into", stepOut: "return" };
 
+/**
+ * What leaves a host with the debugger to run on without one (F9 goes on
+ * using it): `suspend` keeps every statement from stopping - a step under
+ * way, a BREAK-POINT in the code - until the next session's `options`, and a
+ * Pause asked for while nothing ran is taken back. Without them the next
+ * click in the app stopped where no debugger showed it, and the app hung.
+ */
+const SILENCE: readonly { cmd: string; args: Record<string, unknown> }[] = [
+  { cmd: "breakpoints", args: { list: [] } },
+  { cmd: "options", args: { raise: false, statements: false, suspend: true } },
+  { cmd: "unpause", args: {} },
+];
+
+/** Silences a host no debug session is there for. */
+export function silenceHost(host: DebugHostLink): void {
+  for (const { cmd, args } of SILENCE) {
+    host.send(JSON.stringify({ id: 0, cmd, args }));
+  }
+}
+
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export class LocalDebugSession {
@@ -329,6 +349,8 @@ export class LocalDebugSession {
   private handles = new Map<number, Handle>();
   private nextHandle = 1;
   private ended = false;
+  /** Disconnected or terminated - a host that gets ready later is not ours. */
+  private closed = false;
 
   constructor(
     private readonly emit: (message: DapMessage) => void,
@@ -345,6 +367,9 @@ export class LocalDebugSession {
   /** A (new) host with the debugger: everything set so far goes to it, and
    *  the breakpoints are verified against its build. */
   async attach(host: DebugHostLink, info: LocalDebugInfo): Promise<void> {
+    if (this.closed) {
+      return;
+    }
     this.host = host;
     this.info = info;
     this.paused = undefined;
@@ -509,6 +534,9 @@ export class LocalDebugSession {
           });
         case "launch":
           await this.hooks.launch(args);
+          if (this.closed) {
+            throw new Error("the debug session was stopped while the local backend started");
+          }
           this.respond(req);
           this.event("initialized", {});
           return;
@@ -800,12 +828,14 @@ export class LocalDebugSession {
     return { value: displayValue(node), ...(node.type ? { type: node.type } : {}) };
   }
 
-  /** The session ends: no breakpoint, no exception stop, the program goes on. */
+  /** The session ends: nothing stops the program any more, and it goes on. */
   private async end(): Promise<void> {
+    this.closed = true;
     if (this.host) {
       const quiet = () => undefined;
-      await this.command("breakpoints", { list: [] }).catch(quiet);
-      await this.command("options", { raise: false }).catch(quiet);
+      for (const { cmd, args } of SILENCE) {
+        await this.command(cmd, args).catch(quiet);
+      }
       if (this.paused) {
         await this.command("resume", { how: "run" }).catch(quiet);
       }
