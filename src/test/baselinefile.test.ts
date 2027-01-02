@@ -7,6 +7,7 @@ import {
   addAllToBaseline,
   addToBaseline,
   baselineWriteRefusal,
+  belongsInBaseline,
   readBaseline,
   rebuildBaseline,
 } from "../baselinefile";
@@ -301,4 +302,44 @@ test("a baseline in a folder that does not exist yet is created with it", () => 
   const key = addToBaseline(file, path.join(dir, "src", "zcl_b.clas.abap"), FINDING, dir);
   assert.ok(key.startsWith("../src/"));
   assert.equal(loadBaseline(file).get(key), 1);
+});
+
+/* With `"baseline": "lint/baseline.json"` the sources were compared against
+ * lint/, none lay in it, and a rebuild wrote an empty file. */
+test("what goes into a rebuilt baseline is judged from the config's directory", () => {
+  const configFile = path.join(path.sep, "repo", "abap2ui5lint.jsonc");
+  const governing = { configFile, ignore: ["^src/gen/"] };
+  const at = (...p: string[]) => path.join(path.sep, "repo", ...p);
+  assert.ok(belongsInBaseline({ path: at("src", "zcl_a.clas.abap"), configFile }, governing));
+  assert.ok(!belongsInBaseline({ path: at("src", "gen", "zcl_a.clas.abap"), configFile }, governing));
+  assert.ok(!belongsInBaseline({ path: at(".x", "zcl_a.clas.abap"), configFile }, governing));
+  assert.ok(
+    !belongsInBaseline(
+      { path: at("app", "zcl_a.clas.abap"), configFile: at("app", "abap2ui5lint.jsonc") },
+      governing
+    )
+  );
+  assert.ok(!belongsInBaseline({ path: at("src", "zcl_a.clas.abap"), configFile: undefined }, governing));
+});
+
+test("a rebuild over a subfolder keeps the entries of the files it did not look at", () => {
+  const dir = tmp();
+  const file = path.join(dir, "abap2ui5lint-baseline.json");
+  for (const app of ["a", "b"]) {
+    fs.mkdirSync(path.join(dir, app));
+    fs.writeFileSync(path.join(dir, app, "zcl_x.clas.abap"), "");
+  }
+  fs.writeFileSync(
+    file,
+    JSON.stringify({
+      findings: {
+        "a/zcl_x.clas.abap|fixed|||": 1,
+        "b/zcl_x.clas.abap|other|||": 2,
+        "b/zcl_gone.clas.abap|other|||": 1,
+      },
+    })
+  );
+  // the sweep reports files with findings only - a/ was walked and is clean now
+  rebuildBaseline(file, [], dir, [path.join(dir, "a")]);
+  assert.deepEqual([...loadBaseline(file)], [["b/zcl_x.clas.abap|other|||", 2]]);
 });

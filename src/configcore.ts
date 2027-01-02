@@ -24,6 +24,11 @@ import type { CheckOptions, SettingsOptions } from "./lintconfig";
 /** Config file names, in the linter's own discovery order. */
 export const CONFIG_FILE_NAMES = ["abap2ui5lint.jsonc", "abap2ui5lint.json"];
 
+/** The baseline the CLI reads when nothing names one: this file next to the
+ *  config, when it is there (`DEFAULT_BASELINE_FILE` in the linter's
+ *  lib/cli/support.mjs, which no subpath exports). */
+export const DEFAULT_BASELINE_NAME = "abap2ui5lint-baseline.json";
+
 /** The directory part of a '/'-separated path, "" for a bare file name. */
 export function dirOf(filePath: string): string {
   const cut = filePath.lastIndexOf("/");

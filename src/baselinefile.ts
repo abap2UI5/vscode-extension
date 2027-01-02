@@ -1,7 +1,8 @@
 import * as fs from "fs";
 import * as path from "path";
 import { PropertyFinding } from "@abap2ui5/linter/properties";
-import { baselineBase, findingKey, migrateKey } from "@abap2ui5/linter/baseline";
+import { baselineBase, findingKey, migrateKey, updateBaseline } from "@abap2ui5/linter/baseline";
+import { cliCollects } from "./checkcore";
 
 /*
  * Reading and appending to the repo's abap2ui5lint baseline file.
@@ -214,21 +215,27 @@ export function baselineKeys(
  * would be a file nobody can keep green. What it costs is that every waiver
  * here is a waiver of something that exists today, which is exactly the
  * promise a baseline makes.
+ *
+ * Replaced is what was LOOKED AT: the files handed in and everything under
+ * `walked`, the folder the sweep covered. An entry of an existing file
+ * elsewhere stays (the linter's own `updateBaseline`) - with only a subfolder
+ * of the repository open, the rebuild used to drop every other entry.
  */
 export function rebuildBaseline(
   baselineFile: string,
   files: ReadonlyArray<{ file: string; findings: readonly PropertyFinding[] }>,
-  root: string | undefined
+  root: string | undefined,
+  walked: readonly string[] = []
 ): { entries: number; findings: number } {
   assertWritable(baselineFile, root);
   const raw = readBaseline(baselineFile);
-  const counted: Record<string, number> = {};
-  for (const { file, findings } of files) {
-    for (const key of baselineKeys(baselineFile, file, findings)) {
-      counted[key] = (counted[key] ?? 0) + 1;
-    }
-  }
-  return writeBaseline(baselineFile, raw, counted);
+  const counted = updateBaseline(
+    new Map(Object.entries(raw.findings ?? {})),
+    files.map(({ file, findings }) => ({ file, findings: [...findings] })),
+    baselineBase(baselineFile),
+    { scope: [...walked] }
+  );
+  return writeBaseline(baselineFile, raw, Object.fromEntries(counted));
 }
 
 /**
@@ -275,4 +282,26 @@ export function addAllToBaseline(
     writeBaseline(baselineFile, raw, findings);
   }
   return added;
+}
+
+/**
+ * Does a swept file belong into the baseline of `governing` - would the CLI,
+ * run over that config's directory, collect it and read this baseline for it?
+ * Not a document without a file, not one another config governs, not one the
+ * walk never reaches: an entry for any of those is STALE in CI.
+ *
+ * Judged from the CONFIG's directory. It used to be the baseline file's own:
+ * with `"baseline": "lint/baseline.json"` every source lay "outside", and
+ * the rebuild wrote an empty baseline over the one that was there. A key may
+ * start with `../` - the CLI writes them so.
+ */
+export function belongsInBaseline(
+  file: { path: string; configFile: string | undefined },
+  governing: { configFile: string; ignore?: readonly string[] }
+): boolean {
+  const root = path.dirname(governing.configFile);
+  return (
+    file.configFile === governing.configFile &&
+    cliCollects(path.relative(root, file.path), { ignore: governing.ignore, root })
+  );
 }

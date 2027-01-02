@@ -20,6 +20,7 @@ import type { CheckOptions, SettingsOptions } from "./lintconfig";
 import {
   applyBaselineMap,
   CONFIG_FILE_NAMES,
+  DEFAULT_BASELINE_NAME,
   dirOf,
   joinPath,
   nearestConfig,
@@ -131,16 +132,18 @@ async function readWorkspaceConfigs(log: (m: string) => void): Promise<boolean> 
             "only the values written in the file itself are applied"
         );
       }
-      const baseline = raw.baseline;
-      if (baseline) {
-        const file = joinPath(dirOf(uri.path), baseline);
-        try {
-          const stored = new TextDecoder().decode(
-            await vscode.workspace.fs.readFile(uri.with({ path: file }))
-          );
-          baselines.set(file, parseBaseline(stored));
-        } catch {
-          // a config naming a baseline that is not there is CI's to fail on
+      // named, or the default file beside the config when there is one
+      const baseline = raw.baseline ?? DEFAULT_BASELINE_NAME;
+      const file = joinPath(dirOf(uri.path), baseline);
+      try {
+        const stored = new TextDecoder().decode(
+          await vscode.workspace.fs.readFile(uri.with({ path: file }))
+        );
+        baselines.set(file, parseBaseline(stored));
+        configs.set(uri.path, { raw: { ...raw, baseline } });
+      } catch {
+        // a config naming a baseline that is not there is CI's to fail on
+        if (raw.baseline) {
           baselines.set(file, null);
         }
       }

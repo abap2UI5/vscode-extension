@@ -22,7 +22,7 @@ import {
   loadBaseline,
 } from "@abap2ui5/linter/baseline";
 import type { PropertyFinding } from "@abap2ui5/linter/properties";
-import { optionsFromConfig, optionsFromSettings } from "./configcore";
+import { DEFAULT_BASELINE_NAME, optionsFromConfig, optionsFromSettings } from "./configcore";
 
 /** The knobs both the config file and the VS Code settings can set. */
 export interface CheckOptions {
@@ -276,8 +276,21 @@ export function resolveOptions(
     baseline:
       typeof loaded.baseline === "string" && loaded.baseline
         ? path.resolve(path.dirname(file), loaded.baseline)
-        : undefined,
+        : existingDefaultBaseline(file),
   };
+}
+
+/** Where `--update-baseline` writes when the config names no baseline. */
+export function defaultBaselineOf(configFile: string): string {
+  return path.join(path.dirname(configFile), DEFAULT_BASELINE_NAME);
+}
+
+/* ... and where the CLI looks for it on the next run, when it is there: a
+ * repository that ran `--update-baseline` once has no "baseline" in its
+ * config, CI waived its findings and the editor showed every one of them. */
+function existingDefaultBaseline(configFile: string): string | undefined {
+  const file = defaultBaselineOf(configFile);
+  return fs.existsSync(file) ? file : undefined;
 }
 
 interface BaselineEntry {

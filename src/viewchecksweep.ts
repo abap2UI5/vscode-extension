@@ -25,8 +25,13 @@ import {
 import { classIndexStamp, workspaceClassIndex } from "./classindexfeed";
 import { plural } from "./text";
 import { sweepEntryOf, sweepInBatches, textFingerprint } from "./checkschedule";
-import { baselineWriteRefusal, rebuildBaseline } from "./baselinefile";
-import { applyBaselineTo, clearBaselineCache, resolveOptions } from "./lintconfig";
+import { baselineWriteRefusal, belongsInBaseline, rebuildBaseline } from "./baselinefile";
+import {
+  applyBaselineTo,
+  clearBaselineCache,
+  defaultBaselineOf,
+  resolveOptions,
+} from "./lintconfig";
 import { baselineRootOfConfig, discoveryDirOf, isCheckable } from "./viewcheckoptions";
 import {
   dropCachesIfConfigChanged,
@@ -654,31 +659,34 @@ export async function updateBaseline(
     return;
   }
   const rootOptions = resolveOptions(folder.uri.fsPath, checkSettings());
-  const baselineFile = rootOptions.baseline;
-  if (!baselineFile) {
-    // the config path is known here, so the message can open the file the
-    // line has to be added to
-    const openConfig = rootOptions.configFile ? "Open abap2ui5lint.jsonc" : undefined;
+  const configFile = rootOptions.configFile;
+  if (!configFile) {
+    vscode.window.showWarningMessage(
+      "abap2UI5: this repository has no abap2ui5lint.jsonc. Create one in its root " +
+        "first - the baseline belongs to that config and lies next to it."
+    );
+    return;
+  }
+  if (rootOptions.error) {
+    // its baseline is not known, and the findings would be the settings' own
+    const openConfig = "Open abap2ui5lint.jsonc";
     void vscode.window
       .showWarningMessage(
-        'abap2UI5: this repository names no baseline. Add "baseline": ' +
-          '"abap2ui5lint-baseline.json" to abap2ui5lint.jsonc first - the file ' +
-          "is only honoured by the CLI when the config points at it.",
-        ...(openConfig ? [openConfig] : [])
+        `abap2UI5: ${path.basename(configFile)} could not be read ` +
+          `(${rootOptions.error}) - fix it before rebuilding the baseline.`,
+        openConfig
       )
       .then((pick) => {
-        if (pick && rootOptions.configFile) {
-          void vscode.window.showTextDocument(
-            vscode.Uri.file(rootOptions.configFile)
-          );
+        if (pick) {
+          void vscode.window.showTextDocument(vscode.Uri.file(configFile));
         }
       });
     return;
   }
+  // named by the config, or the default the CLI writes and reads
+  const baselineFile = rootOptions.baseline ?? defaultBaselineOf(configFile);
   // refused before the sweep, not after it: rebuildBaseline asks again
-  const baselineRoot = rootOptions.configFile
-    ? baselineRootOfConfig(rootOptions.configFile)
-    : undefined;
+  const baselineRoot = baselineRootOfConfig(configFile);
   const refusal = baselineWriteRefusal(baselineFile, baselineRoot);
   if (refusal) {
     vscode.window.showWarningMessage(`abap2UI5: ${refusal}`);
@@ -729,32 +737,18 @@ export async function updateBaseline(
        * writing them would hand somebody a baseline that breaks the build it
        * was written to unblock.
        */
-      const root = path.dirname(baselineFile);
-      const inRepo = (uri: vscode.Uri): boolean => {
-        if (uri.scheme !== "file") {
-          return false;
-        }
-        const rel = path.relative(root, uri.fsPath);
-        return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
-      };
-      // the CLI walks from the config's directory, and prunes what its
-      // `ignore` names - a file it never collects cannot be a baseline entry
-      const configDir = rootOptions.configFile
-        ? path.dirname(rootOptions.configFile)
-        : folder.uri.fsPath;
       const mine = swept.files.filter(
         (file) =>
-          inRepo(file.uri) &&
-          file.configFile === rootOptions.configFile &&
-          cliCollects(path.relative(configDir, file.uri.fsPath), {
-            ignore: rootOptions.ignore,
-            root: configDir,
-          })
+          file.uri.scheme === "file" &&
+          belongsInBaseline(
+            { path: file.uri.fsPath, configFile: file.configFile },
+            { configFile, ignore: rootOptions.ignore }
+          )
       );
       const foreign = swept.files.length - mine.length;
       if (foreign) {
         log(
-          `view-check: baseline - ${foreign} file(s) outside ${root}, with no ` +
+          `view-check: baseline - ${foreign} file(s) outside ${path.dirname(configFile)}, with no ` +
             "file on disk, or governed by another config were not written into it"
         );
       }
@@ -765,7 +759,8 @@ export async function updateBaseline(
             file: file.uri.fsPath,
             findings: file.findings,
           })),
-          baselineRoot
+          baselineRoot,
+          [folder.uri.fsPath]
         );
         // the file just changed; its memo is keyed on an mtime that may not
         // have moved yet
