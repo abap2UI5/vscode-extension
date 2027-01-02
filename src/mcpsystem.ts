@@ -9,6 +9,7 @@ import {
   handleMcpBatch,
   McpTool,
   textResult,
+  writeAnswer,
 } from "./mcprpc";
 import { searchClassRefs, searchClasses } from "./appsearch";
 import {
@@ -583,13 +584,12 @@ export function createSystemMcpServer(
     const messages = Array.isArray(parsed) ? parsed : [parsed];
     // one message per answer, and one failing message answered on its own -
     // never the whole request (see handleMcpBatch)
-    const answers = await handleMcpBatch(messages, tools, info, deps.log);
-    if (!answers.length) {
-      res.writeHead(202).end();
-      return;
-    }
-    res.writeHead(200, { "content-type": "application/json" });
-    res.end(JSON.stringify(Array.isArray(parsed) ? answers : answers[0]));
+    await writeAnswer(
+      res,
+      handleMcpBatch(messages, tools, info, deps.log).then((answers) =>
+        !answers.length ? undefined : Array.isArray(parsed) ? answers : answers[0]
+      )
+    );
   };
 
   let disposed = false;
