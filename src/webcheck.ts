@@ -1,3 +1,4 @@
+import * as fs from "fs";
 import * as vscode from "vscode";
 import { CONFIG_SECTION } from "./settings";
 import { PublishedFindings, recheckSchedule, untilReady } from "./checkschedule";
@@ -25,9 +26,11 @@ import type { CheckOptions, SettingsOptions } from "./lintconfig";
 import {
   applyBaselineMap,
   CONFIG_FILE_NAMES,
+  ConfigHost,
   DEFAULT_BASELINE_NAME,
   dirOf,
   joinPath,
+  loadConfigChain,
   nearestConfig,
   optionsFromConfig,
   parseBaseline,
@@ -98,6 +101,10 @@ const liveConfigs = new Map<string, { raw?: ParsedLintConfig; error?: string }>(
 /** Baseline file path -> key/count map, loaded with the config that names it. */
 const liveBaselines = new Map<string, Map<string, number> | null>();
 
+/** The files the configs extend - under any name, so a saved one is noticed
+ *  by its path and not by the watcher. */
+let liveBases: ReadonlySet<string> = new Set();
+
 /** Bumped per read: one watcher event per touched file, a git pull touches
  *  a config and its baseline at once, and two reads interleaving across
  *  their awaits used to leave checks running against a half-filled map -
@@ -110,6 +117,7 @@ async function readWorkspaceConfigs(log: (m: string) => void): Promise<boolean> 
   const gen = ++readGeneration;
   const configs = new Map<string, { raw?: ParsedLintConfig; error?: string }>();
   const baselines = new Map<string, Map<string, number> | null>();
+  const bases = new Set<string>();
   const found = await vscode.workspace.findFiles(
     `**/{${CONFIG_FILE_NAMES.join(",")}}`,
     "**/node_modules/**"
@@ -123,20 +131,22 @@ async function readWorkspaceConfigs(log: (m: string) => void): Promise<boolean> 
       continue;
     }
     try {
-      // validated and normalised by the linter's own parseConfig - a config
-      // the CLI refuses is refused here too, and read the same way
-      const raw = parseLintConfig(text, uri.path);
-      configs.set(uri.path, { raw });
+      // validated, normalised and its `extends` followed by the linter's own
+      // code - a config the CLI refuses is refused here too
+      let raw: ParsedLintConfig = parseLintConfig(text, uri.path);
       if (raw.extends) {
-        /* `loadConfig` follows the chain with a filesystem; this host reads
-         * one text through workspace.fs and has no second file to merge. The
-         * values written in THIS file still apply - the base's do not, and
-         * saying so is the difference between a known gap and a silent one. */
-        log(
-          `web: ${uri.path} extends ${raw.extends} - not followed in the web host, ` +
-            "only the values written in the file itself are applied"
-        );
+        const seed = (fs as unknown as { seedFile: ConfigHost["seed"] }).seedFile;
+        raw = await loadConfigChain(uri.path, text, {
+          read: async (path) => {
+            bases.add(path); // also one that is not there (yet)
+            return new TextDecoder().decode(
+              await vscode.workspace.fs.readFile(uri.with({ path }))
+            );
+          },
+          seed,
+        });
       }
+      configs.set(uri.path, { raw });
       // named, or the default file beside the config when there is one
       const baseline = raw.baseline ?? DEFAULT_BASELINE_NAME;
       const file = joinPath(dirOf(uri.path), baseline);
@@ -161,6 +171,7 @@ async function readWorkspaceConfigs(log: (m: string) => void): Promise<boolean> 
   }
   liveConfigs.clear();
   liveBaselines.clear();
+  liveBases = bases;
   for (const [key, value] of configs) {
     liveConfigs.set(key, value);
   }
@@ -793,6 +804,11 @@ export function registerWebCheck(
   };
   context.subscriptions.push(
     watcher,
+    vscode.workspace.onDidSaveTextDocument((doc) => {
+      if (liveBases.has(doc.uri.path)) {
+        scheduleReload();
+      }
+    }),
     watcher.onDidChange(changed),
     watcher.onDidCreate(changed),
     watcher.onDidDelete(changed),

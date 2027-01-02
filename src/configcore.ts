@@ -1,4 +1,4 @@
-import { parseConfig } from "@abap2ui5/linter/config";
+import { loadConfig, parseConfig } from "@abap2ui5/linter/config";
 import type { LintConfig } from "@abap2ui5/linter/config";
 import { applyBaseline } from "@abap2ui5/linter/baseline";
 import type { PropertyFinding } from "@abap2ui5/linter/properties";
@@ -99,8 +99,7 @@ export function nearestConfig(
 }
 
 /** A validated config, plus the one key `parseConfig` keeps that `loadConfig`
- *  resolves away: `extends`. The web host cannot follow it (no second file
- *  is read here), so it is surfaced for the caller to say so. */
+ *  resolves away: `extends`. */
 export type ParsedLintConfig = LintConfig & { extends?: string };
 
 /**
@@ -114,11 +113,51 @@ export type ParsedLintConfig = LintConfig & { extends?: string };
  * and read `"distribution": "OpenUI5"` as a spelling the property gate does
  * not recognise - which turned `sapui5-only-control` from the error CI
  * reports into a hint. Throws with the file named, as the CLI reports it.
- * `extends` is NOT followed - `loadConfig` does that with a filesystem; a
- * text-only consumer gets the key back to report.
+ * `extends` is NOT followed - `loadConfigChain` does that.
  */
 export function parseLintConfig(text: string, file: string): ParsedLintConfig {
   return parseConfig(file, text) as ParsedLintConfig;
+}
+
+/** How `loadConfigChain` reaches the files of a host without `fs`. */
+export interface ConfigHost {
+  read(path: string): Promise<string>;
+  /** Puts a file where the linter's `fs` reads it; undefined takes it away. */
+  seed(path: string, text: string | undefined): void;
+}
+
+/**
+ * The config with its `extends` applied - a preset (`abap2ui5:strict`) or
+ * another file, and that one's own base in turn. The merge is the linter's
+ * `loadConfig`, over the files of the chain read and seeded here: a second
+ * copy of "the base's baseline is relative to the base, the `rules` blocks
+ * merge per id" would be one more thing to drift. Throws what `loadConfig`
+ * throws (a base that is not there, a cycle).
+ */
+export async function loadConfigChain(
+  file: string,
+  text: string,
+  host: ConfigHost
+): Promise<LintConfig> {
+  const chain: string[] = [];
+  let current: string | undefined = file;
+  let content: string | undefined = text;
+  while (current && !chain.includes(current)) {
+    chain.push(current);
+    if (current !== file) {
+      // a preset's name is no file either - `loadConfig` knows it as one
+      content = await host.read(current).catch(() => undefined);
+    }
+    host.seed(current, content);
+    let base: string | undefined;
+    try {
+      base = content === undefined ? undefined : parseLintConfig(content, current).extends;
+    } catch {
+      base = undefined; // `loadConfig` says what is wrong with it
+    }
+    current = base ? joinPath(dirOf(current), base) : undefined;
+  }
+  return loadConfig(file);
 }
 
 /** What the active system's profile says about the UI5 it serves. */
