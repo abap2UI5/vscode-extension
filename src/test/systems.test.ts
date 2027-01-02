@@ -27,6 +27,7 @@ Module._load = function (request: string, ...rest: unknown[]) {
 };
 
 const {
+  effectiveSystems,
   enteredUser,
   keysFor,
   legacyAdoption,
@@ -94,6 +95,27 @@ test("two profiles configured with one name are numbered, not merged", () => {
     ["https://a/{class}", "https://b/{class}", "https://c/{class}", "https://d/{class}"]
   );
   assert.deepEqual(withUniqueNames([]), []);
+});
+
+test("the single launch URL takes the role and the logon of its host from the list", () => {
+  // the setting has no fields: a workspace's launchUrlTemplate naming another
+  // client of a production host came first, unmarked and with a password prompt
+  const on = (client: number) => `https://prd.example:44300/x?app_start={class}&sap-client=${client}`;
+  const prd = { name: "PRD", template: on(100), role: "production" as const, auth: "certificate" as const };
+  const single = { name: "prd.example", template: on(200) };
+  const [first, second] = effectiveSystems([prd], single, []);
+  assert.deepEqual(first, { ...single, role: "production", auth: "certificate" });
+  assert.deepEqual(second, prd);
+  // from a shadowed scope, as before
+  assert.equal(effectiveSystems([], single, [prd])[0].role, "production");
+  // another host keeps what it says: nothing
+  const other = { name: "dev", template: "https://dev.example/{class}" };
+  assert.deepEqual(effectiveSystems([prd], other, [])[0], other);
+  // within the list, two clients of one host still say it themselves
+  const dev = { name: "DEV", template: on(300) };
+  assert.deepEqual(effectiveSystems([prd, dev], undefined, [])[1], dev);
+  // the same URL in both is one system, the list's
+  assert.deepEqual(effectiveSystems([prd], { name: "x", template: on(100) }, []), [prd]);
 });
 
 test("a newly added system is numbered past the names already taken", () => {

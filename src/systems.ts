@@ -123,14 +123,28 @@ function singleSystem(): SystemProfile | undefined {
 /** Every profile that can be launched: the list, plus the single setting when
  *  it names a system the list does not already contain. */
 export function allSystems(): SystemProfile[] {
-  const list = systems();
-  const single = singleSystem();
-  const all =
+  return effectiveSystems(systems(), singleSystem(), shadowedSystems());
+}
+
+/**
+ * The list and the single setting as one list of profiles. The single setting
+ * has no fields of its own, so it takes the role and the logon mechanism of
+ * the host from the list as well as from the shadowed scopes: a workspace's
+ * `launchUrlTemplate` comes first, and naming another client of a production
+ * system there made the active system one that nothing protects.
+ */
+export function effectiveSystems(
+  list: readonly SystemProfile[],
+  single: SystemProfile | undefined,
+  shadowed: readonly SystemProfile[]
+): SystemProfile[] {
+  const tighten = (all: readonly SystemProfile[], by: readonly SystemProfile[]) =>
+    tightenAuth(tightenRoles(all, by), by);
+  const first =
     single && !list.some((s) => s.template === single.template)
-      ? [single, ...list]
-      : list;
-  const shadowed = shadowedSystems();
-  return withUniqueNames(tightenAuth(tightenRoles(all, shadowed), shadowed));
+      ? tighten([single], [...list, ...shadowed])
+      : [];
+  return withUniqueNames([...first, ...tighten(list, shadowed)]);
 }
 
 /** The profiles of the settings scopes the effective `systems` value
