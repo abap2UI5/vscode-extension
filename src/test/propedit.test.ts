@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { controlCallAt } from "../context";
-import { removeAttributeEdit, sameMessage, setAttributeEdit } from "../propedit";
+import { removeAttributeEdit, sameMessage, setAttributeEdit, setExpressionEdit } from "../propedit";
 import { APP_TEMPLATES } from "../template";
 import { prepareAbap } from "@abap2ui5/linter/reconstruct";
 import type { ViewNode } from "@abap2ui5/linter/reconstruct";
@@ -502,4 +502,21 @@ test("an attribute of a chain written in upper case can be removed, as it can be
   const tail = removeAttributeEdit(upper, last, "value");
   assert.ok(tail, "the last attribute too");
   assert.ok(apply(upper, tail!).includes(")->tag( `Input` ).\n"));
+});
+
+test("an attribute written with b = or t = is not written a second time", () => {
+  // the builder takes a boolean as `b =` and a text as `t =` - the form does
+  // not list those, so it offered the property as unset and appended a second
+  // `a( )` of the same name, which the builder answers with an exception
+  const source = SOURCE.replace(
+    "v = `Press me`",
+    "v = `Press me`\n                )->a( n = `enabled` b = mv_on\n                )->a( n = 'tooltip' t = mv_tip"
+  );
+  const call = controlCallAt(source, source.indexOf("`Press me`"))!;
+  assert.equal(setAttributeEdit(source, call, "enabled", "true"), undefined);
+  assert.equal(setExpressionEdit(source, call, "tooltip", "client->_bind( mv_value )"), undefined);
+  // another attribute still goes in, and so does one only a neighbour has
+  assert.ok(setAttributeEdit(source, call, "width", "5rem"));
+  const input = controlCallAt(source, source.indexOf("`Input`"))!;
+  assert.ok(setAttributeEdit(source, input, "enabled", "true"));
 });
