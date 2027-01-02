@@ -27,6 +27,7 @@ Module._load = function (request: string, ...rest: unknown[]) {
 };
 
 const {
+  chosenSystem,
   completeCredentials,
   effectiveSystems,
   enteredUser,
@@ -122,6 +123,22 @@ test("the single launch URL takes the role and the logon of its host from the li
   assert.deepEqual(effectiveSystems([prd, dev], undefined, [])[1], dev);
   // the same URL in both is one system, the list's
   assert.deepEqual(effectiveSystems([prd], { name: "x", template: on(100) }, []), [prd]);
+});
+
+test("the chosen system stays chosen when it is renamed or renumbered", () => {
+  const prd = { name: "PRD", template: "https://prd/{class}" };
+  const qas = { name: "QAS", template: "https://qas/{class}" };
+  assert.equal(chosenSystem([prd, qas], "QAS", qas.template), qas);
+  const renamed = { ...qas, name: "QAS 750" };
+  assert.equal(chosenSystem([prd, renamed], "QAS", qas.template), renamed);
+  // its URL was edited in the settings: the name still says which one it is
+  const moved = { ...qas, template: "https://qas2/{class}" };
+  assert.equal(chosenSystem([prd, moved], "QAS", qas.template), moved);
+  // gone, never chosen, or chosen before the URL was remembered: the first
+  assert.equal(chosenSystem([prd], "QAS", qas.template), prd);
+  assert.equal(chosenSystem([prd, qas], undefined, undefined), prd);
+  assert.equal(chosenSystem([prd, renamed], "QAS", undefined), prd);
+  assert.equal(chosenSystem([], "QAS", qas.template), undefined);
 });
 
 test("a newly added system is numbered past the names already taken", () => {

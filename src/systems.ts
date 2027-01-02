@@ -24,6 +24,8 @@ import { browserSessions } from "./browserlogon";
 const TEMPLATE_KEY = "launchUrlTemplate";
 const SYSTEMS_KEY = "systems";
 const ACTIVE_KEY = "abap2ui5.activeSystem";
+/** The active system's launch URL beside its name - see `chosenSystem`. */
+const ACTIVE_TEMPLATE_KEY = "abap2ui5.activeSystemTemplate";
 
 /** The pre-0.14 secret keys - one user, one password, no origin. They are
  *  migrated to the origin-scoped ones on first use, so an existing install
@@ -220,8 +222,29 @@ export function activeSystem(
   if (chosen === LOCAL_ACTIVE) {
     return localSystem();
   }
-  const all = allSystems();
-  return all.find((s) => s.name === chosen) ?? all[0];
+  return chosenSystem(
+    allSystems(),
+    chosen,
+    context.workspaceState.get<string>(ACTIVE_TEMPLATE_KEY)
+  );
+}
+
+/**
+ * The system that was chosen, in the list as it is now: by its name, else by
+ * its launch URL. A system renamed in the settings - or renumbered, "DEV (2)"
+ * once the first "DEV" is gone - used to count as not chosen at all, and the
+ * next F9 went to the first system of the list without a word.
+ */
+export function chosenSystem(
+  all: readonly SystemProfile[],
+  name: string | undefined,
+  template: string | undefined
+): SystemProfile | undefined {
+  return (
+    all.find((s) => s.name === name) ??
+    (template ? all.find((s) => s.template === template) : undefined) ??
+    all[0]
+  );
 }
 
 export async function setActive(
@@ -229,6 +252,10 @@ export async function setActive(
   system: SystemProfile
 ): Promise<void> {
   await context.workspaceState.update(ACTIVE_KEY, system.local ? LOCAL_ACTIVE : system.name);
+  await context.workspaceState.update(
+    ACTIVE_TEMPLATE_KEY,
+    system.local ? undefined : system.template
+  );
 }
 
 // ---------------------------------------------------------------------------
