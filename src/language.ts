@@ -27,7 +27,7 @@ import {
   clientSignatureContext,
   isClientCompletion,
   signatureHead,
-  signatureParameters,
+  signatureParameterLines,
 } from "./clientapi";
 import { chainFormatEdits } from "./chainformat";
 import { membersOf } from "./metadata";
@@ -499,7 +499,8 @@ class ClientApiSignatureHelp implements vscode.SignatureHelpProvider {
       return undefined;
     }
     const { method, parameter } = context;
-    const params = signatureParameters(method);
+    const declared = signatureParameterLines(method);
+    const params = declared.map((each) => each.name);
     const labels = params.map((name) => `${name} = …`);
     const head = `${method.name}( `;
     const signature = new vscode.SignatureInformation(
@@ -513,17 +514,10 @@ class ClientApiSignatureHelp implements vscode.SignatureHelpProvider {
       spans.push([cursor, cursor + label.length]);
       cursor += label.length + 2; // the join's two spaces
     }
-    const lines = method.signature.split("\n");
-    signature.parameters = params.map((name, ix) => {
-      const info = new vscode.ParameterInformation(spans[ix]);
-      const declared = lines.find((line) =>
-        new RegExp(`^\\s+${name}\\s+TYPE\\b`).test(line)
-      );
-      if (declared) {
-        info.documentation = declared.trim();
-      }
-      return info;
-    });
+    signature.parameters = declared.map(
+      ({ declaration }, ix) =>
+        new vscode.ParameterInformation(spans[ix], declaration)
+    );
     if (method.doc) {
       signature.documentation = markdown(method.doc);
     }

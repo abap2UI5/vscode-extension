@@ -133,6 +133,17 @@ test("signatureParameters reads the parameter lines, not the result", () => {
   assert.ok(!params.includes("result"));
 });
 
+test("a parameter passed by VALUE( ) is a parameter to fill", () => {
+  // `nav_app_leave IMPORTING VALUE(app) … RETURNING VALUE(result)`
+  assert.deepEqual(signatureParameters(clientMethod("nav_app_leave")!), [
+    "app",
+    "event",
+    "r_data",
+    "keep_messages",
+  ]);
+  assert.deepEqual(signatureParameters(clientMethod("get_event")!), []);
+});
+
 test("the open client call and its written parameter are recognised", () => {
   const open = clientSignatureContext("    client->_event( val = ");
   assert.equal(open?.method.name, "_event");
@@ -155,6 +166,21 @@ test("the open client call and its written parameter are recognised", () => {
   // a closed call is over
   assert.equal(clientSignatureContext("client->_event( `GO` ) "), undefined);
   assert.equal(clientSignatureContext("no call here"), undefined);
+});
+
+test("only the call's own assignments name the parameter being written", () => {
+  const parameter = (prefix: string) => {
+    const context = clientSignatureContext(prefix);
+    assert.ok(context, prefix);
+    return context.parameter;
+  };
+  // the `=` of a static call assigns nothing
+  assert.equal(parameter("client->nav_app_call( z2ui5_cl_pop=>factory( ) "), undefined);
+  assert.equal(parameter("client->nav_app_call( app = z2ui5_cl_pop=>factory( ) "), "app");
+  assert.equal(parameter("client->_event( val = zcl_app=>cs_event-save "), "val");
+  // neither does one inside nested parentheses
+  assert.equal(parameter("client->_event( val = lv s_ctrl = VALUE #( a = b ) "), "s_ctrl");
+  assert.equal(parameter("client->popup_display( COND #( WHEN a = b THEN c ) "), undefined);
 });
 
 /* The reference is read from next to the bundle (`dist/client-api.json`,
