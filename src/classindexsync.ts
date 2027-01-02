@@ -254,7 +254,7 @@ export class ClassIndexSync {
       }
       this.put(source.key, source.text);
       if (++n % SCAN_SLICE === 0) {
-        await (this.deps.yieldTurn?.() ?? new Promise((r) => setTimeout(r, 0)));
+        await this.yieldTurn();
       }
     }
     this.store.retain(seen);
@@ -267,8 +267,23 @@ export class ClassIndexSync {
         this.put(key, text);
       }
     }
+    // what each file reads of the others, which only the full set of classes
+    // answers - in slices too: the first `index( )` did it in one go, and held
+    // the host for seconds over a few thousand classes
+    try {
+      while (!this.disposed && this.store.warm(SCAN_SLICE)) {
+        await this.yieldTurn();
+      }
+    } catch {
+      // the linter threw over a class: `index( )` meets it again and its
+      // callers answer for it, as before
+    }
     this.finishFirstScan();
     this.settle();
+  }
+
+  private async yieldTurn(): Promise<void> {
+    await (this.deps.yieldTurn?.() ?? new Promise((r) => setTimeout(r, 0)));
   }
 
   /** The first scan is in: from now on the index is handed out, and what

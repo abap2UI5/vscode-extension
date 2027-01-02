@@ -404,11 +404,18 @@ export class SapProxy {
    * for an answer to the CURRENT logon (`superseded`): a late one is about a
    * logon nobody uses any more. True when the logon EXPIRED (for the report).
    */
-  private tripBy401(auth: AuthStrategy | undefined, authenticate: string | undefined): boolean {
+  private tripBy401(
+    auth: AuthStrategy | undefined,
+    authenticate: string | undefined,
+    sent: http.OutgoingHttpHeader | undefined
+  ): boolean {
     if (!auth || this.superseded(auth)) {
       return false;
     }
-    const verdict = auth.onUnauthorized({ authenticate });
+    const verdict = auth.onUnauthorized({
+      authenticate,
+      ...(sent ? { sent: String(sent) } : {}),
+    });
     if (verdict === "rejected") {
       this.authRejected = true;
     } else if (verdict === "expired") {
@@ -753,6 +760,7 @@ export class SapProxy {
     const mod = isHttps ? https : http;
     const stance = this.tlsStance(target);
     const cookie = mergeCookies(undefined, auth.requestCookies?.());
+    const logon = auth.requestHeaders();
 
     return new Promise((resolve, reject) => {
       const req = mod.request(
@@ -763,7 +771,7 @@ export class SapProxy {
           method: "GET",
           path,
           headers: {
-            ...auth.requestHeaders(),
+            ...logon,
             ...(cookie ? { cookie } : {}),
             accept,
           },
@@ -792,7 +800,7 @@ export class SapProxy {
               !options.background &&
               !this.superseded(auth)
             ) {
-              const expired = status === 401 && this.tripBy401(auth, authenticate);
+              const expired = status === 401 && this.tripBy401(auth, authenticate, logon.authorization);
               this.onResponse?.({
                 status,
                 path,
@@ -1165,7 +1173,11 @@ export class SapProxy {
         // anything. A 401 also stops the burst of retries (`authRejected`).
         const expired =
           status === 401 &&
-          this.tripBy401(auth, headerValue(proxyRes.headers["www-authenticate"]));
+          this.tripBy401(
+            auth,
+            headerValue(proxyRes.headers["www-authenticate"]),
+            headers.authorization
+          );
         const current = !this.superseded(auth);
         // a compressed page is collected and undone at the end - read as it
         // came, the "reason" in the log and in the message was its gzip bytes
@@ -1624,7 +1636,11 @@ export class SapProxy {
       const status = proxyRes.statusCode ?? 502;
       const expired =
         status === 401
-          ? this.tripBy401(auth, headerValue(proxyRes.headers["www-authenticate"]))
+          ? this.tripBy401(
+            auth,
+            headerValue(proxyRes.headers["www-authenticate"]),
+            headers.authorization
+          )
           : this.expiredBy(auth, {
               status,
               location: headerValue(proxyRes.headers.location),

@@ -705,6 +705,28 @@ test("a 401 to a valid-looking token renews once; a 401 to the renewed one is re
   }
 });
 
+test("a slow 401 to the token renewed since does not condemn the new one", async () => {
+  const uaa = await fakeUaa();
+  const key = keyFor(uaa, "http://127.0.0.1:1");
+  try {
+    const tokens = await logOnInBrowser({ key, openBrowser: (url) => browser(url) });
+    const logon = new OAuthStrategy({ key, tokens, post: postForm });
+    const sent = logon.requestHeaders().authorization;
+    assert.equal(logon.onUnauthorized({ sent }), "ignore"); // the first of a burst
+    await logon.prepare();
+    assert.notEqual(logon.requestHeaders().authorization, sent, "renewed");
+    assert.equal(logon.onUnauthorized({ sent }), "ignore", "a late one of the same burst");
+    await logon.prepare();
+    assert.equal(uaa.refreshGrants, 1, "and it asks for no second renewal");
+    assert.equal(
+      logon.onUnauthorized({ sent: logon.requestHeaders().authorization }),
+      "rejected"
+    );
+  } finally {
+    uaa.close();
+  }
+});
+
 test("the MCP path: a refresh token works without a browser, none gets the refusal naming F9", async () => {
   const uaa = await fakeUaa();
   const system = await fakeSystem(uaa);

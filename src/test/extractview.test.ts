@@ -523,3 +523,35 @@ test("a section reading a local of its method is refused", () => {
     planAt(app([...locals, ...chain(value)]), ")->tag(", "render_text");
   }
 });
+
+test("a chain captured in FINAL( ) or an attribute keeps that handle too", () => {
+  /* regression: `DATA(content) = ` went in front of the assignment that was
+   * there - `DATA(content) = FINAL(page) = view->ele( … )`, which is no ABAP */
+  for (const [written, handle] of [
+    ["FINAL(page)", "page"],
+    ["me->mo_page", "me->mo_page"],
+    ["zcl_app=>page", "zcl_app=>page"],
+  ]) {
+    const captured = SOURCE.replace("    view->ele( n = `View`", `    ${written} = view->ele( n = \`View\``);
+    const plan = planAt(captured, ")->tag( n = `Button`");
+    assert.equal(plan.handle, handle);
+    const out = apply(captured, plan);
+    assert.ok(out.includes(`    ${written} = view->ele(`), out);
+    assert.ok(out.includes(`render_button( ${handle} ).`));
+    assert.ok(!out.includes("DATA(content)"));
+  }
+});
+
+test("a second extraction in one method does not declare content twice", () => {
+  const twice = SOURCE.replace(
+    "    client->view_display(",
+    "    view->ele( n = `Footer`\n        )->tag( n = `Link` ).\n\n    client->view_display("
+  );
+  const once = apply(twice, planAt(twice, ")->tag( n = `Button`"));
+  const plan = planAt(once, ")->tag( n = `Link`", "render_footer");
+  assert.equal(plan.handle, "content2");
+  const out = apply(once, plan);
+  assert.equal(out.match(/DATA\(content\)/g)?.length, 1);
+  assert.ok(out.includes("DATA(content2) = view->ele( n = `Footer`"));
+  assert.ok(out.includes("render_footer( content2 )."));
+});

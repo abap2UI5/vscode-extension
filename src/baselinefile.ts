@@ -47,15 +47,30 @@ export function readBaseline(baselineFile: string): Baseline {
   if (!text.trim()) {
     return {};
   }
-  try {
-    return JSON.parse(text) as Baseline;
-  } catch (err) {
-    throw new Error(
-      `not a valid baseline file (${String(err)}) - fix or delete it, ` +
+  const invalid = (why: string) =>
+    new Error(
+      `not a valid baseline file (${why}) - fix or delete it, ` +
         "adding to it now would discard every entry it already carries"
     );
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch (err) {
+    throw invalid(String(err));
   }
+  // valid JSON and no baseline: written over, whatever it held was gone
+  if (!isObject(parsed)) {
+    throw invalid("expected a JSON object");
+  }
+  const baseline = parsed as Baseline;
+  if (baseline.findings !== undefined && !isObject(baseline.findings)) {
+    throw invalid("'findings' must be an object");
+  }
+  return baseline;
 }
+
+const isObject = (value: unknown): value is object =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
 
 /** Resolve the nearest existing ancestor too. On macOS a new nested
  * directory under /var otherwise compares against its /private/var root. */

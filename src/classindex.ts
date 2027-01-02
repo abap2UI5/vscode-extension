@@ -179,6 +179,52 @@ export class ClassIndexStore {
   }
 
   /**
+   * Computes the stale reads of up to `limit` files ahead of `index( )`, and
+   * says whether any are left. Over a whole workspace those reads are seconds
+   * of linter work (2 ms a class), and `index( )` does whatever is open in one
+   * go: a scan calls this in slices first, so the host gets its turns.
+   */
+  warm(limit: number): boolean {
+    const known = this.knownNow();
+    let n = 0;
+    for (const entry of this.entries.values()) {
+      if (entry.reads !== null || entry.text === undefined) {
+        continue;
+      }
+      if (n++ === limit) {
+        return true;
+      }
+      this.readAgainst(entry, known);
+    }
+    return false;
+  }
+
+  /** The names of the classes the held files define. */
+  private knownNow(): Set<string> {
+    const known = new Set<string>();
+    for (const entry of this.entries.values()) {
+      if (entry.name !== null && entry.facts) {
+        known.add(entry.name);
+      }
+    }
+    return known;
+  }
+
+  /** Brings one file's reads up to the known classes - a no-op when those it
+   *  names are the ones its reads were computed against. */
+  private readAgainst(entry: Entry, known: ReadonlySet<string>): void {
+    if (entry.text === undefined || entry.words === undefined) {
+      return;
+    }
+    const against = [...entry.words].filter((w) => known.has(w) && w !== entry.name).sort();
+    const key = against.join(" ");
+    if (entry.reads === null || key !== entry.readsAgainst) {
+      entry.reads = this.readsOf(entry.text, against);
+      entry.readsAgainst = key;
+    }
+  }
+
+  /**
    * The assembled index. Recomputed only after a change, and then only for
    * the files the change concerns.
    */
@@ -205,12 +251,7 @@ export class ClassIndexStore {
         continue; // reads nothing through a reference
       }
       if (entry.reads === null || !sameKnown) {
-        const against = [...entry.words].filter((w) => known.has(w) && w !== entry.name).sort();
-        const key = against.join(" ");
-        if (entry.reads === null || key !== entry.readsAgainst) {
-          entry.reads = this.readsOf(entry.text, against);
-          entry.readsAgainst = key;
-        }
+        this.readAgainst(entry, known);
       }
       for (const [cls, names] of entry.reads ?? []) {
         const target = merged.get(cls);

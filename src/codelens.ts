@@ -1,6 +1,6 @@
 import * as vscode from "vscode";
 import * as fs from "fs";
-import { classDefinitionOffset, usesBuilder } from "./abap";
+import { classDefinitionOffset, isClassInclude, usesBuilder } from "./abap";
 import { CONFIG_SECTION } from "./settings";
 import { isAppSource, onDidRefreshAppClasses } from "./appclasses";
 import { eventRaises, whenBranches } from "./context";
@@ -39,7 +39,7 @@ class AppCodeLens implements vscode.CodeLensProvider {
       return [];
     }
     const text = doc.getText();
-    const app = isAppSource(text);
+    const app = isAppSource(text) && !isClassInclude(doc.uri.path);
     const builder = usesBuilder(text);
     const tested = hasTestInclude(doc);
     if (!app && !builder && !tested) {

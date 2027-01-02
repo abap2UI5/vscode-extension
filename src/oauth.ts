@@ -614,7 +614,12 @@ export class OAuthStrategy implements AuthStrategy {
     return this.#tokens ? { authorization: `Bearer ${this.#tokens.accessToken}` } : {};
   }
 
-  onUnauthorized(_answer: UnauthorizedAnswer): UnauthorizedVerdict {
+  onUnauthorized(answer: UnauthorizedAnswer): UnauthorizedVerdict {
+    // a burst sends one old token many times: a slow refusal of it, arriving
+    // after the renewal the first one forced, says nothing about the new one
+    if (answer.sent && answer.sent !== this.requestHeaders().authorization) {
+      return "ignore";
+    }
     if (!this.#refreshToken) {
       return "expired";
     }

@@ -81,6 +81,13 @@ export class PropertyEditorProvider implements vscode.WebviewViewProvider {
     void view.webview.postMessage(message);
   }
 
+  /** The form once more although nothing changed: after a refused edit its
+   *  field holds a value the class does not have. */
+  private restore(): void {
+    this.lastPosted = undefined;
+    this.refresh();
+  }
+
   constructor(
     private readonly log: (m: string) => void,
     private readonly floorOf: FloorOf
@@ -258,6 +265,7 @@ export class PropertyEditorProvider implements vscode.WebviewViewProvider {
         `abap2UI5: ${name} cannot be edited here - it carries an expression ` +
           "or the chain layout is unusual. Edit the a( ) call directly."
       );
+      this.restore();
       return;
     }
     const workspaceEdit = new vscode.WorkspaceEdit();
@@ -318,7 +326,7 @@ export class PropertyEditorProvider implements vscode.WebviewViewProvider {
     }
     if (isRefusal(result)) {
       void vscode.window.showInformationMessage(`abap2UI5: ${result.error}`);
-      this.refresh();
+      this.restore();
       return;
     }
     await this.apply(doc, [result], `${kind} ${member}${attribute ? ` to ${attribute}` : ""} on ${call.label}`);

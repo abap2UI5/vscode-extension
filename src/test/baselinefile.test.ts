@@ -343,3 +343,20 @@ test("a rebuild over a subfolder keeps the entries of the files it did not look 
   rebuildBaseline(file, [], dir, [path.join(dir, "a")]);
   assert.deepEqual([...loadBaseline(file)], [["b/zcl_x.clas.abap|other|||", 2]]);
 });
+
+test("a baseline is read past a byte-order mark; JSON that is no baseline is left alone", () => {
+  const dir = tmp();
+  const file = path.join(dir, "abap2ui5lint-baseline.json");
+  const source = path.join(dir, "zcl_a.clas.abap");
+  fs.writeFileSync(file, `\uFEFF${JSON.stringify({ note: "kept", findings: {} })}`);
+  addToBaseline(file, source, FINDING, dir);
+  assert.equal(readBaseline(file).note, "kept");
+
+  for (const text of ["[]", "null", '"x"', '{ "findings": ["a"] }']) {
+    fs.writeFileSync(file, text);
+    assert.throws(() => addToBaseline(file, source, FINDING, dir), /not a valid baseline file/, text);
+    assert.throws(() => rebuildBaseline(file, [], dir), /not a valid baseline file/, text);
+    assert.equal(fs.readFileSync(file, "utf8"), text);
+  }
+  fs.rmSync(dir, { recursive: true, force: true });
+});

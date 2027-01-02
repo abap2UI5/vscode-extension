@@ -345,3 +345,36 @@ test("a class the linter's builder throws over is left out, not the end of the s
   h.sync.saved("file:///a", `${cls("zcl_a")}* boom`);
   assert.deepEqual(names(h.sync.index()), [], "the class that now throws is out");
 });
+
+test("what the files read of each other is computed in slices too, not in one go at the end", async () => {
+  // the `classIndexOf` calls with stubs beside the file are the reads; the
+  // most of them between two turns is how long the host is held
+  let sinceTurn = 0;
+  let most = 0;
+  let reads = 0;
+  const files: Record<string, string> = {};
+  const count = SCAN_SLICE * 3 + 7;
+  for (let i = 0; i < count; i++) {
+    files[`f${i}`] = `${cls(`zcl_${i}`)}* TYPE REF TO zcl_${(i + 1) % count}, lo->mv_a`;
+  }
+  const h = harness(files, {
+    indexOf: (sources) => {
+      if (sources.length > 1) {
+        reads++;
+        most = Math.max(most, ++sinceTurn);
+      }
+      return factsOnly(sources);
+    },
+    yieldTurn: () => {
+      sinceTurn = 0;
+      return Promise.resolve();
+    },
+  });
+  h.sync.index();
+  for (let i = 0; i < 50 && !h.sync.isReady; i++) {
+    await settle();
+  }
+  assert.equal(h.sync.index()?.size, count);
+  assert.equal(reads, count, "each file's reads once, none again at the end");
+  assert.ok(most <= SCAN_SLICE, `${most} files in one turn`);
+});
