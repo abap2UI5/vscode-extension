@@ -214,6 +214,7 @@ test("only the roundtrip's own headers are kept for a replay", () => {
         cookie: "a=1",
         "sap-contextid": "SID:1",
         "x-csrf-token": "tok",
+        "x-abap2ui5-patch": "cells",
         authorization: "Basic never",
         "user-agent": "browser",
         referer: "http://127.0.0.1:1/__abap2ui5/secret/x",
@@ -225,6 +226,7 @@ test("only the roundtrip's own headers are kept for a replay", () => {
     cookie: "a=1",
     "x-csrf-token": "tok",
     "sap-contextid": "SID:1",
+    "x-abap2ui5-patch": "cells",
   });
 });
 
@@ -296,6 +298,73 @@ test("an answer without a model changed nothing - through a chain of them", () =
 
   const fourth = ring.add(capture(event("D3", "SET"), answer("D4", { MV: 2 })))!;
   assert.deepEqual(ring.models(fourth).changes, [{ path: "/MV", kind: "changed", before: 1, after: 2 }]);
+});
+
+const patched = (id: string, base: string, set: unknown, cells?: unknown) =>
+  JSON.stringify({
+    S_FRONT: { ID: id, APP: "Z_APP", PROTOCOL: 3 },
+    MODEL_PATCH: { BASE_ID: base, SET: set, ...(cells ? { CELLS: cells } : {}) },
+  });
+
+test("an answer with a MODEL_PATCH is the model before with the patch applied", () => {
+  const ring = new RoundtripBuffer();
+  ring.add(capture(start("Z_APP"), answer("D1", { MV: 1, MV_NAME: "", MT: [{ N: 1, T: "a" }, { N: 2, T: "b" }] })));
+  const pressed = ring.add(
+    capture(
+      event("D1", "GO", [], { MV_NAME: "typed" }),
+      patched("D2", "D1", { MV: 2 }, { MT: { LENGTH: 2, SET: [[1, "N", 9]] } })
+    )
+  )!;
+  const models = ring.models(pressed);
+  assert.deepEqual(models.after, { MV: 2, MV_NAME: "typed", MT: [{ N: 1, T: "a" }, { N: 9, T: "b" }] });
+  assert.deepEqual(models.changes, [
+    { path: "/MV", kind: "changed", before: 1, after: 2 },
+    { path: "/MT/1/N", kind: "changed", before: 2, after: 9 },
+  ]);
+  assert.doesNotMatch(roundtripHeader(pressed, models).join("\n"), /changed nothing/);
+
+  // and the next roundtrip runs on the patched model
+  const next = ring.add(capture(event("D2", "TOAST"), answer("D3")))!;
+  assert.deepEqual(ring.models(next).before, models.after);
+});
+
+test("a patch that fits no known model is named by its paths, never applied to a guess", () => {
+  const ring = new RoundtripBuffer();
+  const orphan = ring.add(
+    capture(event("GONE", "GO"), patched("D9", "GONE", { MV: 2 }, { MT: { LENGTH: 3, SET: [[2, "N", 1]] } }))
+  )!;
+  const models = ring.models(orphan);
+  assert.equal(models.after, undefined);
+  assert.match(models.notes.join("\n"), /only what the backend changed: \/MV, \/MT\/2\/N/);
+
+  ring.add(capture(start("Z_APP"), answer("D1", { MT: [{ N: 1 }] })));
+  for (const wrong of [
+    patched("D2", "OTHER", { MV: 2 }),
+    patched("D2", "D1", {}, { MT: { LENGTH: 2, SET: [[0, "N", 2]] } }),
+    patched("D2", "D1", {}, { MT: { LENGTH: 1, SET: [[4, "N", 2]] } }),
+  ]) {
+    const entry = ring.add(capture(event("D1", "GO"), wrong))!;
+    assert.equal(ring.models(entry).after, undefined);
+    assert.match(ring.models(entry).notes.join("\n"), /MODEL_PATCH does not fit/);
+  }
+});
+
+test("a session longer than the ring still knows the model its patches build on", () => {
+  const ring = new RoundtripBuffer(3);
+  ring.add(capture(start("Z_APP"), answer("D0", { MV: 0, MV_FIX: "x" })));
+  for (let i = 1; i <= 10; i++) {
+    ring.add(capture(event(`D${i - 1}`, "GO"), i % 4 ? patched(`D${i}`, `D${i - 1}`, { MV: i }) : answer(`D${i}`)));
+  }
+  const [newest, , oldest] = ring.list();
+  assert.deepEqual(ring.models(newest).changes, [{ path: "/MV", kind: "changed", before: 9, after: 10 }]);
+  assert.deepEqual(ring.models(newest).after, { MV: 10, MV_FIX: "x" });
+  assert.deepEqual(ring.models(oldest).before, { MV: 7, MV_FIX: "x" });
+  assert.ok(!inspect(ring, { depth: 9 }).includes("MV_FIX"), "the kept model does not print either");
+
+  // emptying the ring empties what it kept for the evicted ones too
+  ring.clear();
+  const late = ring.add(capture(event("D7", "GO"), patched("D11", "D7", { MV: 1 })))!;
+  assert.equal(ring.models(late).before, undefined);
 });
 
 test("without the roundtrip before it, 'before' is unknown - not guessed", () => {
