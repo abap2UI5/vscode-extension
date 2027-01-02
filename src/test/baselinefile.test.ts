@@ -10,7 +10,7 @@ import {
   readBaseline,
   rebuildBaseline,
 } from "../baselinefile";
-import { findingKey, loadBaseline, migrateKey } from "@abap2ui5/linter/baseline";
+import { findingKey, loadBaseline, loadFalsePositives, migrateKey } from "@abap2ui5/linter/baseline";
 
 const FINDING = {
   type: "control-too-new",
@@ -257,4 +257,48 @@ test("an append migrates the stored keys to the bundled linter's form", () => {
   }
   assert.equal(findingKey("src/zcl_a.clas.abap", finding), key);
   assert.deepEqual([...loadBaseline(file)], Object.entries(readBaseline(file).findings ?? {}));
+});
+
+/* `falsePositives` marks an entry as the linter's mistake, with the reason in
+ * the user's own words. Every writer here rebuilt the file from `note` and
+ * `findings`, so one "Add to Baseline" deleted all of them. */
+test("the false-positive marks survive an append, and a rebuild keeps those still entries", () => {
+  const dir = tmp();
+  const file = path.join(dir, "abap2ui5lint-baseline.json");
+  const src = path.join(dir, "zcl_a.clas.abap");
+  const key = findingKey("zcl_a.clas.abap", FINDING);
+  const gone = "zcl_a.clas.abap|source-line-too-long||12|";
+  fs.writeFileSync(
+    file,
+    JSON.stringify({
+      findings: { [key]: 1, [gone]: 1 },
+      falsePositives: { [key]: "checked on 1.71", [gone]: "generated" },
+    })
+  );
+  addToBaseline(file, path.join(dir, "zcl_b.clas.abap"), FINDING, dir);
+  assert.deepEqual(
+    [...loadFalsePositives(file)],
+    [
+      [key, "checked on 1.71"],
+      [migrateKey(gone), "generated"],
+    ]
+  );
+  rebuildBaseline(file, [{ file: src, findings: [FINDING] }], dir);
+  assert.deepEqual([...loadFalsePositives(file)], [[key, "checked on 1.71"]]);
+});
+
+test("a baseline with a byte-order mark is read, as the CLI reads it", () => {
+  const dir = tmp();
+  const file = path.join(dir, "abap2ui5lint-baseline.json");
+  fs.writeFileSync(file, `\uFEFF${JSON.stringify({ findings: { "a|b|||": 2 } })}`);
+  addToBaseline(file, path.join(dir, "zcl_b.clas.abap"), FINDING, dir);
+  assert.equal(loadBaseline(file).get("a|b|||"), 2);
+});
+
+test("a baseline in a folder that does not exist yet is created with it", () => {
+  const dir = tmp();
+  const file = path.join(dir, "lint", "baseline.json");
+  const key = addToBaseline(file, path.join(dir, "src", "zcl_b.clas.abap"), FINDING, dir);
+  assert.ok(key.startsWith("../src/"));
+  assert.equal(loadBaseline(file).get(key), 1);
 });

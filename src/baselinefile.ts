@@ -20,6 +20,9 @@ const NOTE =
 interface Baseline {
   note?: string;
   findings?: Record<string, number>;
+  /** The entries marked as the linter's mistake rather than debt: key -> why
+   *  the code is correct (`--report-false-positives` writes issues from it). */
+  falsePositives?: Record<string, string>;
 }
 
 /**
@@ -37,6 +40,9 @@ export function readBaseline(baselineFile: string): Baseline {
   } catch {
     return {};
   }
+  // a byte-order mark (Notepad, PowerShell) is no JSON - `loadBaseline` in
+  // the linter drops it too, so such a file works in CI
+  text = text.replace(/^\uFEFF/, "");
   if (!text.trim()) {
     return {};
   }
@@ -125,19 +131,39 @@ function assertWritable(baselineFile: string, root: string | undefined): void {
 
 /** The one way a baseline is written: keys sorted for a stable diff, the
  *  stored note preserved, one trailing newline - shared by the append and
- *  the rebuild so the file format cannot fork. */
+ *  the rebuild so the file format cannot fork. The `falsePositives` marks of
+ *  `stored` stay for every key that is still an entry, as `--update-baseline`
+ *  keeps them: the reason is somebody's own text, and it used to be gone
+ *  after the first finding added from the editor. */
 function writeBaseline(
   baselineFile: string,
-  note: string | undefined,
+  stored: Baseline,
   findings: Record<string, number>
 ): { entries: number; findings: number } {
   const sorted: Record<string, number> = {};
   for (const k of Object.keys(findings).sort()) {
     sorted[k] = findings[k];
   }
+  const marks: Record<string, string> = {};
+  for (const [k, reason] of Object.entries(stored.falsePositives ?? {}).sort()) {
+    const key = migrateKey(k);
+    if (Object.hasOwn(sorted, key)) {
+      marks[key] = reason;
+    }
+  }
+  // the config may name a folder that is not there yet - the CLI creates it
+  fs.mkdirSync(path.dirname(baselineFile), { recursive: true });
   fs.writeFileSync(
     baselineFile,
-    `${JSON.stringify({ note: note ?? NOTE, findings: sorted }, null, 2)}\n`
+    `${JSON.stringify(
+      {
+        note: stored.note ?? NOTE,
+        findings: sorted,
+        ...(Object.keys(marks).length ? { falsePositives: marks } : {}),
+      },
+      null,
+      2
+    )}\n`
   );
   return {
     entries: Object.keys(sorted).length,
@@ -202,7 +228,7 @@ export function rebuildBaseline(
       counted[key] = (counted[key] ?? 0) + 1;
     }
   }
-  return writeBaseline(baselineFile, raw.note, counted);
+  return writeBaseline(baselineFile, raw, counted);
 }
 
 /**
@@ -246,7 +272,7 @@ export function addAllToBaseline(
     }
   }
   if (added.length) {
-    writeBaseline(baselineFile, raw.note, findings);
+    writeBaseline(baselineFile, raw, findings);
   }
   return added;
 }
