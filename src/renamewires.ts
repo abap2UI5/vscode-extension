@@ -262,7 +262,7 @@ function idLiteralScan(source: string, includeEmpty: boolean): IdLiteral[] {
    * text. `blankComments` keeps every offset - and keeps the literals, which
    * one of the markers reads (`n = \`id\``).
    */
-  const { literals, code, statements } = lex(source);
+  const { literals, code, blanked, statements } = lex(source);
   const out: IdLiteral[] = [];
   const seen = new Set<number>();
   for (const marker of code.matchAll(ID_MARKERS)) {
@@ -278,6 +278,13 @@ function idLiteralScan(source: string, includeEmpty: boolean): IdLiteral[] {
     // `v = |inp_{ lv_i }|` (a template, no literal) into the next
     // `a( n = \`value\` … )` and called `value` an id.
     if (declaring && !/^\s*v\s*=\s*$/i.test(code.slice(at, literal.start - 1))) {
+      continue;
+    }
+    // A bracket closed on the way: the id was no literal (`( mv_id )
+    // ( \`setBusy\` )` - the method is not it), or the marker is an event
+    // named like an action (`_event( \`SET_FOCUS\` )`) and the literal
+    // belongs to whatever the chain writes next.
+    if (!declaring && blanked.slice(at, literal.start).includes(")")) {
       continue;
     }
     // An EMPTY literal is nobody's id, so the readers skip it - but it is

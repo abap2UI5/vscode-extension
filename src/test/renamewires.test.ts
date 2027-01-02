@@ -978,3 +978,27 @@ test("a structure declared over several statements keeps its fields", () => {
   assert.deepEqual(renamed(source, "title"), ["DATA|title TYPE string.", "name =|title."]);
   assert.deepEqual(renamed(source, "only_here"), [], "a field is no attribute");
 });
+
+test("a wire whose id is no literal does not take the next argument for it", () => {
+  // the id comes from a variable or a template: the first LITERAL behind the
+  // action is then its method, and F2 and the completion called that an id
+  const dynamic = (id: string) =>
+    classWith(
+      "    DATA mv_id TYPE string.",
+      `    client->follow_up_action( client->_event_client(
+        action = client->cs_event-control_by_id
+        t_arg  = VALUE #( ( ${id} ) ( \`setBusy\` ) ( \`true\` ) ) ) ).`
+    );
+  assert.deepEqual(idLiterals(dynamic("mv_id")), []);
+  assert.deepEqual(idLiterals(dynamic("|row_{ mv_id }|")), []);
+  assert.deepEqual(idLiterals(dynamic("`TABLE`")).map((l) => l.name), ["TABLE"]);
+});
+
+test("an event that is called like an action arms nothing behind it", () => {
+  const source = classWith(
+    "",
+    `    view->tag( n = \`Button\` )->a( n = \`press\` v = client->_event( \`SET_FOCUS\` )
+        )->a( n = \`text\` v = \`Focus\` ).`
+  );
+  assert.deepEqual(idLiterals(source), []);
+});
