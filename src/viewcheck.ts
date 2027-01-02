@@ -44,9 +44,9 @@ import {
   memos,
   publishedFindings,
   renderEnded,
-  rendersThisVersion,
   renderStarted,
   sweepCache,
+  takingOverRender,
 } from "./viewcheckcaches";
 import {
   checkWorkspace,
@@ -222,9 +222,8 @@ async function checkDocument(
   asked: CheckRequest
 ): Promise<void> {
   const key = doc.uri.toString();
-  // this run supersedes a render of the same text - see rendersThisVersion
-  const request =
-    !asked.render && rendersThisVersion(key, doc.version) ? { ...asked, render: true } : asked;
+  // this run may supersede a render of the same text
+  const request = takingOverRender(key, doc.version, asked);
   const gen = ++nextGeneration;
   generations.set(key, gen);
   // The buffer counts as much as a newer run does: findings carry offsets into
@@ -366,7 +365,7 @@ async function checkDocument(
     } else if (state.kind === "busy") {
       helperNote = renderGateNote("skipped-busy");
     } else {
-      renderStarted(key, gen, startVersion);
+      renderStarted(key, gen, startVersion, request.announce);
       let render: Awaited<ReturnType<typeof runRenderGate>>;
       try {
         render = await runRenderGate(doc, log, superseded);

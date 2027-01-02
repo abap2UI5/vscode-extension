@@ -91,8 +91,15 @@ export interface KeptRender {
 
 const renders = new Map<string, KeptRender>();
 
-/** The render runs under way: the run's generation and the version it reads. */
-const rendersInFlight = new Map<string, { generation: number; version: number }>();
+/** A render run under way: the run's generation, the version it reads, and
+ *  whether somebody asked for the result out loud. */
+interface RenderInFlight {
+  generation: number;
+  version: number;
+  announce: boolean;
+}
+
+const rendersInFlight = new Map<string, RenderInFlight>();
 
 export function keepRender(key: string, render: KeptRender): void {
   renders.set(key, render);
@@ -104,8 +111,13 @@ export function keptRender(key: string, version: number): KeptRender | undefined
   return kept?.version === version ? kept : undefined;
 }
 
-export function renderStarted(key: string, generation: number, version: number): void {
-  rendersInFlight.set(key, { generation, version });
+export function renderStarted(
+  key: string,
+  generation: number,
+  version: number,
+  announce: boolean
+): void {
+  rendersInFlight.set(key, { generation, version, announce });
 }
 
 /** Ends the run of `generation` - a newer run's entry stays. */
@@ -116,12 +128,21 @@ export function renderEnded(key: string, generation: number): void {
 }
 
 /**
- * A check that would not render finds a render of the SAME text under way:
- * it supersedes that run, whose answer is then thrown away - so it has to
- * render itself, or the save's render verdict never arrives.
+ * The request a check starts with. One that finds a render of the SAME text
+ * under way supersedes that run, whose answer is then thrown away - so it
+ * takes over what the run was asked for: it has to render itself, or the
+ * save's render verdict never arrives, and to say the result when the run
+ * was the "Check Views" command, which otherwise ended without a word.
  */
-export function rendersThisVersion(key: string, version: number): boolean {
-  return rendersInFlight.get(key)?.version === version;
+export function takingOverRender<R extends { render: boolean; announce: boolean }>(
+  key: string,
+  version: number,
+  asked: R
+): R {
+  const running = rendersInFlight.get(key);
+  return running?.version === version
+    ? { ...asked, render: true, announce: asked.announce || running.announce }
+    : asked;
 }
 
 /** What closing a document may take away - see `PublishedFindings`. */
