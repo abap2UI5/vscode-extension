@@ -163,6 +163,42 @@ test("menus and keybindings only reference contributed commands", () => {
   }
 });
 
+test("a command that needs a class file is offered on the same files everywhere", () => {
+  /** What an entry asks of the file, without the clauses every entry has. */
+  const fileCondition = (when: string | undefined): string =>
+    (when ?? "")
+      .split(" && ")
+      .filter((part) => !/^(?:!isWeb|editorTextFocus|(?:editorLangId|resourceLangId) == abap)$/.test(part))
+      .join(" && ");
+  const entriesOf = (menu: string, command: string) =>
+    (manifest.contributes.menus?.[menu] ?? []).filter((e) => e.command === command) as Array<{
+      when?: string;
+    }>;
+  const title = entriesOf("editor/title", "abap2ui5.activate");
+  assert.equal(title.length, 1);
+  const wanted = fileCondition(title[0].when);
+  assert.match(wanted, /resourceScheme == adt/);
+  const others = [
+    ...entriesOf("abap2ui5.editorContext", "abap2ui5.activate"),
+    ...((manifest.contributes.keybindings ?? []) as Array<{ command: string; when?: string }>).filter(
+      (k) => k.command === "abap2ui5.activate"
+    ),
+  ];
+  assert.equal(others.length, 2);
+  for (const other of others) {
+    assert.equal(fileCondition(other.when), wanted);
+  }
+});
+
+test("the XML reconstruction is offered on ABAP only - an XML view has nothing to reconstruct", () => {
+  // the submenu opens on XML files too, and the command answered there with
+  // "open an ABAP class that builds views"
+  const entry = (manifest.contributes.menus?.["abap2ui5.editorContext"] ?? []).find(
+    (e) => e.command === "abap2ui5.showReconstructedXml"
+  ) as { when?: string } | undefined;
+  assert.match(entry?.when ?? "", /resourceLangId == abap/);
+});
+
 test("the welcome text of an empty view links only to real commands", () => {
   // These are the one thing a user sees when a tree has nothing to show, and
   // a link to a command that no longer exists fails silently on click.
