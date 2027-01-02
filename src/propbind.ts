@@ -209,10 +209,11 @@ export function attributeChoices(source: string): AttributeChoice[] {
   const types = localTypes(source);
   const declared = new Map<string, { keyword: string; type: string }>();
   const code = blankNonCode(source);
-  const start = /^\s*PUBLIC\s+SECTION\s*\./im.exec(code);
+  // `[^\S\r\n]*`, not `\s*` - see `bindableAttributes`
+  const start = /^[^\S\r\n]*PUBLIC\s+SECTION\s*\./im.exec(code);
   if (start) {
     const from = start.index + start[0].length;
-    const end = /^\s*(?:PROTECTED\s+SECTION|PRIVATE\s+SECTION|ENDCLASS)\s*\./im.exec(code.slice(from));
+    const end = /^[^\S\r\n]*(?:PROTECTED\s+SECTION|PRIVATE\s+SECTION|ENDCLASS)\s*\./im.exec(code.slice(from));
     const section = source.slice(from, end ? from + end.index : source.length);
     for (const statement of abapStatements(section)) {
       const text = blankNonCode(statement.text);

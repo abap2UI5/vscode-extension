@@ -1297,3 +1297,18 @@ test("bindableAttributes lists the PUBLIC instance DATA and nothing else", () =>
   ]);
   assert.deepEqual(bindableAttributes("REPORT z.\n"), [], "no PUBLIC SECTION, nothing");
 });
+
+test("bindableAttributes: a long commented-out block costs one pass, not one per line", () => {
+  const { bindableAttributes } = require("../context") as typeof import("../context");
+  // every comment line is a blank line in the blanked source, and `^\s*` ran
+  // to the end of the block from each: seconds for 10,000 lines
+  const block = "* lv_x = do_something( iv_a = 1 ).\n".repeat(10_000);
+  const source =
+    block +
+    "CLASS zcl_a DEFINITION PUBLIC.\n  PUBLIC SECTION.\n    DATA mv_a TYPE string.\n" +
+    block +
+    "  PRIVATE SECTION.\n    DATA mv_b TYPE string.\nENDCLASS.\n";
+  const started = Date.now();
+  assert.deepEqual(bindableAttributes(source), [{ name: "mv_a", table: false }]);
+  assert.ok(Date.now() - started < 2000, `took ${Date.now() - started} ms`);
+});
