@@ -365,7 +365,9 @@ export interface BindingContext {
    * Bound aggregation paths of the `ele( )` chain around the cursor's
    * control, outermost first - `/TRAVELS`, then `SUBITEMS` for a list nested
    * in a list. A relative path resolves against the row the innermost of
-   * these hands down, exactly as the linter's gate resolves it.
+   * these hands down, exactly as the linter's gate resolves it. An element
+   * binding (`binding = {/S_TRAVEL}`) is a level like any other - the
+   * cursor's own control included, whose attributes resolve against it.
    */
   aggregations: string[];
 }
@@ -485,7 +487,7 @@ function boundAggregationPath(args: string): string | undefined {
   if (template) {
     return template[1];
   }
-  return /^[`'|]\\?\{[^}]*>/.test(text) || /^(?:``|'')/.test(text)
+  return /^[`'|]\\?\{[^}]*[^-}]>/.test(text) || /^(?:``|'')/.test(text)
     ? undefined
     : UNKNOWN_PATH;
 }
@@ -572,23 +574,32 @@ export function abapBindingContextAt(
     (container) => container !== owner
   );
   const aggregations: string[] = [];
-  for (const container of containers) {
-    const control = controlOf(source, container, ns);
-    if (!control) {
-      continue;
-    }
-    for (const attr of attributeCallsOf(calls, container)) {
+  const pushBound = (attrs: Call[], wanted: (member: string) => boolean) => {
+    for (const attr of attrs) {
       const args = argsOf(source, attr);
       const member = argLiteral(args, "n");
-      if (!member || !isAggregation(control, member)) {
-        continue;
-      }
-      const path = boundAggregationPath(args);
+      const path = member && wanted(member) ? boundAggregationPath(args) : undefined;
       if (path) {
         aggregations.push(path);
         break;
       }
     }
+  };
+  const isElementBinding = (member: string) => member === "binding";
+  for (const container of containers) {
+    const attrs = attributeCallsOf(calls, container);
+    pushBound(attrs, isElementBinding);
+    const control = controlOf(source, container, ns);
+    if (control) {
+      pushBound(attrs, (member) => isAggregation(control, member));
+    }
+  }
+  // the control's own element binding - which may be written behind the
+  // cursor - applies to every attribute of it but the binding itself
+  if (owner && argLiteral(argsOf(source, call), "n") !== "binding") {
+    const all = scanAbap(source, source.length).calls;
+    const index = all.findIndex((each) => each.open === owner.open);
+    pushBound(attributeCallsFrom(all, index), isElementBinding);
   }
   return { prefix, start, end, aggregations };
 }

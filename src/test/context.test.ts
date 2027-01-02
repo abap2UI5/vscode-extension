@@ -407,6 +407,43 @@ test("an aggregation whose path cannot be read still hands a row down", () => {
   assert.deepEqual(nested("`{other>/ROWS}`"), ["/TRAVELS"]);
 });
 
+test("an element binding is a level of the context, the control's own included", () => {
+  const rowsOf = (chain: string) => bindingAt(HEAD + chain)?.aggregations;
+  const panel = "    )->ele( `Panel` )->a( n = `binding` v = ";
+  assert.deepEqual(
+    rowsOf(panel + "`{/SEL}`\n    )->tag( `Text` )->a( n = `text` v = `{‸` )"),
+    ["/SEL"]
+  );
+  assert.deepEqual(
+    rowsOf(
+      panel +
+        "`{/SEL}`\n    )->ele( `List` )->a( n = `items` v = `{STOPS}`\n" +
+        "    )->tag( `Text` )->a( n = `text` v = `{‸` )"
+    ),
+    ["/SEL", "STOPS"]
+  );
+  // on the control itself, in front of the cursor or behind it
+  const text = "    )->tag( `Text` )->a( n = `text` v = `{‸}` )->a( n = `binding` v = `{/SEL}` ).";
+  assert.deepEqual(rowsOf(text), ["/SEL"]);
+  // the binding does not resolve against itself, and nothing leaks behind it
+  assert.deepEqual(rowsOf(panel + "`{‸` )"), []);
+  assert.deepEqual(
+    rowsOf(
+      panel + "`{/SEL}`\n    )->end( )->tag( `Text` )->a( n = `text` v = `{‸` )"
+    ),
+    []
+  );
+  // a row of a table is bound, which one is not followed
+  assert.deepEqual(
+    rowsOf(
+      panel +
+        "|\\{{ client->_bind( val = t path = abap_true ) }/0\\}|\n" +
+        "    )->tag( `Text` )->a( n = `text` v = `{‸` )"
+    ),
+    ["?"]
+  );
+});
+
 test("a structure component bound via _bind flattens like the framework does", () => {
   const context = bindingAt(
     HEAD +

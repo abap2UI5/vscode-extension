@@ -533,8 +533,8 @@ function bindingHoverAt(
     explained = row
       ? PATH_KIND_TEXT[resolvePathKind(row, path)] +
         `\n\nRelative to the row of \`{${binding.aggregations[binding.aggregations.length - 1]}}\`.`
-      : "a relative path - the enclosing aggregation binds something the " +
-        "derived model cannot follow, so the row's fields are unknown here.";
+      : "a relative path - the enclosing binding addresses something the " +
+        "derived model cannot follow, so the fields are unknown here.";
   } else {
     explained =
       "a **relative path** - it addresses the row handed down by an " +
