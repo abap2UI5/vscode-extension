@@ -129,18 +129,35 @@ function reportOf(stdout: string): unknown {
   return undefined;
 }
 
+/** One string literal as Node's `util.inspect` prints it - in the quote that
+ *  needs no escape, which is a backtick for a view with a binding in it. */
+const QUOTED = /'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|`(?:[^`\\]|\\.)*`/.source;
+
+const ESCAPES: Record<string, string> = { n: "\n", t: "\t", r: "\r", b: "\b", f: "\f", v: "\v" };
+
+/** The text of one such literal. */
+function unquoted(literal: string): string {
+  return literal
+    .slice(1, -1)
+    .replace(/\\(?:x([0-9A-Fa-f]{2})|u([0-9A-Fa-f]{4})|(.))/g, (_all, x, u, ch) =>
+      ch === undefined ? String.fromCharCode(parseInt(x ?? u, 16)) : (ESCAPES[ch] ?? ch)
+    );
+}
+
 /** `name: String { value: '…'` in the inspected error object - how the
- *  open-abap `kernel_cx_assert` carries msg, actual and expected. */
+ *  open-abap `kernel_cx_assert` carries msg, actual and expected. A long text
+ *  with line breaks is printed as one literal per line, joined with `+`. */
 function inspected(error: string, name: string): string | undefined {
   const m = new RegExp(
-    `^\\s*${name}: \\w+ \\{\\s*value: (?:'((?:[^'\\\\]|\\\\.)*)'|"((?:[^"\\\\]|\\\\.)*)"|(-?[\\d.]+))`,
+    `^\\s*${name}: \\w+ \\{\\s*value: (?:((?:${QUOTED})(?: \\+\\n\\s*(?:${QUOTED}))*)|(-?[\\d.]+))`,
     "m"
   ).exec(error);
   if (!m) {
     return undefined;
   }
-  const raw = m[1] ?? m[2] ?? m[3];
-  return raw.replace(/\\(.)/g, "$1").trimEnd();
+  const raw =
+    m[1] === undefined ? m[2] : (m[1].match(new RegExp(QUOTED, "g")) ?? []).map(unquoted).join("");
+  return raw.trimEnd();
 }
 
 /**
