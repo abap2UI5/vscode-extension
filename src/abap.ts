@@ -1,4 +1,4 @@
-import { blankComments, blankNonCode } from "./abapscan";
+import { abapStatements, blankComments, blankNonCode, declaredNames } from "./abapscan";
 
 /*
  * ABAP source helpers.
@@ -210,9 +210,10 @@ export function classDefinitionOffset(source: string): number {
  * Definition on `{/MT_TRAVELS/STATUS}`.
  *
  * Deliberately shallow: a path with more than one segment looks for the
- * LAST segment as a field inside any `TYPES BEGIN OF … END OF` block (that
- * is where the row fields live), and falls back to - or starts with, for a
- * single segment - the root variable's `… TYPE …` declaration. Following
+ * LAST segment as a field inside a `TYPES BEGIN OF … END OF` block (that
+ * is where the row fields live) - the block the root variable's declaration
+ * names first, then any - and falls back to, or starts with for a single
+ * segment, the root variable's own declaration. Following
  * the type chain precisely is the linter's business; for the jump, the
  * declaration line of the name under the cursor is what helps.
  */
@@ -230,22 +231,75 @@ export function declarationSpan(
   // every index found here still points into the source
   const code = blankComments(source);
 
+  const declaration = attributeDeclaration(source, segments[0]);
   if (segments.length > 1) {
     const field = segments[segments.length - 1];
     const fieldRe = new RegExp(`\\b(${escape(field)})\\s+TYPE\\b`, "i");
-    // both block shapes: the chained `BEGIN OF x, … END OF x` and the
-    // statement-per-line `TYPES BEGIN OF x. TYPES f TYPE …. TYPES END OF x.`
-    for (const block of code.matchAll(/(BEGIN\s+OF\s+\w+)([\s\S]*?)END\s+OF/gi)) {
-      const m = fieldRe.exec(block[2]);
-      if (m) {
-        const start = block.index + block[1].length + m.index;
-        return { start, end: start + field.length };
+    // `TYPE ty_s_row`, or `TYPE ty_t_rows` and that one's `TABLE OF ty_s_row`
+    const named = wordsIn(declaration?.clause);
+    for (const m of code.matchAll(/\b(\w+)\s+TYPE\s+([^.,]*\bTABLE\s+OF\s+\w+)/gi)) {
+      if (named.has(m[1].toUpperCase())) {
+        wordsIn(m[2]).forEach((word) => named.add(word));
       }
     }
+    let first: { start: number; end: number } | undefined;
+    // both block shapes: the chained `BEGIN OF x, … END OF x` and the
+    // statement-per-line `TYPES BEGIN OF x. TYPES f TYPE …. TYPES END OF x.`
+    for (const block of code.matchAll(/(BEGIN\s+OF\s+(\w+))([\s\S]*?)END\s+OF/gi)) {
+      const m = fieldRe.exec(block[3]);
+      if (!m) {
+        continue;
+      }
+      const start = block.index + block[1].length + m.index;
+      const span = { start, end: start + field.length };
+      if (named.has(block[2].toUpperCase())) {
+        return span;
+      }
+      first ??= span;
+    }
+    if (first) {
+      return first;
+    }
+  }
+  if (declaration) {
+    return { start: declaration.start, end: declaration.end };
   }
   const root = segments[0];
   const m = new RegExp(`\\b(${escape(root)})\\s+TYPE\\b`, "i").exec(code);
   return m ? { start: m.index, end: m.index + root.length } : undefined;
+}
+
+function wordsIn(text = ""): Set<string> {
+  return new Set([...text.matchAll(/\w+/g)].map((m) => m[0].toUpperCase()));
+}
+
+/** Where the source declares the attribute `name`, and the clause behind it -
+ *  not a field of a structure, which may well be called the same and usually
+ *  stands further up. */
+function attributeDeclaration(
+  source: string,
+  name: string
+): { start: number; end: number; clause: string } | undefined {
+  for (const statement of abapStatements(source)) {
+    if (!/\bDATA\b|\bCONSTANTS\b/i.test(statement.text)) {
+      continue;
+    }
+    const code = blankNonCode(statement.text);
+    if (/^\s*TYPES\b/i.test(code)) {
+      continue;
+    }
+    for (const declared of declaredNames(statement.text)) {
+      if (!declared.component && declared.name.toUpperCase() === name.toUpperCase()) {
+        const end = declared.at + declared.name.length;
+        return {
+          start: statement.start + declared.at,
+          end: statement.start + end,
+          clause: code.slice(end).split(",")[0],
+        };
+      }
+    }
+  }
+  return undefined;
 }
 
 /**

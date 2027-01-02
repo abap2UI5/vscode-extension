@@ -161,6 +161,35 @@ test("declarationSpan does not land on a commented-out declaration", () => {
   assert.equal(src.slice(0, span!.start).split("\n").length, 4, "the comment won");
 });
 
+test("declarationSpan goes to the attribute, not to a field of the same name", () => {
+  const { declarationSpan } = require("../abap") as typeof import("../abap");
+  const src = [
+    "CLASS zcl_x DEFINITION PUBLIC.",
+    "  PUBLIC SECTION.",
+    "    TYPES: BEGIN OF ty_s_order,",
+    "             name TYPE string,",
+    "           END OF ty_s_order.",
+    "    TYPES: BEGIN OF ty_s_item,",
+    "             name TYPE string,",
+    "           END OF ty_s_item,",
+    "           ty_t_item TYPE STANDARD TABLE OF ty_s_item WITH EMPTY KEY.",
+    "    DATA mt_item TYPE ty_t_item.",
+    "    DATA ms_item TYPE ty_s_item.",
+    "    DATA name TYPE string.",
+    "    DATA mv_copy LIKE name.",
+    "ENDCLASS.",
+  ].join("\n");
+  const line = (path: string) => {
+    const span = declarationSpan(src, path);
+    return span && src.slice(0, span.start).split("\n").length;
+  };
+  assert.equal(line("/NAME"), 12, "the row type's field won");
+  assert.equal(line("/MV_COPY"), 13, "a LIKE declaration is one as well");
+  // two row types with a field of that name: the one the attribute has
+  assert.equal(line("/MS_ITEM/NAME"), 7);
+  assert.equal(line("/MT_ITEM/NAME"), 7, "through the table type");
+});
+
 test("declarationSpan reads the statement-per-line BEGIN OF form too", () => {
   const { declarationSpan } = require("../abap") as typeof import("../abap");
   const src = [
