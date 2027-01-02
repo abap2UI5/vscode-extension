@@ -33,7 +33,9 @@ release again.
    it must match `publisher` in `package.json` exactly, and cannot be renamed.
 2. In Azure DevOps → *User settings* → *Personal Access Tokens*, create a token
    with **All accessible organizations** and the scope **Marketplace → Manage**.
-3. Store it as the repository secret `VSCE_PAT`.
+3. Store it as the secret `VSCE_PAT` of the GitHub environment `release`
+   (*Settings* → *Environments*), not as a repository secret: only the publish
+   job can read it there.
 
 **Open VSX**
 
@@ -44,7 +46,7 @@ release again.
    ```sh
    npx ovsx create-namespace abap2ui5 -p <token>
    ```
-3. Store the token as the repository secret `OVSX_PAT`.
+3. Store the token as the secret `OVSX_PAT` of the environment `release`.
 
 Each publish step is skipped while its secret is unset, so a release works
 before either account exists — it just stops at the GitHub release.
